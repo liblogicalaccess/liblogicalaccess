@@ -1,12 +1,20 @@
 #include <gtest/gtest.h>
 
 #include <logicalaccess/plugins/cards/desfire/transactionmaccrypto.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev2crypto.hpp>
+#include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
+#include <logicalaccess/plugins/cards/duox/duoxcrypto.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/myexception.hpp>
 
 #include <array>
+#include <algorithm>
 #include <cstdint>
 
 using namespace logicalaccess;
@@ -18,6 +26,12 @@ ByteVector makeKey()
 {
     return {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
             0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+}
+
+ByteVector makeRndB()
+{
+    return {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
 }
 
 ByteVector makeAES256Key()
@@ -51,6 +65,285 @@ TransactionManagement::TransactionCounter makeTMC()
 }
 
 } // namespace
+
+namespace
+{
+class ExternalAESStorage : public KeyStorage
+{
+  public:
+    explicit ExternalAESStorage(ByteVector secret) : secret_(std::move(secret)) {}
+    KeyStorageType getType() const override { return KST_READER_MEMORY; }
+    std::string getDefaultXmlNodeName() const override { return "ExternalAESStorage"; }
+    bool supportsAES() const override { return true; }
+    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key>) override
+    {
+        ++encryptions;
+        return AESHelper::AESEncrypt(data, secret_, iv);
+    }
+    ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key>) override
+    {
+        ++decryptions;
+        return AESHelper::AESDecrypt(data, secret_, iv);
+    }
+    int encryptions = 0;
+    int decryptions = 0;
+  private:
+    ByteVector secret_;
+};
+
+class EV2AuthenticationCard : public DESFireEV2ISO7816Commands
+{
+  public:
+    explicit EV2AuthenticationCard(ByteVector secret)
+        : secret_(std::move(secret)), rndb_(makeRndB()) {}
+
+    ByteVector rnda;
+    bool shortChallenge = false;
+    int frames = 0;
+
+  protected:
+    ISO7816Response transmit_plain(unsigned char, const ByteVector &data,
+                                  unsigned char, bool) override
+    {
+        ++frames;
+        if (frames == 1)
+        {
+            if (shortChallenge)
+                return ISO7816Response(ByteVector(1, 0), 0x91, 0xaf);
+            return ISO7816Response(AESHelper::AESEncrypt(rndb_, secret_, {}), 0x91, 0xaf);
+        }
+        if (frames != 2 || data.size() != 32)
+            throw std::runtime_error("Unexpected authentication frame");
+
+        ByteVector clear = AESHelper::AESDecrypt(data, secret_, {});
+        rnda.assign(clear.begin(), clear.begin() + 16);
+        ByteVector rotatedRndb(rndb_);
+        std::rotate(rotatedRndb.begin(), rotatedRndb.begin() + 1, rotatedRndb.end());
+        if (!std::equal(rotatedRndb.begin(), rotatedRndb.end(), clear.begin() + 16))
+            throw std::runtime_error("Invalid card challenge response");
+        ByteVector rotatedRnda(rnda);
+        std::rotate(rotatedRnda.begin(), rotatedRnda.begin() + 1, rotatedRnda.end());
+        ByteVector response = {1, 2, 3, 4};
+        response.insert(response.end(), rotatedRnda.begin(), rotatedRnda.end());
+        response.resize(32, 0);
+        return ISO7816Response(AESHelper::AESEncrypt(response, secret_, {}), 0x91, 0);
+    }
+
+  private:
+    ByteVector secret_;
+    ByteVector rndb_;
+};
+
+class DUOXNonFirstCard : public DUOXISO7816Commands
+{
+  public:
+    explicit DUOXNonFirstCard(ByteVector secret) : secret_(std::move(secret)) {}
+    ByteVector rnda;
+    int frames = 0;
+
+  protected:
+    ISO7816Response transmit_plain(unsigned char, const ByteVector &data,
+                                   unsigned char, bool) override
+    {
+        ++frames;
+        if (frames == 1)
+            return ISO7816Response(AESHelper::AESEncrypt(makeRndB(), secret_, {}), 0x91, 0xaf);
+        if (frames != 2 || data.size() != 32)
+            throw std::runtime_error("Unexpected DUOX authentication frame");
+        const ByteVector clear = AESHelper::AESDecrypt(data, secret_, {});
+        rnda.assign(clear.begin(), clear.begin() + 16);
+        ByteVector rotatedRndb = makeRndB();
+        std::rotate(rotatedRndb.begin(), rotatedRndb.begin() + 1, rotatedRndb.end());
+        if (!std::equal(rotatedRndb.begin(), rotatedRndb.end(), clear.begin() + 16))
+            throw std::runtime_error("Invalid DUOX challenge response");
+        ByteVector rotatedRnda = rnda;
+        std::rotate(rotatedRnda.begin(), rotatedRnda.begin() + 1, rotatedRnda.end());
+        return ISO7816Response(AESHelper::AESEncrypt(rotatedRnda, secret_, {}), 0x91, 0);
+    }
+
+  private:
+    ByteVector secret_;
+};
+}
+
+TEST(DESFireEV2AuthenticationTest, DUOXNonFirstPreservesStateAndDerivesBothKeySizes)
+{
+    const ByteVector ti = {1, 2, 3, 4};
+    for (const auto &secret : {makeKey(), makeAES256Key()})
+    {
+        for (const auto mode : {CM_EV2, CM_DUOX})
+        {
+            auto chip = std::make_shared<DUOXChip>();
+            auto crypto = std::dynamic_pointer_cast<DUOXCrypto>(chip->getCrypto());
+            DUOXNonFirstCard card(secret);
+            card.setChip(chip);
+            crypto->initializeSecureMessagingState();
+            crypto->setTI(ti);
+            crypto->setCmdCtr(0x1234);
+            crypto->d_auth_method = mode;
+            auto key = std::make_shared<DESFireKey>();
+            key->setKeyType(secret.size() == 16 ? DF_KEY_AES : DF_KEY_AES256);
+            key->setData(secret);
+
+            card.authenticateEV2NonFirst(1, key);
+
+            const auto expected = crypto->deriveSessionKeys(secret, card.rnda, makeRndB());
+            EXPECT_EQ(expected.first, crypto->d_sessionKey);
+            EXPECT_EQ(expected.second, crypto->d_macSessionKey);
+            EXPECT_EQ(secret.size(), crypto->d_sessionKey.size());
+            EXPECT_EQ(secret.size(), crypto->d_macSessionKey.size());
+            EXPECT_EQ(0x1234, crypto->getCmdCtr());
+            EXPECT_EQ(mode, crypto->d_auth_method);
+            EXPECT_EQ(2, card.frames);
+
+            DUOXCrypto expectedCrypto;
+            expectedCrypto.initializeSecureMessagingState();
+            expectedCrypto.setTI(ti);
+            expectedCrypto.setCmdCtr(0x1234);
+            expectedCrypto.d_auth_method = mode;
+            expectedCrypto.d_macSessionKey = expected.second;
+            EXPECT_EQ(expectedCrypto.generateMAC(0x60, {}), crypto->generateMAC(0x60, {}));
+        }
+    }
+}
+
+TEST(DESFireEV2AuthenticationTest, AES256MemoryStorageKnownAnswers)
+{
+    const ByteVector secret = {0x60, 0x3d, 0xeb, 0x10, 0x15, 0xca, 0x71, 0xbe,
+                               0x2b, 0x73, 0xae, 0xf0, 0x85, 0x7d, 0x77, 0x81,
+                               0x1f, 0x35, 0x2c, 0x07, 0x3b, 0x61, 0x08, 0xd7,
+                               0x2d, 0x98, 0x10, 0xa3, 0x09, 0x14, 0xdf, 0xf4};
+    const ByteVector iv = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                           0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f};
+    const ByteVector plain = {0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96,
+                              0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a};
+    const ByteVector cipher = {0xf5, 0x8c, 0x4c, 0x04, 0xd6, 0xe5, 0xf1, 0xba,
+                               0x77, 0x9e, 0xab, 0xfb, 0x5f, 0x7b, 0xfb, 0xd6};
+    const ByteVector mac = {0x02, 0x89, 0x62, 0xf6, 0x1b, 0x7b, 0xf8, 0x9e,
+                            0xfc, 0x6b, 0x55, 0x1f, 0x46, 0x67, 0xd9, 0x83};
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES256);
+    key->setData(secret);
+    AESCryptoService aes;
+    EXPECT_EQ(cipher, aes.aes_encrypt(plain, iv, key));
+    EXPECT_EQ(plain, aes.aes_decrypt(cipher, iv, key));
+    EXPECT_EQ(mac, aes.aes_cmac({}, key));
+
+    key->setLength(24);
+    key->setData(ByteVector(24, 0));
+    EXPECT_THROW(aes.aes_encrypt(plain, iv, key), LibLogicalAccessException);
+}
+
+TEST(DESFireEV2AuthenticationTest, AES256SessionKeysUseBothCMACBlocks)
+{
+    const ByteVector secret = makeAES256Key();
+    const ByteVector rnda = makeKey();
+    const ByteVector rndb = makeRndB();
+    DUOXCrypto duox;
+    const auto expected = duox.deriveSessionKeys(secret, rnda, rndb);
+
+    DESFireEV2Crypto rawCrypto;
+    rawCrypto.generateSessionKey(secret, rnda, rndb);
+    EXPECT_EQ(expected.first, rawCrypto.d_sessionKey);
+    EXPECT_EQ(expected.second, rawCrypto.d_macSessionKey);
+
+    auto storage = std::make_shared<ExternalAESStorage>(secret);
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES256);
+    key->setKeyStorage(storage);
+    DESFireEV2Crypto storageCrypto;
+    storageCrypto.generateSessionKey(key, rnda, rndb);
+    EXPECT_EQ(expected.first, storageCrypto.d_sessionKey);
+    EXPECT_EQ(expected.second, storageCrypto.d_macSessionKey);
+    EXPECT_EQ(8, storage->encryptions);
+}
+
+TEST(DESFireEV2AuthenticationTest, UsesStorageOperationsWithoutExportingKey)
+{
+    const ByteVector secret = makeKey();
+    auto storage = std::make_shared<ExternalAESStorage>(secret);
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES);
+    key->setKeyStorage(storage);
+    auto chip = std::make_shared<DESFireEV2Chip>();
+    EV2AuthenticationCard card(secret);
+    card.setChip(chip);
+
+    card.authenticateEV2First(1, key);
+
+    auto actual = std::dynamic_pointer_cast<DESFireEV2Crypto>(chip->getCrypto());
+    DESFireEV2Crypto expected;
+    expected.generateSessionKey(secret, card.rnda, makeRndB());
+    EXPECT_EQ(expected.d_sessionKey, actual->d_sessionKey);
+    EXPECT_EQ(expected.d_macSessionKey, actual->d_macSessionKey);
+    EXPECT_EQ(CM_EV2, actual->d_auth_method);
+    EXPECT_EQ(2, card.frames);
+    EXPECT_EQ(2, storage->decryptions);
+    EXPECT_EQ(5, storage->encryptions);
+}
+
+TEST(DESFireEV2AuthenticationTest, RejectsShortChallenge)
+{
+    const ByteVector secret = makeKey();
+    auto chip = std::make_shared<DESFireEV2Chip>();
+    EV2AuthenticationCard card(secret);
+    card.setChip(chip);
+    card.shortChallenge = true;
+    auto crypto = std::dynamic_pointer_cast<DESFireEV2Crypto>(chip->getCrypto());
+    crypto->d_sessionKey = ByteVector(16, 0x11);
+    crypto->d_auth_method = CM_EV2;
+    auto key = std::make_shared<DESFireKey>(secret);
+    key->setKeyType(DF_KEY_AES);
+    EXPECT_THROW(card.authenticateEV2First(1, key), LibLogicalAccessException);
+    EXPECT_TRUE(crypto->d_sessionKey.empty());
+    EXPECT_EQ(CM_LEGACY, crypto->d_auth_method);
+}
+
+TEST(DESFireEV2AuthenticationTest, UsesInMemoryKey)
+{
+    const ByteVector secret = makeKey();
+    auto chip = std::make_shared<DESFireEV2Chip>();
+    EV2AuthenticationCard card(secret);
+    card.setChip(chip);
+    auto key = std::make_shared<DESFireKey>(secret);
+    key->setKeyType(DF_KEY_AES);
+    card.authenticateEV2First(1, key);
+
+    auto actual = std::dynamic_pointer_cast<DESFireEV2Crypto>(chip->getCrypto());
+    DESFireEV2Crypto expected;
+    expected.generateSessionKey(secret, card.rnda, makeRndB());
+    EXPECT_EQ(expected.d_sessionKey, actual->d_sessionKey);
+    EXPECT_EQ(expected.d_macSessionKey, actual->d_macSessionKey);
+}
+
+TEST(DESFireEV2AuthenticationTest, RejectsInvalidSessionKeyResults)
+{
+    DESFireEV2Crypto crypto;
+    crypto.d_sessionKey = ByteVector(16, 0x11);
+    crypto.d_macSessionKey = ByteVector(16, 0x22);
+    int calls = 0;
+    EXPECT_THROW(crypto.generateSessionKey(makeRndB(), makeRndB(),
+        [&calls](const ByteVector &) {
+            ++calls;
+            return ByteVector(calls == 1 ? 16 : 15, 0);
+        }), LibLogicalAccessException);
+    EXPECT_EQ(ByteVector(16, 0x11), crypto.d_sessionKey);
+    EXPECT_EQ(ByteVector(16, 0x22), crypto.d_macSessionKey);
+    calls = 0;
+    EXPECT_THROW(crypto.generateSessionKey(makeRndB(), makeRndB(),
+        [&calls](const ByteVector &) {
+            ++calls;
+            return ByteVector(calls == 4 ? 15 : 16, 0);
+        }, 32), LibLogicalAccessException);
+    EXPECT_EQ(ByteVector(16, 0x11), crypto.d_sessionKey);
+    EXPECT_EQ(ByteVector(16, 0x22), crypto.d_macSessionKey);
+    EXPECT_THROW(crypto.generateSessionKey(ByteVector(15), makeRndB(),
+        [](const ByteVector &) { return ByteVector(16, 0); }), LibLogicalAccessException);
+    EXPECT_THROW(crypto.generateSessionKey(makeRndB(), makeRndB(),
+        [](const ByteVector &) { return ByteVector(16, 0); }, 24), LibLogicalAccessException);
+}
 
 TEST(DESFireTransactionMACCryptoTest, DerivesDistinctKeys)
 {

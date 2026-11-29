@@ -15,8 +15,9 @@
 #include <logicalaccess/plugins/crypto/aes_initialization_vector.hpp>
 #include <logicalaccess/plugins/crypto/aes_initialization_vector.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev2commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
+#include <logicalaccess/key.hpp>
 
 namespace logicalaccess
 {
@@ -45,10 +46,17 @@ ByteVector DESFireEV2Crypto::auth_ev2_part2(const ByteVector &data,
 }
 
 std::tuple<ByteVector, ByteVector> DESFireEV2Crypto::getSV(const ByteVector &rnda,
-                                                           const ByteVector &rndb)
+                                                           const ByteVector &rndb,
+                                                           std::uint16_t counter,
+                                                           std::uint16_t length)
 {
-    ByteVector SV1, emptyIV(16), kdf_SV1_input = {0xA5, 0x5A, 0x00, 0x01, 0x00, 0x80},
-                                 kdf_SV2_input = {0x5A, 0xA5, 0x00, 0x01, 0x00, 0x80};
+    ByteVector SV1;
+    ByteVector kdf_SV1_input = {0xA5, 0x5A, static_cast<uint8_t>(counter >> 8),
+                                static_cast<uint8_t>(counter), static_cast<uint8_t>(length >> 8),
+                                static_cast<uint8_t>(length)};
+    ByteVector kdf_SV2_input = kdf_SV1_input;
+    kdf_SV2_input[0] = 0x5A;
+    kdf_SV2_input[1] = 0xA5;
 
 
     // SV1
@@ -75,25 +83,48 @@ std::tuple<ByteVector, ByteVector> DESFireEV2Crypto::getSV(const ByteVector &rnd
 void DESFireEV2Crypto::generateSessionKey(const ByteVector &key_data,
                                           const ByteVector &rnda, const ByteVector &rndb)
 {
-    auto sv = getSV(rnda, rndb);
-
-    d_sessionKey    = openssl::CMACCrypto::cmac(key_data, "aes", std::get<0>(sv), {});
-    d_macSessionKey = openssl::CMACCrypto::cmac(key_data, "aes", std::get<1>(sv), {});
-
-    cmdctr_ = 0;
-    d_cipher.reset(new openssl::AESCipher());
-    d_mac_size   = 8;
+    generateSessionKey(rnda, rndb, [&key_data](const ByteVector &data) {
+        return openssl::CMACCrypto::cmac(key_data, "aes", data, {});
+    }, key_data.size());
 }
 
-void DESFireEV2Crypto::sam_generateSessionKey(const ByteVector &rnda,
-                                              const ByteVector &rndb,
-                                              std::shared_ptr<SAMAV2ISO7816Commands> cmd)
+void DESFireEV2Crypto::generateSessionKey(std::shared_ptr<Key> key,
+                                          const ByteVector &rnda, const ByteVector &rndb)
 {
-    auto sv = getSV(rnda, rndb);
+    EXCEPTION_ASSERT_WITH_LOG(key, LibLogicalAccessException, "Missing EV2 authentication key.");
+    generateSessionKey(rnda, rndb, [key](const ByteVector &data) {
+        return AESCryptoService().aes_cmac(data, key);
+    }, key->getLength());
+}
 
-    d_sessionKey    = cmd->cmacOffline(std::get<0>(sv));
-    d_macSessionKey = cmd->cmacOffline(std::get<1>(sv));
+void DESFireEV2Crypto::generateSessionKey(
+    const ByteVector &rnda, const ByteVector &rndb,
+    const std::function<ByteVector(const ByteVector &)> &cmac, std::size_t sessionKeySize)
+{
+    EXCEPTION_ASSERT_WITH_LOG(rnda.size() == 16 && rndb.size() == 16 && cmac &&
+                              (sessionKeySize == 16 || sessionKeySize == 32),
+                              LibLogicalAccessException, "Invalid EV2 session key input.");
+    const auto deriveBlock = [&cmac](const ByteVector &input) {
+        const ByteVector block = cmac(input);
+        EXCEPTION_ASSERT_WITH_LOG(block.size() == 16, LibLogicalAccessException,
+                                  "Invalid EV2 session key CMAC block length.");
+        return block;
+    };
+    const auto length = static_cast<std::uint16_t>(sessionKeySize * 8);
+    const auto sv = getSV(rnda, rndb, 1, length);
+    ByteVector sessionKey = deriveBlock(std::get<0>(sv));
+    ByteVector macSessionKey = deriveBlock(std::get<1>(sv));
+    if (sessionKeySize == 32)
+    {
+        const auto sv2 = getSV(rnda, rndb, 2, length);
+        const auto encBlock = deriveBlock(std::get<0>(sv2));
+        const auto macBlock = deriveBlock(std::get<1>(sv2));
+        sessionKey.insert(sessionKey.end(), encBlock.begin(), encBlock.end());
+        macSessionKey.insert(macSessionKey.end(), macBlock.begin(), macBlock.end());
+    }
 
+    d_sessionKey = sessionKey;
+    d_macSessionKey = macSessionKey;
     cmdctr_ = 0;
     d_cipher.reset(new openssl::AESCipher());
     d_mac_size   = 8;

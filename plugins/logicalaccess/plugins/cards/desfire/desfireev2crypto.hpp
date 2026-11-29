@@ -1,12 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <tuple>
 
 #include <logicalaccess/lla_fwd.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecrypto.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 
 namespace logicalaccess
 {
@@ -37,9 +37,18 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
      */
     static ByteVector auth_ev2_part2(const ByteVector &data, const ByteVector &rnda);
 
+    /**
+     * Derive 16- or 32-byte session keys using the authentication key length.
+     * The CMAC callback returns a 16-byte AES-CMAC block for each KDF input.
+     */
     void generateSessionKey(const ByteVector &key_data, const ByteVector &rnda, const ByteVector &rndb);
 
-    void sam_generateSessionKey(const ByteVector &rnda, const ByteVector &rndb, std::shared_ptr<SAMAV2ISO7816Commands> cmd);
+    void generateSessionKey(std::shared_ptr<Key> key, const ByteVector &rnda,
+                            const ByteVector &rndb);
+
+    void generateSessionKey(const ByteVector &rnda, const ByteVector &rndb,
+                            const std::function<ByteVector(const ByteVector &)> &cmac,
+                            std::size_t sessionKeySize = 16);
 
     void setTI(const ByteVector &ti)
     {
@@ -128,7 +137,8 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
   private:
     ByteVector getIVEncrypt(bool cmdData);
 
-    static std::tuple<ByteVector, ByteVector> getSV(const ByteVector &rnda, const ByteVector &rndb);
+    static std::tuple<ByteVector, ByteVector> getSV(const ByteVector &rnda, const ByteVector &rndb,
+                                                   std::uint16_t counter, std::uint16_t length);
 
     ByteVector ti_;
     std::uint16_t cmdctr_;

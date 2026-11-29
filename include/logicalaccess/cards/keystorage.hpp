@@ -54,6 +54,12 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
                                   std::shared_ptr<Key> key);
 
     /**
+     * Calculate an AES-CMAC. The default uses the storage's AES-CBC encryption;
+     * storages can override this to use a native MAC operation.
+     */
+    virtual ByteVector aesCmac(const ByteVector &data, std::shared_ptr<Key> key);
+
+    /**
      * \brief Get the key storage instance from a key storage type.
      * \return The key storage instance.
      */

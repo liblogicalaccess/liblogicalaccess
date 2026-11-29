@@ -25,17 +25,19 @@ KeyStorageType ComputerMemoryKeyStorage::getType() const
 ByteVector ComputerMemoryKeyStorage::aesEncrypt(const ByteVector &data, const ByteVector &iv,
                                                 std::shared_ptr<Key> key)
 {
-    EXCEPTION_ASSERT_WITH_LOG(key && key->getData().size() == 16,
+    const ByteVector keyData = key ? key->getData() : ByteVector();
+    EXCEPTION_ASSERT_WITH_LOG(keyData.size() == 16 || keyData.size() == 32,
                               LibLogicalAccessException, "Key length is not valid for AES crypto");
-    return AESHelper::AESEncrypt(data, key->getData(), iv);
+    return AESHelper::AESEncrypt(data, keyData, iv);
 }
 
 ByteVector ComputerMemoryKeyStorage::aesDecrypt(const ByteVector &data, const ByteVector &iv,
                                                 std::shared_ptr<Key> key)
 {
-    EXCEPTION_ASSERT_WITH_LOG(key && key->getData().size() == 16,
+    const ByteVector keyData = key ? key->getData() : ByteVector();
+    EXCEPTION_ASSERT_WITH_LOG(keyData.size() == 16 || keyData.size() == 32,
                               LibLogicalAccessException, "Key length is not valid for AES crypto");
-    return AESHelper::AESDecrypt(data, key->getData(), iv);
+    return AESHelper::AESDecrypt(data, keyData, iv);
 }
 
 void ComputerMemoryKeyStorage::serialize(boost::property_tree::ptree &parentNode)

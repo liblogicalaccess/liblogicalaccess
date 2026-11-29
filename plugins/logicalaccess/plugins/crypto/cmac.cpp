@@ -16,6 +16,52 @@ namespace logicalaccess
 {
 namespace openssl
 {
+namespace
+{
+ByteVector finishCmac(const ByteVector &data, const ByteVector &iv, ByteVector L,
+                      unsigned int blockSize, unsigned int paddingSize, bool forceK2Use,
+                      const CMACCrypto::CBCEncrypt &encrypt)
+{
+    EXCEPTION_ASSERT_WITH_LOG(L.size() == blockSize, LibLogicalAccessException,
+                              "Invalid CMAC subkey block length.");
+    const unsigned char rb = blockSize == 8 ? 0x1b : 0x87;
+    const ByteVector k1 = CMACCrypto::shift_string(L, (L[0] & 0x80) ? rb : 0x00);
+    const ByteVector k2 = CMACCrypto::shift_string(k1, (k1[0] & 0x80) ? rb : 0x00);
+
+    if (paddingSize == 0)
+        paddingSize = blockSize;
+    size_t pad = (paddingSize - (data.size() % paddingSize)) % paddingSize;
+    if (data.empty())
+        pad = paddingSize;
+
+    ByteVector padded = data;
+    if (pad > 0)
+    {
+        padded.push_back(0x80);
+        padded.resize(padded.size() + pad - 1, 0x00);
+    }
+
+    const ByteVector &subkey = (pad == 0 && !forceK2Use) ? k1 : k2;
+    EXCEPTION_ASSERT_WITH_LOG(padded.size() >= subkey.size(), LibLogicalAccessException,
+                              "Invalid CMAC padding size.");
+    for (size_t i = 0; i < subkey.size(); ++i)
+        padded[padded.size() - subkey.size() + i] ^= subkey[i];
+
+    ByteVector result = encrypt(padded, iv);
+    EXCEPTION_ASSERT_WITH_LOG(result.size() == padded.size(), LibLogicalAccessException,
+                              "Invalid CMAC encryption result length.");
+    return ByteVector(result.end() - blockSize, result.end());
+}
+}
+
+ByteVector CMACCrypto::aesCmac(const ByteVector &data, const CBCEncrypt &encrypt)
+{
+    EXCEPTION_ASSERT_WITH_LOG(static_cast<bool>(encrypt), LibLogicalAccessException,
+                              "Missing AES-CMAC encryption operation.");
+    const ByteVector zero(16, 0);
+    return finishCmac(data, zero, encrypt(zero, zero), 16, 16, false, encrypt);
+}
+
 ByteVector CMACCrypto::cmac(const ByteVector &key, std::string crypto,
                             const ByteVector &data, const ByteVector &iv,
                             int padding_size)
@@ -64,107 +110,28 @@ ByteVector CMACCrypto::cmac(const ByteVector &key,
         iv.reset(new AESInitializationVector(AESInitializationVector::createNull()));
     }
 
-    unsigned char Rb;
-
-    // TDES
-    if (cipherMAC->getBlockSize() == 8)
-    {
-        Rb = 0x1b;
-    }
-    // AES
-    else
-    {
-        Rb = 0x87;
-    }
-
     ByteVector blankbuf;
     blankbuf.resize(cipherK1K2->getBlockSize(), 0x00);
     ByteVector L;
     cipherK1K2->cipher(blankbuf, L, *symkey.get(), *iv.get(), false);
 
-    ByteVector K1;
-    if ((L[0] & 0x80) == 0x00)
-    {
-        K1 = shift_string(L);
-    }
-    else
-    {
-        K1 = shift_string(L, Rb);
-    }
-
-    ByteVector K2;
-    if ((K1[0] & 0x80) == 0x00)
-    {
-        K2 = shift_string(K1);
-    }
-    else
-    {
-        K2 = shift_string(K1, Rb);
-    }
-
-	if (padding_size == 0)
-    {
-        padding_size = cipherMAC->getBlockSize();
-    }
-    int pad = (padding_size - (data.size() % padding_size)) % padding_size;
-    if (data.size() == 0)
-        pad = padding_size;
-
-    ByteVector padded_data = data;
-    if (pad > 0)
-    {
-        padded_data.push_back(0x80);
-        if (pad > 1)
-        {
-            for (int i = 0; i < (pad - 1); ++i)
-            {
-                padded_data.push_back(0x00);
-            }
-        }
-    }
-
-    // XOR with K1
-    if (pad == 0 && !forceK2Use)
-    {
-        for (unsigned int i = 0; i < K1.size(); ++i)
-        {
-            padded_data[padded_data.size() - K1.size() + i] = static_cast<unsigned char>(
-                padded_data[padded_data.size() - K1.size() + i] ^ K1[i]);
-        }
-    }
-    // XOR with K2
-    else
-    {
-        for (unsigned int i = 0; i < K2.size(); ++i)
-        {
-            padded_data[padded_data.size() - K2.size() + i] = static_cast<unsigned char>(
-                padded_data[padded_data.size() - K2.size() + i] ^ K2[i]);
-        }
-    }
-
-    ByteVector ret;
-    if (lastIV.size() > 0)
-	{
-		// 3DES
-		if (std::dynamic_pointer_cast<DESCipher>(cipherMAC))
-		{
-			iv.reset(
-				new DESInitializationVector(DESInitializationVector::createFromData(lastIV)));
-		}
-		// AES
-		else
-		{
-			iv.reset(
-				new AESInitializationVector(AESInitializationVector::createFromData(lastIV)));
-		}
-	}
-    cipherMAC->cipher(padded_data, ret, *symkey.get(), *iv.get(), false);
-
-	if (ret.size() > cipherMAC->getBlockSize())
-    {
-        ret = ByteVector(ret.end() - cipherMAC->getBlockSize(), ret.end());
-    }
-    return ret;
+    return finishCmac(data, lastIV, L, cipherMAC->getBlockSize(), padding_size,
+                      forceK2Use,
+                      [cipherMAC, symkey, iv](const ByteVector &padded, const ByteVector &initialIV) {
+                          std::shared_ptr<InitializationVector> selectedIV = iv;
+                          if (!initialIV.empty())
+                          {
+                              if (std::dynamic_pointer_cast<DESCipher>(cipherMAC))
+                                  selectedIV.reset(new DESInitializationVector(
+                                      DESInitializationVector::createFromData(initialIV)));
+                              else
+                                  selectedIV.reset(new AESInitializationVector(
+                                      AESInitializationVector::createFromData(initialIV)));
+                          }
+                          ByteVector result;
+                          cipherMAC->cipher(padded, result, *symkey, *selectedIV, false);
+                          return result;
+                      });
 }
 
 ByteVector CMACCrypto::shift_string(const ByteVector &buf, unsigned char xorparam)

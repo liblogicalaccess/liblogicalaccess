@@ -11,6 +11,7 @@
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/cards/pkcskeystorage.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/plugins/crypto/cmac.hpp>
 
 namespace logicalaccess
 {
@@ -26,6 +27,14 @@ ByteVector KeyStorage::aesDecrypt(const ByteVector &, const ByteVector &,
 {
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                              "AES decryption is not supported by this key storage");
+}
+
+ByteVector KeyStorage::aesCmac(const ByteVector &data, std::shared_ptr<Key> key)
+{
+    return openssl::CMACCrypto::aesCmac(
+        data, [this, key](const ByteVector &input, const ByteVector &iv) {
+            return aesEncrypt(input, iv, key);
+        });
 }
 
 std::shared_ptr<KeyStorage> KeyStorage::getKeyStorageFromType(KeyStorageType kst)

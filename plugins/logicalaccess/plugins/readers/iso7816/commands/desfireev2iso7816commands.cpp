@@ -5,6 +5,8 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
+#include <logicalaccess/cards/aes128key.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/plugins/crypto/lla_random.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/signature_helper.hpp>
@@ -230,34 +232,53 @@ void DESFireEV2ISO7816Commands::authenticateEV2First(
     EXCEPTION_ASSERT_WITH_LOG(
         currentKey && currentKey->getKeyType() == DESFireKeyType::DF_KEY_AES,
         LibLogicalAccessException, "Invalid key type: expected DF_KEY_AES");
+    std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
+    ByteVector diversify = getKeyInformations(key, keyno);
+    std::shared_ptr<Key> operationKey = key;
+    if (key->getKeyStorage()->getType() == KST_COMPUTER_MEMORY)
+    {
+        ByteVector keydiv;
+        crypto->getKey(key, diversify, keydiv);
+        operationKey = std::make_shared<AES128Key>(keydiv);
+    }
+    else
+    {
+        EXCEPTION_ASSERT_WITH_LOG(!key->getKeyDiversification(), LibLogicalAccessException,
+                                  "External AES key diversification is not supported.");
+    }
+    EXCEPTION_ASSERT_WITH_LOG(operationKey->getKeyStorage()->supportsAES(),
+                              LibLogicalAccessException,
+                              "Key storage does not support AES operations.");
+
+    crypto->invalidateAuthentication();
     ByteVector cmd = {keyno, 0}; // LenCap
 
     auto response = transmit_plain(DFEV2_INS_AUTHENTICATE_EV2_FIRST, cmd);
-    EXCEPTION_ASSERT_WITH_LOG(response.getData().size() > 0, LibLogicalAccessException,
-                              "Response is too short");
+    EXCEPTION_ASSERT_WITH_LOG(response.getData().size() == 16, LibLogicalAccessException,
+                              "Invalid EV2 authentication challenge length.");
 
-    ByteVector keydiv;
-    std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
-    ByteVector diversify            = getKeyInformations(key, keyno);
-
-    crypto->getKey(key, diversify, keydiv);
-
-    auto key_data       = keydiv;
+    AESCryptoService aes;
     auto rnda           = RandomHelper::bytes(16);
-    auto rndb           = AESHelper::AESDecrypt(response.getData(), key_data, {});
+    auto rndb           = aes.aes_decrypt(response.getData(), {}, operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(rndb.size() == 16, LibLogicalAccessException,
+                              "Invalid EV2 decrypted challenge length.");
     auto challenge_resp = DESFireEV2Crypto::get_challenge_response(rndb, rnda);
-    challenge_resp      = AESHelper::AESEncrypt(challenge_resp, key_data, {});
+    challenge_resp      = aes.aes_encrypt(challenge_resp, {}, operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(challenge_resp.size() == 32, LibLogicalAccessException,
+                              "Invalid EV2 challenge response length.");
     response            = transmit_plain(DF_INS_ADDITIONAL_FRAME, challenge_resp);
-    EXCEPTION_ASSERT_WITH_LOG(response.getData().size() >= 32, LibLogicalAccessException,
-                              "Response is too short");
-    auto decdata = AESHelper::AESDecrypt(response.getData(), key_data, {});
+    EXCEPTION_ASSERT_WITH_LOG(response.getData().size() == 32, LibLogicalAccessException,
+                              "Invalid EV2 authentication response length.");
+    auto decdata = aes.aes_decrypt(response.getData(), {}, operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(decdata.size() == 32, LibLogicalAccessException,
+                              "Invalid EV2 decrypted response length.");
 
     // throw on error.
     auto ti = DESFireEV2Crypto::auth_ev2_part2(decdata, rnda);
 
+    crypto->generateSessionKey(operationKey, rnda, rndb);
     crypto->setTI(ti);
     crypto->setCmdCtr(0);
-    crypto->generateSessionKey(key_data, rnda, rndb);
 
     getDESFireChip()->getCrypto()->d_auth_method  = CryptoMethod::CM_EV2;
     getDESFireChip()->getCrypto()->d_currentKeyNo = keyno;
@@ -327,7 +348,9 @@ void DESFireEV2ISO7816Commands::sam_authenticateEV2First(uint8_t keyno,
 
         crypto->setTI(ti);
         crypto->setCmdCtr(0);
-        crypto->sam_generateSessionKey(rndPcd, rndPicc, samAV2Cmd);
+        crypto->generateSessionKey(rndPcd, rndPicc, [samAV2Cmd](const ByteVector &data) {
+            return samAV2Cmd->cmacOffline(data);
+        });
     }
     else
     {

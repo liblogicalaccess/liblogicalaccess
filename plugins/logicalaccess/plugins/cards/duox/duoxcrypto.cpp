@@ -21,6 +21,7 @@
 #include <logicalaccess/plugins/crypto/aes_symmetric_key.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
 // TODO : Replace throw by EXCEPTION_ASSERT_WITH_LOG. But this will be part of a larger refactor.
 // Don't touch it for now.

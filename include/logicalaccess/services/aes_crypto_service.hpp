@@ -19,6 +19,8 @@ class LLA_CORE_API AESCryptoService
     ByteVector aes_decrypt(const ByteVector &data, const ByteVector &iv,
                            std::shared_ptr<Key> key);
 
+    ByteVector aes_cmac(const ByteVector &data, std::shared_ptr<Key> key);
+
   private:
     // Adjust IV. If `iv` is empty vector, return an full zero iv.
     ByteVector adjust_iv(const ByteVector &iv);

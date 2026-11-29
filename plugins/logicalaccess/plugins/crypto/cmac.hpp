@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <memory>
+#include <functional>
 #include <logicalaccess/plugins/crypto/openssl.hpp>
 #include <logicalaccess/plugins/crypto/openssl_symmetric_cipher.hpp>
 #include <logicalaccess/lla_fwd.hpp>
@@ -17,6 +18,7 @@ namespace openssl
 class LLA_CRYPTO_API CMACCrypto
 {
   public:
+    using CBCEncrypt = std::function<ByteVector(const ByteVector &, const ByteVector &)>;
     CMACCrypto()
     {
         OpenSSLInitializer::GetInstance();
@@ -50,6 +52,12 @@ class LLA_CRYPTO_API CMACCrypto
                            std::shared_ptr<SymmetricCipher> cipherMAC,
                            const ByteVector &data, const ByteVector &lastIV = {},
                            unsigned int padding_size = 0, bool forceK2Use = false);
+
+    /**
+     * Calculate an AES-CMAC using an AES-CBC encryption operation with no padding.
+     * The encryption operation must return one ciphertext byte per input byte.
+     */
+    static ByteVector aesCmac(const ByteVector &data, const CBCEncrypt &encrypt);
 
     /**
      * \brief Shift a string.

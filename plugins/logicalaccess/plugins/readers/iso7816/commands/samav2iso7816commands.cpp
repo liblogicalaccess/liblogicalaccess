@@ -1189,75 +1189,10 @@ ByteVector SAMAV2ISO7816Commands::encipherOfflineData(const ByteVector &data)
 
 ByteVector SAMAV2ISO7816Commands::cmacOffline(const ByteVector &data)
 {
-    unsigned char Rb = 0x87;
-
-    ByteVector blankbuf;
-    blankbuf.resize(sam::AES_BLOCK_SIZE, 0x00);
-    ByteVector L = encipherOfflineData(blankbuf);
-
-    ByteVector K1;
-    if ((L[0] & 0x80) == 0x00)
-    {
-        K1 = openssl::CMACCrypto::shift_string(L);
-    }
-    else
-    {
-        K1 = openssl::CMACCrypto::shift_string(L, Rb);
-    }
-
-    ByteVector K2;
-    if ((K1[0] & 0x80) == 0x00)
-    {
-        K2 = openssl::CMACCrypto::shift_string(K1);
-    }
-    else
-    {
-        K2 = openssl::CMACCrypto::shift_string(K1, Rb);
-    }
-
-    int pad = (sam::AES_BLOCK_SIZE - (data.size() % sam::AES_BLOCK_SIZE)) % sam::AES_BLOCK_SIZE;
-    if (data.size() == 0)
-        pad = sam::AES_BLOCK_SIZE;
-
-    ByteVector padded_data = data;
-    if (pad > 0)
-    {
-        padded_data.push_back(0x80);
-        if (pad > 1)
-        {
-            for (int i = 0; i < (pad - 1); ++i)
-            {
-                padded_data.push_back(0x00);
-            }
-        }
-    }
-
-    // XOR with K1
-    if (pad == 0)
-    {
-        for (unsigned int i = 0; i < K1.size(); ++i)
-        {
-            padded_data[padded_data.size() - K1.size() + i] = static_cast<unsigned char>(
-                padded_data[padded_data.size() - K1.size() + i] ^ K1[i]);
-        }
-    }
-    // XOR with K2
-    else
-    {
-        for (unsigned int i = 0; i < K2.size(); ++i)
-        {
-            padded_data[padded_data.size() - K2.size() + i] = static_cast<unsigned char>(
-                padded_data[padded_data.size() - K2.size() + i] ^ K2[i]);
-        }
-    }
-
-    ByteVector cmac = encipherOfflineData(padded_data);
-    if (cmac.size() > sam::AES_BLOCK_SIZE)
-    {
-        cmac = ByteVector(cmac.end() - sam::AES_BLOCK_SIZE, cmac.end());
-    }
-
-    return cmac;
+    return openssl::CMACCrypto::aesCmac(
+        data, [this](const ByteVector &input, const ByteVector &) {
+            return encipherOfflineData(input);
+        });
 }
 
 void SAMAV2ISO7816Commands::PKI_GenerateKeyPair(

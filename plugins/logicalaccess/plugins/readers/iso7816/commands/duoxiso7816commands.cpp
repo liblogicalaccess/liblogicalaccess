@@ -959,9 +959,10 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
         EXCEPTION_ASSERT_WITH_LOG(rndAPrime == expectedRndAPrime,
             LibLogicalAccessException, "AuthenticateEV2NonFirst authentication failed : invalid RndA'.");
 
-        // Establish the EV2 secure-messaging session.
-        // Don't reset the existing TI or command counter on success !
-        duoxCrypto->generateSessionKey(keyDiv, rndA, rndB);
+        auto sessionKeys = duoxCrypto->deriveSessionKeys(keyDiv, rndA, rndB);
+        security::SecureZeroGuard sessionGuard{&sessionKeys.first, &sessionKeys.second};
+        duoxCrypto->d_sessionKey = sessionKeys.first;
+        duoxCrypto->d_macSessionKey = sessionKeys.second;
         duoxCrypto->d_currentKeyNo = keyno;
         duoxCrypto->setKey(duoxCrypto->d_currentAid, 0, keyno, key);
     }
