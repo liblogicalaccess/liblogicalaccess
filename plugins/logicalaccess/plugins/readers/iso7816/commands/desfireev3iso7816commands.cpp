@@ -64,12 +64,6 @@ void DESFireEV3ISO7816Commands::authenticateEV2First(uint8_t keyno,
     DESFireEV2ISO7816Commands::authenticateEV2First(keyno, key);
 }
 
-void DESFireEV3ISO7816Commands::sam_authenticateEV2First(uint8_t keyno,
-                                                         std::shared_ptr<DESFireKey> key)
-{
-    DESFireEV2ISO7816Commands::sam_authenticateEV2First(keyno, key);
-}
-
 void DESFireEV3ISO7816Commands::createApplication(
     unsigned int aid, DESFireKeySettings settings, unsigned char maxNbKeys,
     DESFireKeyType cryptoMethod, FidSupport fidSupported, unsigned short isoFID,

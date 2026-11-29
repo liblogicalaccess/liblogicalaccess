@@ -1165,6 +1165,8 @@ void SAMAV2ISO7816Commands::activateOfflineKey(unsigned char keyno, unsigned cha
 
 ByteVector SAMAV2ISO7816Commands::decipherOfflineData(const ByteVector &data)
 {
+    EXCEPTION_ASSERT_WITH_LOG(data.size() <= sam::MAX_SECURE_APDU_DATA_SIZE,
+                              LibLogicalAccessException, "SAM offline ciphertext is too large.");
     const unsigned char lc = static_cast<unsigned char>(data.size());
     ByteVector decipherOfflineData = {d_cla, sam::ins::offline::DecipherData, 0x00, 0x00, lc, 0x00};
     decipherOfflineData.insert(decipherOfflineData.end() - 1, data.begin(), data.end());
@@ -1177,6 +1179,8 @@ ByteVector SAMAV2ISO7816Commands::decipherOfflineData(const ByteVector &data)
 
 ByteVector SAMAV2ISO7816Commands::encipherOfflineData(const ByteVector &data)
 {
+    EXCEPTION_ASSERT_WITH_LOG(data.size() <= sam::MAX_SECURE_APDU_DATA_SIZE,
+                              LibLogicalAccessException, "SAM offline plaintext is too large.");
     const unsigned char lc = static_cast<unsigned char>(data.size());
     ByteVector encipherOfflineData = {d_cla, sam::ins::offline::EncipherData, 0x00, 0x00, lc, 0x00};
     encipherOfflineData.insert(encipherOfflineData.end() - 1, data.begin(), data.end());

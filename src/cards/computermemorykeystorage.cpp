@@ -46,18 +46,7 @@ ByteVector ComputerMemoryKeyStorage::aesDecrypt(const ByteVector &data, const By
 void ComputerMemoryKeyStorage::diversifyKey(std::shared_ptr<Key> key,
                                              const ByteVector &diversification)
 {
-    EXCEPTION_ASSERT_WITH_LOG(key && key->getKeyStorage().get() == this &&
-                              key->getKeyDiversification(), LibLogicalAccessException,
-                              "Key diversification requires a key in this storage and a diversification method");
-    if (diversification.empty())
-        return;
-
-    ByteVector diversifiedKey = key->getKeyDiversification()->getDiversifiedKey(key, diversification);
-    security::SecureZeroGuard keyGuard{&diversifiedKey};
-    EXCEPTION_ASSERT_WITH_LOG(!diversifiedKey.empty() &&
-                              (key->getLength() == 0 || diversifiedKey.size() == key->getLength()),
-                              LibLogicalAccessException, "Invalid diversified key length");
-    key->setData(diversifiedKey);
+    diversifyKeyToMemory(key, diversification, false);
 }
 
 ByteVector ComputerMemoryKeyStorage::exportKeyData(std::shared_ptr<Key> key)

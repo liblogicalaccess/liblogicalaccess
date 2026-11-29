@@ -71,6 +71,12 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
     virtual ~DESFireCrypto();
 
     /**
+     * Clear authentication and secure-messaging state without changing the selected
+     * application or configured keys.
+     */
+    virtual void invalidateAuthentication();
+
+    /**
      * \brief Decipher data step 2.
      * \param data The data buffer
      */

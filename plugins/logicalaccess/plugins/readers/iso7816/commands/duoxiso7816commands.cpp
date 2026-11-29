@@ -878,6 +878,15 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
     EXCEPTION_ASSERT_WITH_LOG(currentKey != nullptr,
         LibLogicalAccessException, "DUOX EV2 AuthenticateEV2NonFirst requires an authentication key.");
 
+    validateAESKey(*currentKey);
+    const DESFireKeyAuthentication::Exchange exchange =
+        [this](std::uint8_t instruction, const ByteVector &data) {
+            return transmit_plain(instruction, data);
+        };
+    if (authenticateWithKeyStorage(DESFireAuthenticationMode::DUOXNonFirst, keyno,
+                                   currentKey, exchange, nullptr))
+        return;
+
     auto key = std::make_shared<DESFireKey>(*currentKey);
     const auto diversification = getKeyInformations(key, keyno);
     const auto operationKey = prepareAESAuthenticationKey(key, diversification);
@@ -2529,6 +2538,17 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
 
     try
     {
+        DESFireAuthenticationOptions options;
+        options.secondaryApplication = secondaryApplication;
+        options.pcdCapabilities = pcdCap2;
+        const DESFireKeyAuthentication::Exchange exchange =
+            [this](std::uint8_t instruction, const ByteVector &data) {
+                return transmit_plain(instruction, data);
+            };
+        if (authenticateWithKeyStorage(DESFireAuthenticationMode::DUOXFirst, targetedKeyNo,
+                                       key, exchange, nullptr, options))
+            return;
+
         const auto diversification = getKeyInformations(key, targetedKeyNo);
         const auto operationKey = prepareAESAuthenticationKey(key, diversification);
         AESCryptoService aes;
@@ -3002,11 +3022,6 @@ void DUOXISO7816Commands::setConfiguration(const duox::configuration::Payload &c
 {
     DESFireEV3ISO7816Commands::authenticateEV2First(keyno, key);
 }*/
-
-void DUOXISO7816Commands::sam_authenticateEV2First(uint8_t keyno, std::shared_ptr<DESFireKey> key)
-{
-    DESFireEV3ISO7816Commands::sam_authenticateEV2First(keyno, key);
-}
 
 void DUOXISO7816Commands::createApplication(
     unsigned int aid, DESFireKeySettings settings, unsigned char maxNbKeys,

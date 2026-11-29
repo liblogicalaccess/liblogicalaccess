@@ -401,42 +401,12 @@ void DESFireEV2Crypto::duplicateKeySet(std::uint8_t keySetNbToDuplicate, std::ui
 
 void DESFireEV2Crypto::invalidateAuthentication()
 {
-    // Wipe authentication and session-sensitive material before releasing it
-    auto secureClear = [](ByteVector &v)
-    {
-        logicalaccess::security::secureZeroBuffer(v);
-        v.clear();
-    };
-
-    // Session keys and authentication key
-    secureClear(d_sessionKey);
-    secureClear(d_macSessionKey);
-    secureClear(d_authkey);
-
-    // Authentication nonces
-    secureClear(d_rndA);
-    secureClear(d_rndB);
-
-    // EV2 transaction state
-    secureClear(ti_);
+    DESFireCrypto::invalidateAuthentication();
+    security::secureZeroBuffer(d_macSessionKey);
+    d_macSessionKey.clear();
+    security::secureZeroBuffer(ti_);
+    ti_.clear();
     cmdctr_ = 0;
-
-    // Secure-messaging and chaining state
-    secureClear(d_lastIV);
-    secureClear(d_last_left);
-
-    // Pending protocol data
-    secureClear(d_buf);
-
-    // No authenticated cipher remains.
-    d_cipher.reset();
-
-    // Return to the unauthenticated/default protocol state
-    d_auth_method  = CM_LEGACY;
-    d_currentKeyNo = 0;
-    d_mac_size     = 4;
-
-    // Keep d_currentAid and d_keys intact because it's selection state, not authentication state
 }
 
 void DESFireEV2Crypto::initializeSecureMessagingState()

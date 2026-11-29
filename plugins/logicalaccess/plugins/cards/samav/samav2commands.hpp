@@ -10,6 +10,7 @@
 #include <logicalaccess/plugins/cards/samav/samtypes.hpp>
 #include <logicalaccess/plugins/cards/samav/samcommands.hpp>
 #include <openssl/rsa.h>
+#include <mutex>
 
 namespace logicalaccess
 {
@@ -19,6 +20,7 @@ template <typename T, typename S>
 class SAMAV2Commands : public ICommands
 {
   public:
+    std::mutex &offlineCryptoMutex() { return offlineCryptoMutex_; }
     virtual ByteVector dumpSecretKey(unsigned char keyno, unsigned char keyversion, const ByteVector& divInput) = 0;
 
     virtual void activateOfflineKey(unsigned char keyno, unsigned char keyversion, const ByteVector& divInput) = 0;
@@ -86,6 +88,9 @@ class SAMAV2Commands : public ICommands
     virtual ByteVector PKI_DecipherData(unsigned char hashAlgo,
                                             unsigned char keyNoDec,
                                             const ByteVector &encData) = 0;
+
+  private:
+    std::mutex offlineCryptoMutex_;
 };
 }
 

@@ -4,6 +4,7 @@
 #include <memory>
 #include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecrypto.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <vector>
 #include <logicalaccess/myexception.hpp>
 #include <cstring>
@@ -44,19 +45,13 @@ ByteVector OmnitechKeyDiversification::getDiversifiedKey(std::shared_ptr<Key> ke
     ByteVector keydiv;
 
     std::shared_ptr<DESFireKey> desfirekey = std::dynamic_pointer_cast<DESFireKey>(key);
+    EXCEPTION_ASSERT_WITH_LOG(desfirekey && key->getKeyStorage() && diversify.size() >= 16,
+                              LibLogicalAccessException, "Invalid Omnitech key or diversification input.");
 
     ByteVector iv;
     // Two time, to have ECB and not CBC mode
-    ByteVector vkeydata;
-    if (desfirekey->isEmpty())
-    {
-        vkeydata.resize(desfirekey->getLength(), 0x00);
-    }
-    else
-    {
-        ByteVector keycipher = desfirekey->getData();
-        vkeydata.insert(vkeydata.end(), keycipher.begin(), keycipher.end());
-    }
+    ByteVector vkeydata = key->getKeyStorage()->exportKeyData(key);
+    security::SecureZeroGuard keyGuard{&vkeydata};
 
     ByteVector r = DESFireCrypto::sam_CBC_send(
         vkeydata, iv, ByteVector(diversify.begin(), diversify.begin() + 8));

@@ -291,10 +291,6 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      */
     void setConfiguration(const ByteVector &ats) override;
 
-    virtual void sam_iso_authenticate(std::shared_ptr<DESFireKey> key,
-                                      DESFireISOAlgorithm algorithm, bool isMasterCardKey,
-                                      unsigned char keyno);
-
     void selectApplication(unsigned int aid) override;
 
     /**

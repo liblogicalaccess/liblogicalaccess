@@ -55,6 +55,11 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
         ti_ = ti;
     }
 
+    const ByteVector &getTI() const
+    {
+        return ti_;
+    }
+
     void setCmdCtr(std::uint16_t i)
     {
         cmdctr_ = i;
@@ -125,7 +130,7 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
      *
      * This must be called whenever the current authentication session is no longer valid and must not be reused
      */
-    void invalidateAuthentication();
+    void invalidateAuthentication() override;
     
     /**
      * \brief Initialize the DUOX secure-messaging state.

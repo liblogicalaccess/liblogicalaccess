@@ -2,11 +2,13 @@
 #include <logicalaccess/utils.hpp>
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
+#include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/cards/aes128key.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <boost/property_tree/ptree.hpp>
 
 using namespace logicalaccess;
 
@@ -113,6 +115,34 @@ TEST(test_key_storage, memory_diversification_handles_variable_length_keys)
     key->setKeyDiversification(std::make_shared<TestDiversification>(ByteVector{}));
     EXPECT_THROW(key->getKeyStorage()->diversifyKey(key, {1}), LibLogicalAccessException);
     EXPECT_EQ(derived, key->getData());
+}
+
+TEST(test_key_storage, opaque_storage_rejects_legacy_diversification)
+{
+    auto storage = std::make_shared<RecordingStorage>();
+    auto key = std::make_shared<VariableLengthKey>();
+    key->setKeyStorage(storage);
+    key->setKeyDiversification(std::make_shared<TestDiversification>(ByteVector(16, 0x42)));
+    EXPECT_THROW(storage->diversifyKey(key, {1}), LibLogicalAccessException);
+    EXPECT_EQ(storage, key->getKeyStorage());
+}
+
+TEST(test_key_storage, sam_offline_crypto_configuration_roundtrips_and_defaults)
+{
+    SAMKeyStorage storage;
+    EXPECT_FALSE(storage.getUseOfflineCrypto());
+    storage.setKeySlot(0x17);
+    storage.setUseOfflineCrypto(true);
+    boost::property_tree::ptree tree;
+    storage.serialize(tree);
+    SAMKeyStorage restored;
+    restored.unSerialize(tree.get_child("SAMKeyStorage"));
+    EXPECT_TRUE(restored.getUseOfflineCrypto());
+    EXPECT_EQ(0x17, restored.getKeySlot());
+
+    tree.get_child("SAMKeyStorage").erase("UseOfflineCrypto");
+    restored.unSerialize(tree.get_child("SAMKeyStorage"));
+    EXPECT_FALSE(restored.getUseOfflineCrypto());
 }
 
 TEST(test_key_storage, aes_cmac_with_non_exportable_key)

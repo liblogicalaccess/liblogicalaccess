@@ -84,9 +84,6 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Commands : public ICommands
 
     virtual void authenticateEV2First(uint8_t keyno, std::shared_ptr<DESFireKey> key) = 0;
 
-    virtual void sam_authenticateEV2First(uint8_t keyno,
-                                          std::shared_ptr<DESFireKey> key) = 0;
-
     virtual void createApplication(
         unsigned int aid, DESFireKeySettings settings, unsigned char maxNbKeys,
         DESFireKeyType cryptoMethod, FidSupport fidSupported = FIDS_NO_ISO_FID,

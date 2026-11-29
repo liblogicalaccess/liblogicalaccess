@@ -9,6 +9,7 @@
 
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecrypto.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfirekeyauthentication.hpp>
 #include <logicalaccess/plugins/cards/iso7816/readercardadapters/iso7816readercardadapter.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunit.hpp>
 #include <logicalaccess/cards/samchip.hpp>
@@ -28,6 +29,7 @@ namespace logicalaccess
  */
 class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 {
+    friend class DESFireSAMAuthentication;
   public:
     /**
      * \brief Constructor.
@@ -344,20 +346,21 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
     */
     void getKeyFromSAM(std::shared_ptr<DESFireKey> key, ByteVector diversify) const;
 
-    ByteVector sam_authenticate_p1(std::shared_ptr<DESFireKey> key, ByteVector rndb,
-                                   ByteVector diversify, bool evxauth = false,
-                                   bool authfirst = true,
-                                   bool suppresssm = false) const;
-
-    void sam_authenticate_p2(unsigned char keyno, ByteVector rndap) const;
-
     void authenticate_crypto_finalize(std::shared_ptr<DESFireKey> key, CryptoMethod cm) const;
 
   protected:
+    ByteVector getKeyDiversificationInput(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
     ByteVector getKeyInformations(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
+
+    bool authenticateWithKeyStorage(
+        DESFireAuthenticationMode mode, uint8_t keyno, std::shared_ptr<DESFireKey> key,
+        const DESFireKeyAuthentication::Exchange &exchange,
+        std::shared_ptr<ISO7816Commands> isoCommands,
+        DESFireAuthenticationOptions options = DESFireAuthenticationOptions());
 
     std::shared_ptr<DESFireKey> prepareAESAuthenticationKey(
         std::shared_ptr<DESFireKey> key, const ByteVector &diversification) const;
+    std::shared_ptr<DESFireKey> bindSAMOfflineAESKey(std::shared_ptr<DESFireKey> key) const;
 
     virtual ByteVector getChangeKeySAMCryptogram(unsigned char keyno,
                                          std::shared_ptr<DESFireKey> key,

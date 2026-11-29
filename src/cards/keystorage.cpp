@@ -12,6 +12,8 @@
 #include <logicalaccess/cards/pkcskeystorage.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
+#include <logicalaccess/key.hpp>
 
 namespace logicalaccess
 {
@@ -37,10 +39,32 @@ ByteVector KeyStorage::aesCmac(const ByteVector &data, std::shared_ptr<Key> key)
         });
 }
 
-void KeyStorage::diversifyKey(std::shared_ptr<Key>, const ByteVector &)
+void KeyStorage::diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification)
 {
-    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                             "Key diversification is not supported by this key storage");
+    diversifyKeyToMemory(key, diversification, true);
+}
+
+void KeyStorage::diversifyKeyToMemory(std::shared_ptr<Key> key,
+                                      const ByteVector &diversification, bool replaceStorage)
+{
+    auto storage = key ? key->getKeyStorage() : nullptr;
+    EXCEPTION_ASSERT_WITH_LOG(key && storage.get() == this &&
+                              key->getKeyDiversification(), LibLogicalAccessException,
+                              "Key diversification requires a key in this storage and a diversification method");
+    if (diversification.empty())
+        return;
+    EXCEPTION_ASSERT_WITH_LOG(!replaceStorage || key->getKeyDiversification()->usesKeyStorage(),
+                              LibLogicalAccessException,
+                              "Key diversification does not support key storage operations.");
+    ByteVector derived = key->getKeyDiversification()->getDiversifiedKey(key, diversification);
+    security::SecureZeroGuard derivedGuard{&derived};
+    EXCEPTION_ASSERT_WITH_LOG(!derived.empty() &&
+                              (key->getLength() == 0 || derived.size() == key->getLength()),
+                              LibLogicalAccessException, "Invalid diversified key length");
+    auto derivedStorage = replaceStorage ? std::make_shared<ComputerMemoryKeyStorage>() : nullptr;
+    key->setData(derived);
+    if (replaceStorage)
+        key->setKeyStorage(derivedStorage);
 }
 
 ByteVector KeyStorage::exportKeyData(std::shared_ptr<Key>)

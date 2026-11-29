@@ -3,10 +3,9 @@
 #include <logicalaccess/plugins/cards/desfire/nxpav2keydiversification.hpp>
 #include <memory>
 #include <logicalaccess/bufferhelper.hpp>
-#include <logicalaccess/plugins/crypto/aes_cipher.hpp>
-#include <logicalaccess/plugins/crypto/aes_symmetric_key.hpp>
-#include <logicalaccess/plugins/crypto/aes_initialization_vector.hpp>
+#include <logicalaccess/plugins/crypto/des_cipher.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecrypto.hpp>
 #include <vector>
 #include <boost/property_tree/ptree.hpp>
@@ -71,34 +70,29 @@ ByteVector NXPAV2KeyDiversification::getDiversifiedKey(std::shared_ptr<Key> key,
 {
     LOG(LogLevel::INFOS) << "Using key diversification NXP AV2 with div : "
                          << BufferHelper::getHex(diversify);
-    std::shared_ptr<openssl::OpenSSLSymmetricCipher> d_cipher;
-    ByteVector keycipher = key->getData();
-    ByteVector emptyIV, keydiv;
+    auto desfireKey = std::dynamic_pointer_cast<DESFireKey>(key);
+    EXCEPTION_ASSERT_WITH_LOG(desfireKey && key->getKeyStorage(), LibLogicalAccessException,
+                              "NXP AV2 diversification requires a DESFire key and storage.");
+    ByteVector keydiv;
 
-    if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_DES ||
-        std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_3K3DES)
+    if (desfireKey->getKeyType() == DF_KEY_AES)
     {
-        d_cipher.reset(new openssl::DESCipher());
-    }
-    else if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_AES)
-    {
-        d_cipher.reset(new openssl::AESCipher());
-    }
-    else
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                 "NXP Diversification don't support this security");
-
-    emptyIV.resize(d_cipher->getBlockSize());
-    if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_AES)
-    {
-        // const AES 128
         diversify.insert(diversify.begin(), 0x01);
-        ByteVector keydiv_tmp = openssl::CMACCrypto::cmac(keycipher, d_cipher,
-                                      diversify, emptyIV, 32, d_forceK2Use);
-        keydiv.resize(16);
-        copy(keydiv_tmp.begin(), keydiv_tmp.end(), keydiv.begin());
+        return openssl::CMACCrypto::aesCmac(
+            diversify,
+            [key](const ByteVector &data, const ByteVector &iv) {
+                return key->getKeyStorage()->aesEncrypt(data, iv, key);
+            }, 32, d_forceK2Use);
     }
-    else if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_DES)
+
+    EXCEPTION_ASSERT_WITH_LOG(desfireKey->getKeyType() == DF_KEY_DES ||
+                              desfireKey->getKeyType() == DF_KEY_3K3DES,
+                              LibLogicalAccessException, "NXP Diversification doesn't support this security");
+    auto d_cipher = std::make_shared<openssl::DESCipher>();
+    ByteVector keycipher = key->getKeyStorage()->exportKeyData(key);
+    security::SecureZeroGuard keyGuard{&keycipher};
+    ByteVector emptyIV(d_cipher->getBlockSize());
+    if (desfireKey->getKeyType() == DF_KEY_DES)
     {
         diversify.insert(diversify.begin(), 0x21);
         ByteVector keydiv_tmp_1 = openssl::CMACCrypto::cmac(
@@ -109,7 +103,7 @@ ByteVector NXPAV2KeyDiversification::getDiversifiedKey(std::shared_ptr<Key> key,
         keydiv.insert(keydiv.end(), keydiv_tmp_1.begin(), keydiv_tmp_1.end());
         keydiv.insert(keydiv.end(), keydiv_tmp_2.begin(), keydiv_tmp_2.end());
     }
-    else if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_3K3DES)
+    else
     {
         diversify.insert(diversify.begin(), 0x31);
         ByteVector keydiv_tmp_1 = openssl::CMACCrypto::cmac(

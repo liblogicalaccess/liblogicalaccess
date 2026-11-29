@@ -2,6 +2,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <cassert>
 #include <logicalaccess/plugins/cards/desfire/desfireev2crypto.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfirekeyauthentication.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
@@ -206,12 +207,14 @@ void DESFireEV2ISO7816Commands::authenticate(unsigned char keyno,
     // ... but we don't care too much about this use case, and user can still
     // call authenticateAES on their own.
 
-    if (key->getKeyStorage()->getType() == KST_SAM &&
-        !std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage())->getDumpKey())
+    EXCEPTION_ASSERT_WITH_LOG(key->getKeyStorage(), LibLogicalAccessException,
+                              "EV2 authentication requires a key storage.");
+    auto samStorage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
+    if (samStorage && !samStorage->getDumpKey() && !samStorage->getUseOfflineCrypto())
     {
             auto crypto = std::dynamic_pointer_cast<DESFireEV2Crypto>(getDESFireChip()->getCrypto());
             crypto->setKey(crypto->d_currentAid, 0, keyno, key);
-            sam_authenticateEV2First(keyno, key);
+            DESFireEV2ISO7816Commands::authenticateEV2First(keyno, key);
     }
     else
     {
@@ -232,6 +235,16 @@ void DESFireEV2ISO7816Commands::authenticateEV2First(
     EXCEPTION_ASSERT_WITH_LOG(
         currentKey && currentKey->getKeyType() == DESFireKeyType::DF_KEY_AES,
         LibLogicalAccessException, "Invalid key type: expected DF_KEY_AES");
+    EXCEPTION_ASSERT_WITH_LOG(currentKey->getKeyStorage(), LibLogicalAccessException,
+                              "EV2 authentication requires a key storage.");
+    const DESFireKeyAuthentication::Exchange exchange =
+        [this](std::uint8_t instruction, const ByteVector &data) {
+            return transmit_plain(instruction, data);
+        };
+    if (authenticateWithKeyStorage(
+            DESFireAuthenticationMode::EV2First, keyno, currentKey, exchange, nullptr))
+        return;
+
     std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
     ByteVector diversify = getKeyInformations(key, keyno);
     const auto operationKey = prepareAESAuthenticationKey(key, diversify);
@@ -270,123 +283,6 @@ void DESFireEV2ISO7816Commands::authenticateEV2First(
     getDESFireChip()->getCrypto()->d_currentKeyNo = keyno;
 
     crypto->setKey(crypto->d_currentAid, 0, keyno, key);
-}
-
-void DESFireEV2ISO7816Commands::sam_authenticateEV2First(uint8_t keyno,
-                                                         std::shared_ptr<DESFireKey> key)
-{
-    // Check needed info
-    EXCEPTION_ASSERT_WITH_LOG(key->getKeyType() == DESFireKeyType::DF_KEY_AES,
-                              LibLogicalAccessException,
-                              "Invalid key type: expected DF_KEY_AES");
-    EXCEPTION_ASSERT_WITH_LOG(getSAMChip() != nullptr && (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3"),
-                              LibLogicalAccessException,
-                              "SAM AV2/AV3 is needed for DESFireEV2");
-
-    auto crypto =
-        std::dynamic_pointer_cast<DESFireEV2Crypto>(getDESFireChip()->getCrypto());
-
-    ByteVector diversify = getKeyInformations(key, keyno);
-
-    auto keystorage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
-    if (!keystorage)
-        THROW_EXCEPTION_WITH_LOG(
-            LibLogicalAccessException,
-            "DESFireKey need a SAMKeyStorage to proceed a SAM Authenticate.");
-
-            
-    if (getSAMChip()->getCardType() == "SAM_AV2")
-    {
-        authenticateAES(keyno); // this should be removed, we keep it as a safekeeper for now to easer auth error analyze.
-        const auto rndPcd = RandomHelper::bytes(16);
-
-        // activate offline crypto with SAM
-        auto samAV2Cmd =
-            std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(getSAMChip()->getCommands());
-        samAV2Cmd->activateOfflineKey(keystorage->getKeySlot(), key->getKeyVersion(),
-                                    diversify);
-
-        // Start DESFireEV2 auth
-        ByteVector cmd = {keyno, 0}; // LenCap
-        auto response  = transmit_plain(DFEV2_INS_AUTHENTICATE_EV2_FIRST, cmd);
-        EXCEPTION_ASSERT_WITH_LOG(response.getData().size() > 0, LibLogicalAccessException,
-                                "Response is too short");
-
-        auto key_data   = key->getData();
-
-        // Get RNDB
-        const auto rndPicc = samAV2Cmd->decipherOfflineData(response.getData());
-        EXCEPTION_ASSERT_WITH_LOG(rndPicc.size() >= 16, LibLogicalAccessException,
-                                "Response is too short");
-
-        // Get challenge_resp
-        auto challenge_resp = DESFireEV2Crypto::get_challenge_response(rndPicc, rndPcd);
-        challenge_resp      = samAV2Cmd->encipherOfflineData(challenge_resp);
-        EXCEPTION_ASSERT_WITH_LOG(challenge_resp.size() >= 0x20, LibLogicalAccessException,
-                                "Response is too short");
-
-        response = transmit_plain(DF_INS_ADDITIONAL_FRAME, challenge_resp);
-        EXCEPTION_ASSERT_WITH_LOG(response.getData().size() >= 32, LibLogicalAccessException,
-                                "Response is too short");
-
-        auto decdata = samAV2Cmd->decipherOfflineData(response.getData());
-        auto ti      = DESFireEV2Crypto::auth_ev2_part2(decdata, rndPcd);
-
-        crypto->setTI(ti);
-        crypto->setCmdCtr(0);
-        crypto->generateSessionKey(rndPcd, rndPicc, [samAV2Cmd](const ByteVector &data) {
-            return samAV2Cmd->cmacOffline(data);
-        });
-    }
-    else
-    {
-        ByteVector cmd = {keyno, 0}; // LenCap
-        auto response  = transmit_plain(DFEV2_INS_AUTHENTICATE_EV2_FIRST, cmd);
-        EXCEPTION_ASSERT_WITH_LOG(response.getData().size() > 0, LibLogicalAccessException,
-                                "Response is too short");
-
-        bool suppresssm = crypto->d_currentAid == 0 && keyno > 0 && !keystorage->getIsAbsolute(); // should only match Originality Keys
-        auto command = sam_authenticate_p1(key, response.getData(), diversify, true, true, suppresssm);
-        ByteVector rndap;
-        try
-        {
-            auto result = DESFireISO7816Commands::transmit(DF_INS_ADDITIONAL_FRAME, command);
-            if (result.getData().size() < 8)
-            {
-                THROW_EXCEPTION_WITH_LOG(CardException, "DESFire authentication P2 failed: wrong length.");
-            }
-            rndap = result.getData();
-        }
-        catch (CardException&)
-        {
-            rndap = { getISO7816ReaderCardAdapter()->getLatestSW2() };
-        }
-        
-        sam_authenticate_p2(keyno, rndap, true);
-    }
-
-    crypto->d_currentKeyNo = keyno;
-    authenticate_crypto_finalize(key, CryptoMethod::CM_EV2);
-}
-
-void DESFireEV2ISO7816Commands::sam_authenticate_p2(unsigned char keyno,
-    ByteVector rndap, bool authev2) const
-{
-    DESFireISO7816Commands::sam_authenticate_p2(keyno, rndap);
-    if (authev2)
-    {
-        auto crypto = std::dynamic_pointer_cast<DESFireEV2Crypto>(getDESFireChip()->getCrypto());
-        auto data = crypto->d_sessionKey;
-        EXCEPTION_ASSERT_WITH_LOG(data.size() >= 38, LibLogicalAccessException,
-                                "Response is too short");
-
-        crypto->d_macSessionKey = ByteVector(data.begin() + 16, data.begin() + 32);
-        crypto->setTI(ByteVector(data.begin() + 32, data.begin() + 36));
-        crypto->setCmdCtr(static_cast<uint16_t>(data.at(36) << 8 | data.at(37)));
-        crypto->d_sessionKey = ByteVector(data.begin(), data.begin() + 16);
-
-        LOG(LogLevel::DEBUGS) << "DESFireEV2 sam_authenticate_p2 done.";
-    }
 }
 
 ISO7816Response DESFireEV2ISO7816Commands::transmit(unsigned char cmd,

@@ -9,16 +9,21 @@
 #include <iterator>
 
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816commands.hpp>
+#include "desfiresamauthentication.h"
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev2crypto.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev1commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpkeydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav1keydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav2keydiversification.hpp>
 #include <logicalaccess/plugins/cards/samav/samav2commands.hpp>
+#include <logicalaccess/plugins/cards/samav/samav2keystorage.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 
 namespace logicalaccess
 {
@@ -624,25 +629,46 @@ uint8_t DESFireISO7816Commands::getKeyVersion(uint8_t keyno)
     return result[0];
 }
 
+ByteVector DESFireISO7816Commands::getKeyDiversificationInput(
+    std::shared_ptr<DESFireKey> key, uint8_t keyno) const
+{
+    ByteVector diversify;
+    if (key && key->getKeyDiversification())
+    {
+        auto crypto = getDESFireChip()->getCrypto();
+        key->getKeyDiversification()->initDiversification(
+            crypto->getIdentifier(), crypto->d_currentAid, key, keyno, diversify);
+    }
+    return diversify;
+}
+
 ByteVector DESFireISO7816Commands::getKeyInformations(std::shared_ptr<DESFireKey> key,
                                                       uint8_t keyno) const
 {
-    ByteVector diversify;
-    auto crypto        = getDESFireChip()->getCrypto();
+    ByteVector diversify = getKeyDiversificationInput(key, keyno);
     if (key)
     {
         auto samKeyStorage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
-
-        if (key->getKeyDiversification())
-            key->getKeyDiversification()->initDiversification(
-                crypto->getIdentifier(), crypto->d_currentAid, key, keyno, diversify);
-
-        // get key value from SAM - But what to do if the initDiversification need the key ?
         if (samKeyStorage && samKeyStorage->getDumpKey())
             getKeyFromSAM(key, diversify);
     }
 
     return diversify;
+}
+
+std::shared_ptr<DESFireKey> DESFireISO7816Commands::bindSAMOfflineAESKey(
+    std::shared_ptr<DESFireKey> key) const
+{
+    auto storage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
+    if (!storage || !storage->getUseOfflineCrypto())
+        return key;
+    if (storage->supportsAES())
+        return key;
+
+    auto operationKey = std::make_shared<DESFireKey>(*key);
+    operationKey->setKeyStorage(
+        std::make_shared<SAMAV2KeyStorage>(*storage, getSAMChip(), key->getKeyVersion()));
+    return operationKey;
 }
 
 std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
@@ -655,6 +681,7 @@ std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
     EXCEPTION_ASSERT_WITH_LOG((keyType == DF_KEY_AES && keyLength == DESFIRE_AES_KEY_SIZE) ||
                               (keyType == DF_KEY_AES256 && keyLength == DESFIRE_AES256_KEY_SIZE),
                               LibLogicalAccessException, "Invalid AES authentication key type or length.");
+    key = bindSAMOfflineAESKey(key);
     if (key->getKeyDiversification() && !diversification.empty())
     {
         auto operationKey = std::make_shared<DESFireKey>(*key);
@@ -667,6 +694,115 @@ std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
     EXCEPTION_ASSERT_WITH_LOG(key->getKeyStorage() && key->getKeyStorage()->supportsAES(),
                               LibLogicalAccessException, "Key storage does not support AES operations.");
     return key;
+}
+
+bool DESFireISO7816Commands::authenticateWithKeyStorage(
+    DESFireAuthenticationMode mode, uint8_t keyno, std::shared_ptr<DESFireKey> currentKey,
+    const DESFireKeyAuthentication::Exchange &exchange,
+    std::shared_ptr<ISO7816Commands> isoCommands,
+    DESFireAuthenticationOptions options)
+{
+    EXCEPTION_ASSERT_WITH_LOG(currentKey && currentKey->getKeyStorage(),
+                              LibLogicalAccessException, "Authentication requires a key storage.");
+    auto storage = currentKey->getKeyStorage();
+    auto samStorage = std::dynamic_pointer_cast<SAMKeyStorage>(storage);
+    if (samStorage && samStorage->getUseOfflineCrypto())
+    {
+        EXCEPTION_ASSERT_WITH_LOG(!samStorage->getDumpKey(), LibLogicalAccessException,
+                                  "SAM Offline Crypto cannot be combined with DumpKey.");
+        EXCEPTION_ASSERT_WITH_LOG(currentKey->getKeyType() == DF_KEY_AES ||
+                                  currentKey->getKeyType() == DF_KEY_AES256,
+                                  LibLogicalAccessException,
+                                  "SAM Offline Crypto authentication currently requires an AES key.");
+        EXCEPTION_ASSERT_WITH_LOG(mode == DESFireAuthenticationMode::EV1NativeAES ||
+                                  mode == DESFireAuthenticationMode::ISO7816 ||
+                                  mode == DESFireAuthenticationMode::EV2First ||
+                                  mode == DESFireAuthenticationMode::DUOXFirst ||
+                                  mode == DESFireAuthenticationMode::DUOXNonFirst,
+                                  LibLogicalAccessException,
+                                  "This authentication mode cannot use SAM Offline Crypto.");
+        EXCEPTION_ASSERT_WITH_LOG((mode != DESFireAuthenticationMode::ISO7816 &&
+                                   mode != DESFireAuthenticationMode::EV1NativeAES) ||
+                                  currentKey->getKeyType() == DF_KEY_AES,
+                                  LibLogicalAccessException,
+                                  "EV1 authentication requires an AES-128 key.");
+        return false;
+    }
+    auto capability = std::dynamic_pointer_cast<DESFireKeyAuthentication>(storage);
+    if (!capability || !capability->supportsAuthentication(mode))
+    {
+        capability = samStorage ? std::make_shared<DESFireSAMAuthentication>(*this, samStorage)
+                                : nullptr;
+    }
+    if (!capability || !capability->supportsAuthentication(mode))
+        return false;
+
+    auto crypto = getDESFireChip()->getCrypto();
+    auto key = std::make_shared<DESFireKey>(*currentKey);
+    auto ev2Crypto = std::dynamic_pointer_cast<DESFireEV2Crypto>(crypto);
+    const bool duoxFirst = mode == DESFireAuthenticationMode::DUOXFirst;
+    const bool duoxNonFirst = mode == DESFireAuthenticationMode::DUOXNonFirst;
+    const bool ev2Mode = mode == DESFireAuthenticationMode::EV2First || duoxFirst || duoxNonFirst;
+    EXCEPTION_ASSERT_WITH_LOG(!ev2Mode || ev2Crypto,
+                              LibLogicalAccessException, "EV2 authentication requires EV2 crypto.");
+
+    if (duoxNonFirst)
+    {
+        EXCEPTION_ASSERT_WITH_LOG(usesEV2Crypto(crypto->d_auth_method), LibLogicalAccessException,
+                                  "NonFirst authentication requires an active EV2 session.");
+        options.transactionIdentifier = ev2Crypto->getTI();
+        options.commandCounter = ev2Crypto->getCmdCtr();
+    }
+    else
+        crypto->invalidateAuthentication();
+    try
+    {
+        DESFireAuthenticationResult result;
+        security::SecureZeroGuard resultGuard{&result.sessionKey, &result.macSessionKey};
+        auto diversification = getKeyDiversificationInput(key, keyno);
+        result = capability->authenticate(mode, keyno, key,
+                                          diversification, exchange, isoCommands, options);
+
+        const auto sessionLength = duoxFirst || duoxNonFirst ? currentKey->getLength()
+                                   : currentKey->getKeyType() == DF_KEY_3K3DES ? 24U : 16U;
+        EXCEPTION_ASSERT_WITH_LOG(result.sessionKey.size() == sessionLength,
+                                  LibLogicalAccessException, "Invalid authentication session key length.");
+        if (ev2Mode)
+        {
+            EXCEPTION_ASSERT_WITH_LOG(result.macSessionKey.size() == sessionLength &&
+                                      (duoxNonFirst || result.transactionIdentifier.size() == 4) &&
+                                      (!duoxNonFirst || (result.transactionIdentifier.empty() &&
+                                                        result.commandCounter == 0)) &&
+                                      (!duoxFirst || result.commandCounter == 0),
+                                      LibLogicalAccessException, "Invalid EV2 authentication session material.");
+            ev2Crypto->d_macSessionKey = result.macSessionKey;
+            if (!duoxNonFirst)
+            {
+                ev2Crypto->initializeSecureMessagingState();
+                ev2Crypto->setTI(result.transactionIdentifier);
+                ev2Crypto->setCmdCtr(result.commandCounter);
+            }
+        }
+        else if (mode != DESFireAuthenticationMode::Legacy)
+        {
+            authenticate_crypto_finalize(currentKey, mode == DESFireAuthenticationMode::ISO7816
+                                                        ? CM_EV1_ISO : CM_EV1);
+        }
+        crypto->d_sessionKey = result.sessionKey;
+        if (!duoxNonFirst)
+            crypto->d_auth_method = mode == DESFireAuthenticationMode::EV2First ? CM_EV2
+                                    : duoxFirst ? CM_DUOX
+                                    : mode == DESFireAuthenticationMode::Legacy ? CM_LEGACY
+                                    : mode == DESFireAuthenticationMode::ISO7816 ? CM_EV1_ISO : CM_EV1;
+        crypto->d_currentKeyNo = keyno;
+        crypto->setKey(crypto->d_currentAid, 0, keyno, currentKey);
+    }
+    catch (...)
+    {
+        crypto->invalidateAuthentication();
+        throw;
+    }
+    return true;
 }
 
 bool DESFireISO7816Commands::checkChangeKeySAMKeyStorage(
@@ -1279,135 +1415,6 @@ void DESFireISO7816Commands::getKeyFromSAM(std::shared_ptr<DESFireKey> key,
         key->setKeyDiversification(nullptr);
 }
 
-ByteVector DESFireISO7816Commands::sam_authenticate_p1(std::shared_ptr<DESFireKey> key,
-                                                       ByteVector rndb,
-                                                       ByteVector diversify,
-                                                       bool evxauth,
-                                                       bool authfirst,
-                                                       bool suppresssm) const
-{
-    unsigned char p1 = 0x00;
-    ByteVector data(2);
-    std::shared_ptr<SAMKeyStorage> ks = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
-    data[0] = ks->getKeySlot();
-    data[1] = key->getKeyVersion();
-    if (evxauth)
-    {
-        data.push_back(0x00); // EV2 auth. 0x01 LRP auth but this is not supported on LLA atm.
-    }
-    data.insert(data.end(), rndb.begin(), rndb.end());
-
-    if (std::dynamic_pointer_cast<NXPKeyDiversification>(key->getKeyDiversification()))
-    {
-        p1 |= 0x01;
-        if (std::dynamic_pointer_cast<NXPAV2KeyDiversification>(
-                key->getKeyDiversification()))
-            p1 |= 0x10;
-        data.insert(data.end(), diversify.begin(), diversify.end());
-    }
-
-    if (!ks->getIsAbsolute())
-    {
-        p1 |= 0x02; // Use Key Slot as a relative DESFire Key Number instead
-    }
-
-    if (evxauth)
-    {
-        p1 |= 0x80;
-        if (!authfirst)
-        {
-            p1 = 0x40;
-        }
-    }
-    if (suppresssm)
-    {
-        p1 |= 0x20; // Suppress Secure Messaging (for Originality Check)
-    }
-
-    ByteVector cmd_vector = {
-        0x80, 0x0a, p1, 0x00, static_cast<unsigned char>(data.size()), 0x00};
-    cmd_vector.insert(cmd_vector.end() - 1, data.begin(), data.end());
-
-    int trytoreconnect = 0;
-    ByteVector apduresult;
-    do
-    {
-        try
-        {
-            if (getSAMChip()->getCardType() == "SAM_AV1")
-                apduresult = std::dynamic_pointer_cast<
-                                 SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                                 getSAMChip()->getCommands())
-                                 ->transmit(cmd_vector);
-            else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
-                apduresult = std::dynamic_pointer_cast<
-                                 SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                                 getSAMChip()->getCommands())
-                                 ->transmit(cmd_vector, true, false, true);
-            break;
-        }
-        catch (CardException &ex)
-        {
-            if (trytoreconnect > 5 || ex.error_code() != CardException::WRONG_P1_P2 ||
-                !std::dynamic_pointer_cast<NXPKeyDiversification>(
-                    key->getKeyDiversification()))
-                std::rethrow_exception(std::current_exception());
-
-            // SAM av2 often fail even if parameters are correct for during
-            // diversification av2
-            LOG(LogLevel::WARNINGS) << "try to auth with SAM P1: " << trytoreconnect;
-            getSAMChip()
-                ->getCommands()
-                ->getReaderCardAdapter()
-                ->getDataTransport()
-                ->getReaderUnit()
-                ->reconnect(0);
-        }
-        ++trytoreconnect;
-    } while (true);
-
-    if (apduresult.size() <= 2)
-        THROW_EXCEPTION_WITH_LOG(CardException, "sam authenticate P1 failed.");
-
-    return ByteVector(apduresult.begin(), apduresult.end() - 2);
-}
-
-void DESFireISO7816Commands::sam_authenticate_p2(unsigned char keyno,
-                                                 ByteVector rndap) const
-{
-    std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
-    ByteVector cmd_vector = {0x80, 0x0a, 0x00, 0x00, static_cast<uint8_t>(rndap.size())};
-    cmd_vector.insert(cmd_vector.end(), rndap.begin(), rndap.end());
-    ByteVector apduresult;
-    if (getSAMChip()->getCardType() == "SAM_AV1")
-        apduresult =
-            std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                getSAMChip()->getCommands())
-                ->transmit(cmd_vector);
-    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
-        apduresult =
-            std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                getSAMChip()->getCommands())
-                ->transmit(cmd_vector, false, true, true);
-    if (apduresult.size() != 2 || apduresult[0] != 0x90 || apduresult[1] != 0x00)
-        THROW_EXCEPTION_WITH_LOG(CardException, "sam authenticate P2 failed.");
-
-    if (getSAMChip()->getCardType() == "SAM_AV1")
-    {
-        crypto->d_sessionKey =
-            std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                getSAMChip()->getCommands())
-                ->dumpSessionKey();
-    }
-    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
-    {
-        auto data = std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                        getSAMChip()->getCommands())->dumpSessionKey();
-        crypto->d_sessionKey = data;
-    }
-    crypto->d_currentKeyNo = keyno;
-}
-
 void DESFireISO7816Commands::authenticate_crypto_finalize(std::shared_ptr<DESFireKey> key, CryptoMethod cm) const
 {
     std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
@@ -1436,15 +1443,16 @@ void DESFireISO7816Commands::authenticate(unsigned char keyno,
     {
         currentKey = crypto->getDefaultKey(DF_KEY_DES);
     }
+    const DESFireKeyAuthentication::Exchange exchange =
+        [this](std::uint8_t instruction, const ByteVector &data) {
+            return DESFireISO7816Commands::transmit(instruction, data);
+        };
+    if (authenticateWithKeyStorage(
+            DESFireAuthenticationMode::Legacy, keyno, currentKey, exchange, nullptr))
+        return;
     std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
 
     auto diversify = getKeyInformations(key, keyno);
-
-    auto samKeyStorage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
-    if (samKeyStorage && !getSAMChip())
-        THROW_EXCEPTION_WITH_LOG(
-            LibLogicalAccessException,
-            "SAMKeyStorage set on the key but no SAM reader has been set.");
 
     crypto->setKey(crypto->d_currentAid, 0, keyno, key);
 
@@ -1453,35 +1461,13 @@ void DESFireISO7816Commands::authenticate(unsigned char keyno,
     auto result = DESFireISO7816Commands::transmit(DF_INS_AUTHENTICATE, command);
     if (result.getSW2() == DF_INS_ADDITIONAL_FRAME && result.getData().size() >= 8)
     {
-        ByteVector rndAB, apduresult;
-
-        if (samKeyStorage)
-            rndAB = sam_authenticate_p1(key, result.getData(), diversify);
-        else
-            rndAB = crypto->authenticate_PICC1(keyno, diversify, result.getData());
-
-        ByteVector rndap;
-        try
+        ByteVector rndAB = crypto->authenticate_PICC1(keyno, diversify, result.getData());
+        result = DESFireISO7816Commands::transmit(DF_INS_ADDITIONAL_FRAME, rndAB);
+        if (result.getData().size() < 8)
         {
-            result = DESFireISO7816Commands::transmit(DF_INS_ADDITIONAL_FRAME, rndAB);
-            if (result.getData().size() < 8)
-            {
-                THROW_EXCEPTION_WITH_LOG(CardException, "DESFire authentication P2 failed: wrong length.");
-            }
-            rndap = result.getData();
+            THROW_EXCEPTION_WITH_LOG(CardException, "DESFire authentication P2 failed: wrong length.");
         }
-        catch (CardException&)
-        {
-            if (samKeyStorage)
-                rndap = { getISO7816ReaderCardAdapter()->getLatestSW2() };
-            else
-                throw;
-        }
-
-        if (samKeyStorage)
-            sam_authenticate_p2(keyno, rndap);
-        else
-            crypto->authenticate_PICC2(keyno, rndap);
+        crypto->authenticate_PICC2(keyno, result.getData());
     }
     else
         THROW_EXCEPTION_WITH_LOG(CardException, "DESFire authentication P1 failed.");

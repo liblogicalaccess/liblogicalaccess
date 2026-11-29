@@ -69,6 +69,22 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
         d_dumpKey = dumpKey;
     }
 
+    /**
+     * Select host-driven AES authentication using a SAM AV2/AV3 Offline Crypto
+     * key instead of PICC-class commands. Disabled by default and serialized.
+     * The SAM must be supplied by the command context or a runtime-bound storage.
+     * This cannot be combined with DumpKey.
+     */
+    bool getUseOfflineCrypto() const
+    {
+        return d_useOfflineCrypto;
+    }
+
+    void setUseOfflineCrypto(bool useOfflineCrypto)
+    {
+        d_useOfflineCrypto = useOfflineCrypto;
+    }
+
     bool getIsAbsolute() const
     {
         return d_is_absolute;
@@ -86,6 +102,8 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
     unsigned char d_key_slot;
 
     bool d_dumpKey;
+
+    bool d_useOfflineCrypto;
 
     bool d_is_absolute;
 };

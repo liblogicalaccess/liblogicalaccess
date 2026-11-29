@@ -57,7 +57,8 @@ class LLA_CRYPTO_API CMACCrypto
      * Calculate an AES-CMAC using an AES-CBC encryption operation with no padding.
      * The encryption operation must return one ciphertext byte per input byte.
      */
-    static ByteVector aesCmac(const ByteVector &data, const CBCEncrypt &encrypt);
+    static ByteVector aesCmac(const ByteVector &data, const CBCEncrypt &encrypt,
+                              unsigned int paddingSize = 16, bool forceK2Use = false);
 
     /**
      * \brief Shift a string.

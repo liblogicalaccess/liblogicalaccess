@@ -54,12 +54,15 @@ ByteVector finishCmac(const ByteVector &data, const ByteVector &iv, ByteVector L
 }
 }
 
-ByteVector CMACCrypto::aesCmac(const ByteVector &data, const CBCEncrypt &encrypt)
+ByteVector CMACCrypto::aesCmac(const ByteVector &data, const CBCEncrypt &encrypt,
+                               unsigned int paddingSize, bool forceK2Use)
 {
     EXCEPTION_ASSERT_WITH_LOG(static_cast<bool>(encrypt), LibLogicalAccessException,
                               "Missing AES-CMAC encryption operation.");
+    EXCEPTION_ASSERT_WITH_LOG(paddingSize == 0 || paddingSize % 16 == 0,
+                              LibLogicalAccessException, "Invalid AES-CMAC padding size.");
     const ByteVector zero(16, 0);
-    return finishCmac(data, zero, encrypt(zero, zero), 16, 16, false, encrypt);
+    return finishCmac(data, zero, encrypt(zero, zero), 16, paddingSize, forceK2Use, encrypt);
 }
 
 ByteVector CMACCrypto::cmac(const ByteVector &key, std::string crypto,

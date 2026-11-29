@@ -178,8 +178,6 @@ class LLA_READERS_ISO7816_API DUOXISO7816Commands : public DESFireEV3ISO7816Comm
                               bool secondaryApplication,
                               ByteVector pcdCap2        = ByteVector()); // TODO : PCDcap2 may become persistent class state
 
-    void sam_authenticateEV2First(uint8_t keyno, std::shared_ptr<DESFireKey> key) override;
-
     void createApplication(
         unsigned int aid, DESFireKeySettings settings, unsigned char maxNbKeys,
         DESFireKeyType cryptoMethod, FidSupport fidSupported = FIDS_NO_ISO_FID,

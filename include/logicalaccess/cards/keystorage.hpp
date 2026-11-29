@@ -63,7 +63,9 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
      * Diversify an independent key copy in place using its configured method.
      * The copy must retain its configured key length and reference the resulting key's storage.
      * A zero key length denotes an unspecified length.
-     * A storage may replace that reference with one managing a non-exportable derived key.
+     * The default uses a storage-aware diversification method and
+     * places the resulting bytes in computer memory. A storage may override this
+     * to manage a non-exportable derived key instead.
      * Implementations must not alter the original key or shared storage state.
      * Unsupported diversification throws LibLogicalAccessException.
      */
@@ -103,6 +105,8 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     void addMetadata(const std::string &key, const std::string &value);
 
   protected:
+    void diversifyKeyToMemory(std::shared_ptr<Key> key, const ByteVector &diversification,
+                              bool replaceStorage);
     std::map<std::string, std::string> metadata_;
 };
 }

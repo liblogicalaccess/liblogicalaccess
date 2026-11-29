@@ -2,10 +2,35 @@
 #include <logicalaccess/cards/aes128key.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav2keydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirekey.hpp>
+#include <logicalaccess/plugins/cards/desfire/nxpav1keydiversification.hpp>
+#include <logicalaccess/cards/computermemorykeystorage.hpp>
+#include <logicalaccess/plugins/crypto/aes_helper.hpp>
+#include <logicalaccess/myexception.hpp>
 #include "logicalaccess/bufferhelper.hpp"
 #include "logicalaccess/plugins/crypto/signature_helper.hpp"
 
 using namespace logicalaccess;
+
+namespace
+{
+class OpaqueAESStorage : public KeyStorage
+{
+  public:
+    explicit OpaqueAESStorage(ByteVector secret) : secret_(std::move(secret)) {}
+    KeyStorageType getType() const override { return KST_PKCS; }
+    std::string getDefaultXmlNodeName() const override { return "OpaqueAESStorage"; }
+    bool supportsAES() const override { return true; }
+    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key>) override
+    {
+        ++encryptions;
+        return AESHelper::AESEncrypt(data, secret_, iv);
+    }
+    int encryptions = 0;
+  private:
+    ByteVector secret_;
+};
+}
 
 TEST(test_diversificaiton, av2)
 {
@@ -38,4 +63,66 @@ TEST(test_diversificaiton, av2_2)
 
     ASSERT_EQ(BufferHelper::fromHexString("0bb408baff98b6ee9f2e1585777f6a51"),
               diversified);
+}
+
+TEST(test_diversificaiton, opaque_aes_uses_storage_and_materializes_derived_key)
+{
+    const ByteVector secret = BufferHelper::fromHexString("00112233445566778899AABBCCDDEEFF");
+    const ByteVector input = BufferHelper::fromHexString("04782E21801D803042F54E585020416275");
+    const ByteVector expected = BufferHelper::fromHexString("A8DD63A3B89D54B37CA802473FDA9175");
+    auto storage = std::make_shared<OpaqueAESStorage>(secret);
+    auto original = std::make_shared<DESFireKey>();
+    original->setKeyType(DF_KEY_AES);
+    original->setKeyStorage(storage);
+    original->setKeyDiversification(std::make_shared<NXPAV2KeyDiversification>());
+    auto copy = std::make_shared<DESFireKey>(*original);
+
+    storage->diversifyKey(copy, input);
+    EXPECT_EQ(expected, copy->getKeyStorage()->exportKeyData(copy));
+    EXPECT_TRUE(std::dynamic_pointer_cast<ComputerMemoryKeyStorage>(copy->getKeyStorage()));
+    EXPECT_EQ(storage, original->getKeyStorage());
+    EXPECT_NE(expected, original->getData());
+    EXPECT_EQ(2, storage->encryptions);
+}
+
+TEST(test_diversificaiton, av2_aes_padding_and_force_k2_boundaries)
+{
+    const auto secret = BufferHelper::fromHexString("00112233445566778899AABBCCDDEEFF");
+    auto storage = std::make_shared<OpaqueAESStorage>(secret);
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES);
+    key->setKeyStorage(storage);
+    auto method = std::make_shared<NXPAV2KeyDiversification>();
+    key->setKeyDiversification(method);
+    struct Vector { size_t size; bool force; const char *expected; };
+    const Vector vectors[] = {
+        {15, false, "5A3C7F6F0687F24F82DEE7EDA0970D08"},
+        {16, false, "FEED9FBD36CDB16819A72D30BCF9240B"},
+        {30, false, "7BCC3D0A4226870218312A7952012EA6"},
+        {31, false, "21C28CD89BB3147F66C7DBD4851CAB20"},
+        {31, true,  "A874988DDE7BAEFAF1B486E59F816655"},
+    };
+    for (const auto &vector : vectors)
+    {
+        ByteVector input(vector.size);
+        for (size_t i = 0; i < input.size(); ++i)
+            input[i] = static_cast<unsigned char>(i);
+        method->setForceK2Use(vector.force);
+        EXPECT_EQ(BufferHelper::fromHexString(vector.expected),
+                  method->getDiversifiedKey(key, input));
+    }
+}
+
+TEST(test_diversificaiton, opaque_legacy_methods_fail_instead_of_using_placeholder)
+{
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_DES);
+    auto storage = std::make_shared<OpaqueAESStorage>(ByteVector(16, 0x11));
+    key->setKeyStorage(storage);
+    key->setKeyDiversification(std::make_shared<NXPAV1KeyDiversification>());
+    auto copy = std::make_shared<DESFireKey>(*key);
+    EXPECT_THROW(storage->diversifyKey(copy, ByteVector(8, 0x22)), LibLogicalAccessException);
+    EXPECT_EQ(storage, copy->getKeyStorage());
+    EXPECT_THROW(key->getKeyDiversification()->getDiversifiedKey(key, ByteVector(8, 0x22)),
+                 LibLogicalAccessException);
 }

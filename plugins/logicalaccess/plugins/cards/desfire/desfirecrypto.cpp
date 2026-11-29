@@ -24,6 +24,7 @@
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 
 namespace logicalaccess
 {
@@ -41,6 +42,25 @@ DESFireCrypto::DESFireCrypto()
 
 DESFireCrypto::~DESFireCrypto()
 {
+}
+
+void DESFireCrypto::invalidateAuthentication()
+{
+    auto secureClear = [](ByteVector &value) {
+        security::secureZeroBuffer(value);
+        value.clear();
+    };
+    secureClear(d_sessionKey);
+    secureClear(d_authkey);
+    secureClear(d_rndA);
+    secureClear(d_rndB);
+    secureClear(d_lastIV);
+    secureClear(d_last_left);
+    secureClear(d_buf);
+    d_cipher.reset();
+    d_auth_method = CM_LEGACY;
+    d_currentKeyNo = 0;
+    d_mac_size = 4;
 }
 
 void DESFireCrypto::appendDecipherData(const ByteVector &data)
