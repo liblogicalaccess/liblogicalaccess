@@ -60,6 +60,23 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     virtual ByteVector aesCmac(const ByteVector &data, std::shared_ptr<Key> key);
 
     /**
+     * Diversify an independent key copy in place using its configured method.
+     * The copy must retain its configured key length and reference the resulting key's storage.
+     * A zero key length denotes an unspecified length.
+     * A storage may replace that reference with one managing a non-exportable derived key.
+     * Implementations must not alter the original key or shared storage state.
+     * Unsupported diversification throws LibLogicalAccessException.
+     */
+    virtual void diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification);
+
+    /**
+     * Export the key bytes for operations that require plaintext key material.
+     * The caller is responsible for handling the returned sensitive bytes.
+     * Non-exportable storage must throw LibLogicalAccessException.
+     */
+    virtual ByteVector exportKeyData(std::shared_ptr<Key> key);
+
+    /**
      * \brief Get the key storage instance from a key storage type.
      * \return The key storage instance.
      */

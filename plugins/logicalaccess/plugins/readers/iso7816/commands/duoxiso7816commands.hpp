@@ -132,6 +132,10 @@ class LLA_READERS_ISO7816_API DUOXISO7816Commands : public DESFireEV3ISO7816Comm
 
     ByteVector exportKey(std::uint8_t keyNo, EncryptionMode commMode = CM_ENCRYPT) override;
 
+    /**
+     * Authenticate with an AES-capable key storage. Configured diversification must
+     * be supported by that storage. Session keys are derived into host memory.
+     */
     void authenticateEV2NonFirst(std::uint8_t keyno, std::shared_ptr<DESFireKey> currentKey = nullptr) override;
 
     std::uint32_t freeMem() override;
@@ -162,6 +166,8 @@ class LLA_READERS_ISO7816_API DUOXISO7816Commands : public DESFireEV3ISO7816Comm
      * \brief DUOX-specific AuthenticateEV2First entry point.
      *
      * Complete KeyNo is constructed rather than requiring callers to manipulate protocol bit fields themselves.
+     * Configured key diversification must be supported by the key storage.
+     * Session keys are derived into host memory.
      *
      * \param targetedKeyNo Target authentication key number, six bit value.
      * \param key Authentication key.

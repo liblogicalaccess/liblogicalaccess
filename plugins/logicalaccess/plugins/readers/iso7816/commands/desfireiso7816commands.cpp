@@ -645,6 +645,30 @@ ByteVector DESFireISO7816Commands::getKeyInformations(std::shared_ptr<DESFireKey
     return diversify;
 }
 
+std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
+    std::shared_ptr<DESFireKey> key, const ByteVector &diversification) const
+{
+    EXCEPTION_ASSERT_WITH_LOG(key && key->getKeyStorage(), LibLogicalAccessException,
+                              "AES authentication requires a key storage.");
+    const auto keyType = key->getKeyType();
+    const auto keyLength = key->getLength();
+    EXCEPTION_ASSERT_WITH_LOG((keyType == DF_KEY_AES && keyLength == DESFIRE_AES_KEY_SIZE) ||
+                              (keyType == DF_KEY_AES256 && keyLength == DESFIRE_AES256_KEY_SIZE),
+                              LibLogicalAccessException, "Invalid AES authentication key type or length.");
+    if (key->getKeyDiversification() && !diversification.empty())
+    {
+        auto operationKey = std::make_shared<DESFireKey>(*key);
+        key->getKeyStorage()->diversifyKey(operationKey, diversification);
+        EXCEPTION_ASSERT_WITH_LOG(operationKey->getKeyType() == keyType &&
+                                  operationKey->getLength() == keyLength,
+                                  LibLogicalAccessException, "Invalid diversified AES authentication key.");
+        key = operationKey;
+    }
+    EXCEPTION_ASSERT_WITH_LOG(key->getKeyStorage() && key->getKeyStorage()->supportsAES(),
+                              LibLogicalAccessException, "Key storage does not support AES operations.");
+    return key;
+}
+
 bool DESFireISO7816Commands::checkChangeKeySAMKeyStorage(
     unsigned char keyno, std::shared_ptr<DESFireKey> oldkey,
     std::shared_ptr<DESFireKey> key)

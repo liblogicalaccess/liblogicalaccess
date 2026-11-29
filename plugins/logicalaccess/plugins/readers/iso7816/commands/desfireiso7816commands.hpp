@@ -356,6 +356,9 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
   protected:
     ByteVector getKeyInformations(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
 
+    std::shared_ptr<DESFireKey> prepareAESAuthenticationKey(
+        std::shared_ptr<DESFireKey> key, const ByteVector &diversification) const;
+
     virtual ByteVector getChangeKeySAMCryptogram(unsigned char keyno,
                                          std::shared_ptr<DESFireKey> key,
                                          bool changeKeyEV2 = false,

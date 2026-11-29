@@ -368,17 +368,16 @@ void DESFireEV1ISO7816Commands::iso_authenticate(unsigned char keyno, std::share
         else
             sam_iso_authenticate(key, DF_ALG_AES, isMasterKey, keyno);
     }
-    else if (key->getKeyStorage()->supportsAES() &&
-             key->getKeyStorage()->getType() != KST_COMPUTER_MEMORY)
+    else if (key->getKeyStorage()->supportsAES() && key->getKeyType() == DF_KEY_AES)
     {
-        if (key->getKeyType() == DF_KEY_AES)
-            aes_iso_authenticate(key, isMasterKey, keyno);
-        else
-        {
-            THROW_EXCEPTION_WITH_LOG(
-                LibLogicalAccessException,
-                "Combination of KeyStorage + KeyType is not supported.");
-        }
+        aes_iso_authenticate(key, isMasterKey, keyno);
+    }
+    else if (key->getKeyStorage()->getType() != KST_COMPUTER_MEMORY &&
+             key->getKeyStorage()->getType() != KST_SAM)
+    {
+        THROW_EXCEPTION_WITH_LOG(
+            LibLogicalAccessException,
+            "Combination of KeyStorage + KeyType is not supported.");
     }
     else
     {
@@ -859,6 +858,10 @@ void DESFireEV1ISO7816Commands::authenticateAES(unsigned char keyno)
             LibLogicalAccessException,
             "SAMKeyStorage set on the key but no SAM reader has been set.");
 
+    std::shared_ptr<DESFireKey> operationKey;
+    if (!samKeyStorage)
+        operationKey = prepareAESAuthenticationKey(key, diversify);
+
     auto result = transmit_plain(DFEV1_INS_AUTHENTICATE_AES, data);
     EXCEPTION_ASSERT_WITH_LOG(result.getSW2() == DF_INS_ADDITIONAL_FRAME,
                               LibLogicalAccessException,
@@ -867,10 +870,8 @@ void DESFireEV1ISO7816Commands::authenticateAES(unsigned char keyno)
     ByteVector response;
     if (samKeyStorage)
         response = sam_authenticate_p1(key, result.getData(), diversify);
-    else if (std::dynamic_pointer_cast<ComputerMemoryKeyStorage>(key->getKeyStorage()))
-        response = crypto->aes_authenticate_PICC1(keyno, diversify, result.getData());
     else
-        response = crypto->aes_authenticate_PICC1_GENERIC(keyno, key, result.getData());
+        response = crypto->aes_authenticate_PICC1_GENERIC(keyno, operationKey, result.getData());
     
     ByteVector rndap;
     try
@@ -888,10 +889,8 @@ void DESFireEV1ISO7816Commands::authenticateAES(unsigned char keyno)
 
     if (samKeyStorage)
         sam_authenticate_p2(keyno, rndap);
-    else if (std::dynamic_pointer_cast<ComputerMemoryKeyStorage>(key->getKeyStorage()))
-        crypto->aes_authenticate_PICC2(keyno, rndap);
     else
-        crypto->aes_authenticate_PICC2_GENERIC(keyno, key, rndap);
+        crypto->aes_authenticate_PICC2_GENERIC(keyno, operationKey, rndap);
 
     
     authenticate_crypto_finalize(key, CryptoMethod::CM_EV1);
@@ -1556,16 +1555,12 @@ void DESFireEV1ISO7816Commands::aes_iso_authenticate(
     AESCryptoService aes_crypto;
     unsigned char le;
     std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
-    std::shared_ptr<openssl::SymmetricCipher> cipher;
     std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
 
     auto diversify = getKeyInformations(key, keyno);
-
-    ByteVector keydiv;
+    const auto operationKey = prepareAESAuthenticationKey(key, diversify);
     ByteVector iv = {};
-    crypto->getKey(key, diversify, keydiv);
     le = 16;
-    cipher.reset(new openssl::AESCipher());
 
     auto iso7816cmd   = getISO7816Commands();
     ByteVector RPICC1 = iso7816cmd->getChallenge(le);
@@ -1583,7 +1578,9 @@ void DESFireEV1ISO7816Commands::aes_iso_authenticate(
     ByteVector makecrypt1;
     makecrypt1.insert(makecrypt1.end(), RPCD1.begin(), RPCD1.end());
     makecrypt1.insert(makecrypt1.end(), RPICC1.begin(), RPICC1.end());
-    ByteVector cryptogram = aes_crypto.aes_encrypt(makecrypt1, {}, currentKey);
+    ByteVector cryptogram = aes_crypto.aes_encrypt(makecrypt1, {}, operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(cryptogram.size() == 2 * le, LibLogicalAccessException,
+                              "Invalid AES ISO authentication cryptogram length.");
     iv                    = ByteVector(cryptogram.end() - 16, cryptogram.end());
     iso7816cmd->externalAuthenticate(DF_ALG_AES, isMasterCardKey, keyno, cryptogram);
 
@@ -1603,7 +1600,9 @@ void DESFireEV1ISO7816Commands::aes_iso_authenticate(
     if (cryptogram.size() < 1)
         THROW_EXCEPTION_WITH_LOG(CardException, "iso_authenticate wrong internal data.");
 
-    ByteVector response = aes_crypto.aes_decrypt(cryptogram, iv, currentKey);
+    ByteVector response = aes_crypto.aes_decrypt(cryptogram, iv, operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(response.size() == 2 * le, LibLogicalAccessException,
+                              "Invalid AES ISO authentication response length.");
 
     ByteVector RPICC2 = ByteVector(response.begin(), response.begin() + le);
     ByteVector RPCD2a = ByteVector(response.begin() + le, response.end());

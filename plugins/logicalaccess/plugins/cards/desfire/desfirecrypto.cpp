@@ -616,21 +616,22 @@ void DESFireCrypto::getKey(std::shared_ptr<DESFireKey> key, ByteVector diversify
 
     keydiv.clear();
 
+    const auto keyType = key->getKeyType();
+    EXCEPTION_ASSERT_WITH_LOG(key->getKeyStorage(), LibLogicalAccessException,
+                              "Key has no key storage.");
+    auto operationKey = key;
     if (key->getKeyDiversification() && !diversify.empty())
     {
-        LOG(LogLevel::INFOS) << "Use key diversification.";
-        keydiv = key->getKeyDiversification()->getDiversifiedKey(key, diversify);
+        operationKey = std::make_shared<DESFireKey>(*key);
+        operationKey->getKeyStorage()->diversifyKey(operationKey, diversify);
     }
-    else if (key->isEmpty())
-    {
-        keydiv.resize(key->getLength(), 0x00);
-    }
-    else
-    {
-        keydiv = key->getData();
-    }
-
-    const auto keyType = key->getKeyType();
+    EXCEPTION_ASSERT_WITH_LOG(operationKey->getKeyStorage() &&
+                              operationKey->getKeyType() == keyType &&
+                              operationKey->getLength() == key->getLength(),
+                              LibLogicalAccessException, "Invalid diversified key.");
+    keydiv = operationKey->getKeyStorage()->exportKeyData(operationKey);
+    EXCEPTION_ASSERT_WITH_LOG(keydiv.size() == key->getLength(), LibLogicalAccessException,
+                              "Invalid exported key length.");
 
     if (keyType != DF_KEY_AES && keyType != DF_KEY_AES256)
         getKeyVersioned(key, keydiv);
@@ -639,21 +640,17 @@ void DESFireCrypto::getKey(std::shared_ptr<DESFireKey> key, ByteVector diversify
 void DESFireCrypto::getKeyVersioned(std::shared_ptr<DESFireKey> key,
                                     ByteVector &keyversioned)
 {
-    auto keytmpversioned  = key->getData();
+    EXCEPTION_ASSERT_WITH_LOG(key && keyversioned.size() >= 16 &&
+                              (key->getLength() != 24 || keyversioned.size() >= 24),
+                              LibLogicalAccessException, "Invalid DES key length.");
     unsigned char version = key->getKeyVersion();
     // set the key version
     for (unsigned char i = 0; i < 8; i++)
     {
-        keytmpversioned[7 - i] =
+        keyversioned[7 - i] =
             (unsigned char)((unsigned char)(keyversioned[7 - i] & 0xFE) |
                             (unsigned char)((version >> i) & 0x01));
-        keytmpversioned[15 - i] = (unsigned char)(keyversioned[15 - i]);
-        if (key->getLength() == 24)
-        {
-            keytmpversioned[23 - i] = (unsigned char)(keyversioned[23 - i]);
-        }
     }
-    keyversioned = keytmpversioned;
 }
 
 void DESFireCrypto::selectApplication(size_t aid)
@@ -948,10 +945,14 @@ ByteVector DESFireCrypto::aes_authenticate_PICC1_GENERIC(unsigned char keyno,
                                                          const std::shared_ptr<Key> &key,
                                                          const ByteVector &encRndB)
 {
+    EXCEPTION_ASSERT_WITH_LOG(encRndB.size() == 16, LibLogicalAccessException,
+                              "Invalid AES authentication challenge length.");
     d_sessionKey.clear();
 
     AESCryptoService aes_crypto;
     d_rndB   = aes_crypto.aes_decrypt(encRndB, {}, key);
+    EXCEPTION_ASSERT_WITH_LOG(d_rndB.size() == 16, LibLogicalAccessException,
+                              "Invalid decrypted AES authentication challenge length.");
     d_lastIV = ByteVector(encRndB.end() - 16, encRndB.end());
 
     ByteVector rndB1;
@@ -974,6 +975,8 @@ ByteVector DESFireCrypto::aes_authenticate_PICC1_GENERIC(unsigned char keyno,
     rndAB.insert(rndAB.end(), rndB1.begin(), rndB1.end());
 
     ByteVector ret = aes_crypto.aes_encrypt(rndAB, d_lastIV, key);
+    EXCEPTION_ASSERT_WITH_LOG(ret.size() == 32, LibLogicalAccessException,
+                              "Invalid AES authentication response length.");
     d_lastIV       = ByteVector(ret.end() - 16, ret.end());
     return ret;
 }
@@ -1010,10 +1013,14 @@ void DESFireCrypto::aes_authenticate_PICC2_GENERIC(unsigned char keyno,
                                                    const std::shared_ptr<Key> &key,
                                                    const ByteVector &encRndA1)
 {
+    EXCEPTION_ASSERT_WITH_LOG(encRndA1.size() == 16, LibLogicalAccessException,
+                              "Invalid AES authentication verification length.");
     ByteVector checkRndA;
     ByteVector rndA;
     AESCryptoService aes_crypto;
     rndA = aes_crypto.aes_decrypt(encRndA1, d_lastIV, key);
+    EXCEPTION_ASSERT_WITH_LOG(rndA.size() == 16, LibLogicalAccessException,
+                              "Invalid decrypted AES authentication verification length.");
 
     d_sessionKey.clear();
     checkRndA.push_back(rndA[15]);

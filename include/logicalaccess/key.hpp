@@ -26,10 +26,13 @@ class LLA_CORE_API Key : public XmlSerializable,
      */
     Key();
 
-    virtual ~Key() = default;
+    /**
+     * Wipe this object's current key bytes on destruction. Independent copies are unaffected.
+     */
+    virtual ~Key();
 
     /**
-     * \brief Set the key to its default (only 0's).
+     * \brief Wipe and clear this object's key data.
      */
     virtual void clear();
 

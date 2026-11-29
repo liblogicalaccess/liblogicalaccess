@@ -77,6 +77,42 @@ class InvalidCMACStorage : public HiddenAESStorage
         return {};
     }
 };
+
+class VariableLengthKey : public Key
+{
+  public:
+    size_t getLength() const override { return 0; }
+    std::string getDefaultXmlNodeName() const override { return "VariableLengthKey"; }
+};
+
+class TestDiversification : public KeyDiversification
+{
+  public:
+    explicit TestDiversification(ByteVector result) : result_(std::move(result)) {}
+    void initDiversification(ByteVector, unsigned int, std::shared_ptr<Key>,
+                             unsigned char, ByteVector &) override {}
+    ByteVector getDiversifiedKey(std::shared_ptr<Key>, ByteVector) override { return result_; }
+    std::string getKeyDiversificationType() override { return "Test"; }
+    void serialize(boost::property_tree::ptree &) override {}
+    void unSerialize(boost::property_tree::ptree &) override {}
+    std::string getDefaultXmlNodeName() const override { return "TestDiversification"; }
+  private:
+    ByteVector result_;
+};
+}
+
+TEST(test_key_storage, memory_diversification_handles_variable_length_keys)
+{
+    auto key = std::make_shared<VariableLengthKey>();
+    key->setData(ByteVector(16, 0x11));
+    const ByteVector derived(32, 0x42);
+    key->setKeyDiversification(std::make_shared<TestDiversification>(derived));
+    key->getKeyStorage()->diversifyKey(key, {1});
+    EXPECT_EQ(derived, key->getData());
+
+    key->setKeyDiversification(std::make_shared<TestDiversification>(ByteVector{}));
+    EXPECT_THROW(key->getKeyStorage()->diversifyKey(key, {1}), LibLogicalAccessException);
+    EXPECT_EQ(derived, key->getData());
 }
 
 TEST(test_key_storage, aes_cmac_with_non_exportable_key)
@@ -162,6 +198,29 @@ TEST(test_key_storage, aes_rejects_missing_or_unsupported_storage)
     auto key = std::make_shared<AES128Key>();
     key->setKeyStorage(std::make_shared<ReaderMemoryKeyStorage>());
     EXPECT_THROW(service.aes_decrypt({}, {}, key), LibLogicalAccessException);
+}
+
+TEST(test_key_storage, clearing_or_destroying_a_key_preserves_independent_copies)
+{
+    const ByteVector secret(16, 0x42);
+    auto key = std::make_shared<AES128Key>(secret);
+    auto alias = key;
+    AES128Key copy(*key);
+
+    key.reset();
+    EXPECT_EQ(secret, alias->getData());
+
+    copy.clear();
+    EXPECT_TRUE(copy.isEmpty());
+    EXPECT_EQ(secret, alias->getData());
+
+    const ByteVector replacement(16, 0x17);
+    copy.setData(replacement);
+    EXPECT_EQ(secret, alias->getData());
+    *alias = *alias;
+    EXPECT_EQ(secret, alias->getData());
+    alias.reset();
+    EXPECT_EQ(replacement, copy.getData());
 }
 
 TEST(test_key_storage, test_serialize)

@@ -37,6 +37,18 @@ ByteVector KeyStorage::aesCmac(const ByteVector &data, std::shared_ptr<Key> key)
         });
 }
 
+void KeyStorage::diversifyKey(std::shared_ptr<Key>, const ByteVector &)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "Key diversification is not supported by this key storage");
+}
+
+ByteVector KeyStorage::exportKeyData(std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "Key export is not supported by this key storage");
+}
+
 std::shared_ptr<KeyStorage> KeyStorage::getKeyStorageFromType(KeyStorageType kst)
 {
     std::shared_ptr<KeyStorage> ret;

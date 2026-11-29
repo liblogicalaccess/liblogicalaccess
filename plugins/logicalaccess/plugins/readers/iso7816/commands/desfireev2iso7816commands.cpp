@@ -234,21 +234,7 @@ void DESFireEV2ISO7816Commands::authenticateEV2First(
         LibLogicalAccessException, "Invalid key type: expected DF_KEY_AES");
     std::shared_ptr<DESFireKey> key = std::make_shared<DESFireKey>(*currentKey);
     ByteVector diversify = getKeyInformations(key, keyno);
-    std::shared_ptr<Key> operationKey = key;
-    if (key->getKeyStorage()->getType() == KST_COMPUTER_MEMORY)
-    {
-        ByteVector keydiv;
-        crypto->getKey(key, diversify, keydiv);
-        operationKey = std::make_shared<AES128Key>(keydiv);
-    }
-    else
-    {
-        EXCEPTION_ASSERT_WITH_LOG(!key->getKeyDiversification(), LibLogicalAccessException,
-                                  "External AES key diversification is not supported.");
-    }
-    EXCEPTION_ASSERT_WITH_LOG(operationKey->getKeyStorage()->supportsAES(),
-                              LibLogicalAccessException,
-                              "Key storage does not support AES operations.");
+    const auto operationKey = prepareAESAuthenticationKey(key, diversify);
 
     crypto->invalidateAuthentication();
     ByteVector cmd = {keyno, 0}; // LenCap

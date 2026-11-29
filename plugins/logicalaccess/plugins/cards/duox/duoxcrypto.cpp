@@ -22,6 +22,8 @@
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
+#include <logicalaccess/key.hpp>
 
 // TODO : Replace throw by EXCEPTION_ASSERT_WITH_LOG. But this will be part of a larger refactor.
 // Don't touch it for now.
@@ -460,12 +462,31 @@ ByteVector DUOXCrypto::buildKDFVector(std::uint8_t label0, std::uint8_t label1,
 std::pair<ByteVector, ByteVector> DUOXCrypto::deriveSessionKeys(
     const ByteVector &key, const ByteVector &rndA, const ByteVector &rndB)
 {
+    return deriveSessionKeys(key.size(), rndA, rndB, [&key](const ByteVector &data) {
+        return openssl::CMACCrypto::cmac(key, "aes", data, {});
+    });
+}
+
+std::pair<ByteVector, ByteVector> DUOXCrypto::deriveSessionKeys(
+    std::shared_ptr<Key> key, const ByteVector &rndA, const ByteVector &rndB)
+{
+    EXCEPTION_ASSERT_WITH_LOG(key != nullptr, LibLogicalAccessException,
+        "DUOX EV2 authentication requires a key.");
+    return deriveSessionKeys(key->getLength(), rndA, rndB, [key](const ByteVector &data) {
+        return AESCryptoService().aes_cmac(data, key);
+    });
+}
+
+std::pair<ByteVector, ByteVector> DUOXCrypto::deriveSessionKeys(
+    std::size_t keySize, const ByteVector &rndA, const ByteVector &rndB,
+    const std::function<ByteVector(const ByteVector &)> &cmac)
+{
     constexpr std::size_t KDF_CMAC_BLOCK_SIZE  = 16U;
     constexpr std::uint16_t KDF_COUNTER_FIRST  = 0x0001U;
     constexpr std::uint16_t KDF_COUNTER_SECOND = 0x0002U;
 
-    const bool aes128 = key.size() == AES128_KEY_SIZE;
-    const bool aes256 = key.size() == AES256_KEY_SIZE;
+    const bool aes128 = keySize == AES128_KEY_SIZE;
+    const bool aes256 = keySize == AES256_KEY_SIZE;
 
     EXCEPTION_ASSERT_WITH_LOG(aes128 || aes256,
         LibLogicalAccessException, "DUOX EV2 authentication requires an AES-128 or AES-256 key.");
@@ -476,7 +497,7 @@ std::pair<ByteVector, ByteVector> DUOXCrypto::deriveSessionKeys(
     const auto deriveBlock = [&](std::uint8_t label0, std::uint8_t label1, std::uint16_t counter) -> ByteVector
     {
         const ByteVector kdfVector = buildKDFVector(label0, label1, counter, kdfLength, context);
-        const ByteVector block = openssl::CMACCrypto::cmac(key, "aes", kdfVector, {});
+        const ByteVector block = cmac(kdfVector);
 
         EXCEPTION_ASSERT_WITH_LOG(block.size() == KDF_CMAC_BLOCK_SIZE,
             LibLogicalAccessException, "DUOX EV2 KDF CMAC returned an invalid 16 byte block.");
