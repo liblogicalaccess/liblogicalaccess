@@ -167,9 +167,9 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
                                   bool isMasterCardKey          = true,
                                   unsigned char keyno           = 0x00);
 
-    // Only for AES PKCS key.
-    void pkcs_iso_authenticate(std::shared_ptr<DESFireKey> key,
-                               bool isMasterCardKey = true, unsigned char keyno = 0x00);
+    // AES ISO authentication using the key storage's AES operations.
+    void aes_iso_authenticate(std::shared_ptr<DESFireKey> key,
+                              bool isMasterCardKey = true, unsigned char keyno = 0x00);
 
     /**
      * \brief Authenticate, given a key number.

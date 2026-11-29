@@ -5,6 +5,10 @@
  */
 
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
+#include <logicalaccess/key.hpp>
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/crypto/aes_helper.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <boost/property_tree/ptree.hpp>
 
 namespace logicalaccess
@@ -16,6 +20,22 @@ ComputerMemoryKeyStorage::ComputerMemoryKeyStorage()
 KeyStorageType ComputerMemoryKeyStorage::getType() const
 {
     return KST_COMPUTER_MEMORY;
+}
+
+ByteVector ComputerMemoryKeyStorage::aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                                                std::shared_ptr<Key> key)
+{
+    EXCEPTION_ASSERT_WITH_LOG(key && key->getData().size() == 16,
+                              LibLogicalAccessException, "Key length is not valid for AES crypto");
+    return AESHelper::AESEncrypt(data, key->getData(), iv);
+}
+
+ByteVector ComputerMemoryKeyStorage::aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                                                std::shared_ptr<Key> key)
+{
+    EXCEPTION_ASSERT_WITH_LOG(key && key->getData().size() == 16,
+                              LibLogicalAccessException, "Key length is not valid for AES crypto");
+    return AESHelper::AESDecrypt(data, key->getData(), iv);
 }
 
 void ComputerMemoryKeyStorage::serialize(boost::property_tree::ptree &parentNode)

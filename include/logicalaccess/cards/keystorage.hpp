@@ -41,6 +41,19 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     virtual KeyStorageType getType() const = 0;
 
     /**
+     * Encrypt or decrypt AES-CBC data using this storage's key.
+     * Unsupported operations throw LibLogicalAccessException.
+     * The IV must be an AES block; callers may use AESCryptoService to normalize
+     * an empty IV. Implementations providing these operations must also report
+     * support through supportsAES().
+     */
+    virtual bool supportsAES() const { return false; }
+    virtual ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                                  std::shared_ptr<Key> key);
+    virtual ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                                  std::shared_ptr<Key> key);
+
+    /**
      * \brief Get the key storage instance from a key storage type.
      * \return The key storage instance.
      */

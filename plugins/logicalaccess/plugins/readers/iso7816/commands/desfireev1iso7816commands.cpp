@@ -368,10 +368,11 @@ void DESFireEV1ISO7816Commands::iso_authenticate(unsigned char keyno, std::share
         else
             sam_iso_authenticate(key, DF_ALG_AES, isMasterKey, keyno);
     }
-    else if (key->getKeyStorage()->getType() == KST_PKCS)
+    else if (key->getKeyStorage()->supportsAES() &&
+             key->getKeyStorage()->getType() != KST_COMPUTER_MEMORY)
     {
         if (key->getKeyType() == DF_KEY_AES)
-            pkcs_iso_authenticate(key, isMasterKey, keyno);
+            aes_iso_authenticate(key, isMasterKey, keyno);
         else
         {
             THROW_EXCEPTION_WITH_LOG(
@@ -1548,7 +1549,7 @@ void DESFireEV1ISO7816Commands::onAuthenticated()
     }
 }
 
-void DESFireEV1ISO7816Commands::pkcs_iso_authenticate(
+void DESFireEV1ISO7816Commands::aes_iso_authenticate(
     std::shared_ptr<DESFireKey> currentKey, bool isMasterCardKey, unsigned char keyno)
 {
 

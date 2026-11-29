@@ -1,9 +1,27 @@
 #include <logicalaccess/cards/pkcskeystorage.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/bufferhelper.hpp>
+#include <logicalaccess/dynlibrary/librarymanager.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
 
 namespace logicalaccess
 {
+
+ByteVector PKCSKeyStorage::aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                                      std::shared_ptr<Key> key)
+{
+    return LibraryManager::getInstance()
+        ->getPKCSAESCrypto(get_pkcs_shared_object_path(), get_pkcs_properties())
+        ->aes_encrypt(data, iv, key);
+}
+
+ByteVector PKCSKeyStorage::aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                                      std::shared_ptr<Key> key)
+{
+    return LibraryManager::getInstance()
+        ->getPKCSAESCrypto(get_pkcs_shared_object_path(), get_pkcs_properties())
+        ->aes_decrypt(data, iv, key);
+}
 
 void PKCSKeyStorage::serialize(boost::property_tree::ptree &parentNode)
 {

@@ -10,9 +10,24 @@
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/cards/pkcskeystorage.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
 namespace logicalaccess
 {
+ByteVector KeyStorage::aesEncrypt(const ByteVector &, const ByteVector &,
+                                  std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "AES encryption is not supported by this key storage");
+}
+
+ByteVector KeyStorage::aesDecrypt(const ByteVector &, const ByteVector &,
+                                  std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "AES decryption is not supported by this key storage");
+}
+
 std::shared_ptr<KeyStorage> KeyStorage::getKeyStorageFromType(KeyStorageType kst)
 {
     std::shared_ptr<KeyStorage> ret;
