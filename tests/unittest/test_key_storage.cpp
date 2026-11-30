@@ -3,12 +3,16 @@
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
+#include <logicalaccess/cards/tpmkeystorage.hpp>
 #include <logicalaccess/cards/aes128key.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
+#include <logicalaccess/bufferhelper.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <cstdlib>
 
 using namespace logicalaccess;
 
@@ -143,6 +147,244 @@ TEST(test_key_storage, sam_offline_crypto_configuration_roundtrips_and_defaults)
     tree.get_child("SAMKeyStorage").erase("UseOfflineCrypto");
     restored.unSerialize(tree.get_child("SAMKeyStorage"));
     EXPECT_FALSE(restored.getUseOfflineCrypto());
+}
+
+TEST(test_key_storage, serialization_omits_data_for_external_storage)
+{
+    const KeyStorageType types[] = {KST_READER_MEMORY, KST_SAM, KST_PKCS, KST_TPM};
+    for (auto type : types)
+    {
+        SCOPED_TRACE(static_cast<int>(type));
+        for (bool ciphered : {false, true})
+        {
+            AES128Key key;
+            key.setData(ByteVector(16, 0x42));
+            key.setStoreCipheredData(ciphered);
+            key.setKeyStorage(KeyStorage::getKeyStorageFromType(type));
+            boost::property_tree::ptree tree;
+            key.serialize(tree);
+            auto &node = tree.get_child("AES128Key");
+            EXPECT_FALSE(node.get<bool>("IsCiphered"));
+            EXPECT_TRUE(node.get<std::string>("Data").empty());
+
+            AES128Key restored;
+            restored.unSerialize(node);
+            ASSERT_TRUE(restored.getKeyStorage());
+            EXPECT_EQ(type, restored.getKeyStorage()->getType());
+            EXPECT_EQ(ByteVector(16, 0), restored.getData());
+        }
+    }
+}
+
+TEST(test_key_storage, serialization_preserves_computer_memory_data)
+{
+    const ByteVector data(16, 0x42);
+    for (bool ciphered : {false, true})
+    {
+        AES128Key key(data);
+        key.setStoreCipheredData(ciphered);
+        boost::property_tree::ptree tree;
+        key.serialize(tree);
+        auto &node = tree.get_child("AES128Key");
+        EXPECT_EQ(ciphered, node.get<bool>("IsCiphered"));
+        EXPECT_FALSE(node.get<std::string>("Data").empty());
+
+        AES128Key restored;
+        restored.unSerialize(node);
+        EXPECT_EQ(data, restored.getData());
+    }
+}
+
+TEST(test_key_storage, deserialization_accepts_legacy_external_key_data)
+{
+    AES128Key key;
+    key.setKeyStorage(std::make_shared<ReaderMemoryKeyStorage>());
+    boost::property_tree::ptree tree;
+    key.serialize(tree);
+    auto &node = tree.get_child("AES128Key");
+    node.put("Data", AES128Key(ByteVector(16, 0x42)).getString());
+
+    AES128Key restored;
+    restored.unSerialize(node);
+    EXPECT_EQ(ByteVector(16, 0x42), restored.getData());
+    EXPECT_EQ(KST_READER_MEMORY, restored.getKeyStorage()->getType());
+}
+
+TEST(test_key_storage, tpm_reference_roundtrips_without_authorization)
+{
+    auto storage = std::make_shared<TPMKeyStorage>();
+    storage->setHandle(0x81010002);
+    storage->setObjectName({0x00, 0x0b, 0x12, 0x34});
+    storage->setAuthorization({0xde, 0xad, 0xbe, 0xef});
+    auto key = std::make_shared<AES128Key>();
+    key->setData(ByteVector(16, 0x42));
+    key->setKeyStorage(storage);
+
+    boost::property_tree::ptree tree;
+    key->serialize(tree);
+    auto &keyNode = tree.get_child("AES128Key");
+    EXPECT_FALSE(keyNode.get<bool>("IsCiphered"));
+    EXPECT_TRUE(keyNode.get<std::string>("Data").empty());
+    const auto &node = keyNode.get_child("TPMKeyStorage");
+    EXPECT_EQ(2U, node.size());
+    EXPECT_FALSE(node.get_child_optional("Authorization"));
+    AES128Key restored;
+    restored.unSerialize(keyNode);
+    auto restoredStorage = std::dynamic_pointer_cast<TPMKeyStorage>(restored.getKeyStorage());
+    ASSERT_TRUE(restoredStorage);
+    EXPECT_EQ(0x81010002U, restoredStorage->getHandle());
+    EXPECT_EQ(storage->getObjectName(), restoredStorage->getObjectName());
+}
+
+TEST(test_key_storage, tpm_reference_accepts_individual_identifiers)
+{
+    for (bool byHandle : {false, true})
+    {
+        TPMKeyStorage storage;
+        if (byHandle)
+            storage.setHandle(0x81010002);
+        else
+            storage.setObjectName({0x00, 0x0b, 0x12, 0x34});
+        boost::property_tree::ptree tree;
+        storage.serialize(tree);
+        auto &node = tree.get_child("TPMKeyStorage");
+        EXPECT_FALSE(node.get_child_optional(byHandle ? "ObjectName" : "Handle"));
+
+        TPMKeyStorage restored;
+        restored.setHandle(0x81010003);
+        restored.setObjectName({0x01});
+        restored.unSerialize(node);
+        EXPECT_EQ(storage.getHandle(), restored.getHandle());
+        EXPECT_EQ(storage.getObjectName(), restored.getObjectName());
+
+        boost::property_tree::ptree roundtrip;
+        restored.serialize(roundtrip);
+        const auto &result = roundtrip.get_child("TPMKeyStorage");
+        if (byHandle)
+            EXPECT_EQ(storage.getHandle(), result.get<uint32_t>("Handle"));
+        else
+            EXPECT_EQ(BufferHelper::getHex(storage.getObjectName()),
+                      result.get<std::string>("ObjectName"));
+        EXPECT_FALSE(result.get_child_optional(byHandle ? "ObjectName" : "Handle"));
+    }
+
+    boost::property_tree::ptree invalid;
+    invalid.put("Handle", "not-a-handle");
+    TPMKeyStorage storage;
+    EXPECT_THROW(storage.unSerialize(invalid), boost::property_tree::ptree_bad_data);
+}
+
+TEST(test_key_storage, tpm_rejects_invalid_or_unavailable_operations)
+{
+    auto storage = std::make_shared<TPMKeyStorage>();
+    auto key = std::make_shared<AES128Key>();
+    key->setKeyStorage(storage);
+    EXPECT_THROW(storage->aesEncrypt(ByteVector(15), ByteVector(16), key),
+                 LibLogicalAccessException);
+    EXPECT_THROW(storage->aesEncrypt(ByteVector(16), ByteVector(15), key),
+                 LibLogicalAccessException);
+    EXPECT_THROW(storage->aesEncrypt(ByteVector(16), ByteVector(16), key),
+                 LibLogicalAccessException);
+    EXPECT_THROW(storage->exportKeyData(key), LibLogicalAccessException);
+
+    storage->setHandle(0x81010002);
+    storage->setObjectName({0x00, 0x0b, 0x12, 0x34});
+    EXPECT_THROW(storage->aesEncrypt(ByteVector(16), ByteVector(16), key),
+                 LibLogicalAccessException);
+    if (storage->supportsAES())
+    {
+        storage->setAuthorization({0x42});
+        EXPECT_TRUE(storage->aesEncrypt({}, ByteVector(16), key).empty());
+        storage->setObjectName({});
+        EXPECT_TRUE(storage->aesEncrypt({}, ByteVector(16), key).empty());
+        storage->setHandle(0);
+        EXPECT_THROW(storage->aesEncrypt({}, ByteVector(16), key), LibLogicalAccessException);
+        storage->setObjectName({0x00, 0x0b, 0x12, 0x34});
+        EXPECT_TRUE(storage->aesEncrypt({}, ByteVector(16), key).empty());
+        storage->setHandle(0x80000000);
+        EXPECT_THROW(storage->aesEncrypt({}, ByteVector(16), key), LibLogicalAccessException);
+        auto otherKey = std::make_shared<AES128Key>();
+        EXPECT_THROW(storage->aesEncrypt(ByteVector(16), ByteVector(16), otherKey),
+                     LibLogicalAccessException);
+    }
+}
+
+TEST(test_key_storage, tpm_aes_cbc_known_vector_when_configured)
+{
+    auto storage = std::make_shared<TPMKeyStorage>();
+    if (!storage->supportsAES())
+        GTEST_SKIP() << "TPM support is disabled.";
+    const char *handle = std::getenv("LLA_TPM_TEST_HANDLE");
+    const char *name = std::getenv("LLA_TPM_TEST_NAME");
+    const char *authorization = std::getenv("LLA_TPM_TEST_AUTH");
+    if (!handle && !name && !authorization)
+        GTEST_SKIP() << "No test TPM key configured.";
+    ASSERT_TRUE(handle && name && authorization);
+    char *end = nullptr;
+    const auto value = std::strtoul(handle, &end, 0);
+    ASSERT_TRUE(end && *end == '\0' && value >= 0x81000000UL && value <= 0x81ffffffUL);
+    storage->setHandle(static_cast<uint32_t>(value));
+    storage->setObjectName(BufferHelper::fromHexString(name));
+    auto auth = BufferHelper::fromHexString(authorization);
+    storage->setAuthorization(auth);
+    security::secureZeroBuffer(auth);
+
+    auto key = std::make_shared<AES128Key>();
+    key->setKeyStorage(storage);
+    const auto iv = BufferHelper::fromHexString("000102030405060708090A0B0C0D0E0F");
+    const auto plain = BufferHelper::fromHexString(
+        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51");
+    const auto cipher = BufferHelper::fromHexString(
+        "7649ABAC8119B246CEE98E9B12E9197D5086CB9B507219EE95DB113A917678B2");
+    AESCryptoService service;
+    EXPECT_EQ(cipher, service.aes_encrypt(plain, iv, key));
+    EXPECT_EQ(plain, service.aes_decrypt(cipher, iv, key));
+
+    const auto expectedName = storage->getObjectName();
+    storage->setObjectName({});
+    EXPECT_EQ(cipher, service.aes_encrypt(plain, iv, key));
+    EXPECT_EQ(plain, service.aes_decrypt(cipher, iv, key));
+    storage->setHandle(0);
+    storage->setObjectName(expectedName);
+    EXPECT_EQ(cipher, service.aes_encrypt(plain, iv, key));
+    EXPECT_EQ(plain, service.aes_decrypt(cipher, iv, key));
+
+    auto wrongName = expectedName;
+    ASSERT_FALSE(wrongName.empty());
+    wrongName.back() ^= 1;
+    storage->setObjectName(wrongName);
+    EXPECT_THROW(service.aes_encrypt(plain, iv, key), LibLogicalAccessException);
+    storage->setHandle(static_cast<uint32_t>(value));
+    EXPECT_THROW(service.aes_encrypt(plain, iv, key), LibLogicalAccessException);
+}
+
+TEST(test_key_storage, tpm_name_only_rejects_duplicate_handles_when_configured)
+{
+    auto storage = std::make_shared<TPMKeyStorage>();
+    if (!storage->supportsAES())
+        GTEST_SKIP() << "TPM support is disabled.";
+    const char *name = std::getenv("LLA_TPM_TEST_DUPLICATE_NAME");
+    if (!name)
+        GTEST_SKIP() << "No duplicate test TPM key configured.";
+    const char *authorization = std::getenv("LLA_TPM_TEST_AUTH");
+    ASSERT_TRUE(authorization);
+    storage->setObjectName(BufferHelper::fromHexString(name));
+    auto auth = BufferHelper::fromHexString(authorization);
+    storage->setAuthorization(auth);
+    security::secureZeroBuffer(auth);
+    auto key = std::make_shared<AES128Key>();
+    key->setKeyStorage(storage);
+
+    try
+    {
+        storage->aesEncrypt(ByteVector(16), ByteVector(16), key);
+        FAIL() << "Expected an ambiguous TPM key name error.";
+    }
+    catch (const LibLogicalAccessException &error)
+    {
+        EXPECT_NE(std::string(error.what()).find("Multiple persistent TPM keys"),
+                  std::string::npos);
+    }
 }
 
 TEST(test_key_storage, aes_cmac_with_non_exportable_key)

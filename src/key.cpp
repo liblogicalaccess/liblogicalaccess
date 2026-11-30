@@ -162,8 +162,16 @@ void Key::serialize(boost::property_tree::ptree &node)
         d_key_diversification->serialize(newnode);
         node.add_child("KeyDiversification", newnode);
     }
-    node.put("IsCiphered", (d_storeCipheredData && !isEmpty()));
-    cipherKeyData(node);
+    if (d_key_storage->getType() != KST_COMPUTER_MEMORY)
+    {
+        node.put("IsCiphered", false);
+        node.put("Data", "");
+    }
+    else
+    {
+        node.put("IsCiphered", (d_storeCipheredData && !isEmpty()));
+        cipherKeyData(node);
+    }
     d_key_storage->serialize(node);
 }
 

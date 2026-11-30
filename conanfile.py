@@ -10,8 +10,8 @@ class LLAConan(ConanFile):
     description = "LLA RFID library"
     settings = "os", "compiler", "build_type", "arch"
     requires = 'boost/1.91.0', 'openssl/3.6.3', 'nlohmann_json/3.12.0', 'zlib/1.3.2'
-    options = {'LLA_BUILD_PKCS': [True, False], 'LLA_BUILD_RFIDEAS': [True, False], 'LLA_BUILD_LIBUSB': [True, False]}
-    default_options = { 'LLA_BUILD_PKCS': True, 'LLA_BUILD_LIBUSB': False, 'LLA_BUILD_RFIDEAS': True }
+    options = {'LLA_BUILD_PKCS': [True, False], 'LLA_BUILD_RFIDEAS': [True, False], 'LLA_BUILD_LIBUSB': [True, False], 'LLA_BUILD_TPM': [True, False]}
+    default_options = { 'LLA_BUILD_PKCS': True, 'LLA_BUILD_LIBUSB': False, 'LLA_BUILD_RFIDEAS': True, 'LLA_BUILD_TPM': False }
     revision_mode = "scm"
     exports_sources = "plugins*", "src*", "include*", "CMakeLists.txt", "cmake*", "liblogicalaccess.config", "tests*", "samples*"
     
@@ -30,6 +30,8 @@ class LLAConan(ConanFile):
             self.requires('cppkcs11/1.2')
         if self.options.LLA_BUILD_LIBUSB:
             self.requires('libusb/1.0.26')
+        if self.options.LLA_BUILD_TPM:
+            self.requires('tpm2-tss/4.1.3')
     
     def build_requirements(self):
         self.test_requires('gtest/1.15.0')
@@ -39,6 +41,7 @@ class LLAConan(ConanFile):
 
     def generate(self):
         tc = CMakeToolchain(self)
+        tc.variables['LLA_BUILD_TPM'] = bool(self.options.LLA_BUILD_TPM)
         if self.settings.os == 'Android':
             # Workaround to avoid conan passing -stdlib=libc++
             # to compiler. See https://github.com/conan-io/conan/issues/2856

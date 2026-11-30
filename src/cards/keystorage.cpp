@@ -10,6 +10,7 @@
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/cards/pkcskeystorage.hpp>
+#include <logicalaccess/cards/tpmkeystorage.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
@@ -85,7 +86,9 @@ std::shared_ptr<KeyStorage> KeyStorage::getKeyStorageFromType(KeyStorageType kst
 
     case KST_SAM: ret.reset(new SAMKeyStorage()); break;
 
-    case KST_PKCS: ret.reset(new PKCSKeyStorage());
+    case KST_PKCS: ret.reset(new PKCSKeyStorage()); break;
+
+    case KST_TPM: ret.reset(new TPMKeyStorage()); break;
     }
 
     return ret;
