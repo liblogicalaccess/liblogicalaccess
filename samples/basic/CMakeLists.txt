@@ -89,6 +89,7 @@ endfunction()
 # ========================================
 
 add_basic_test(basic)
+add_basic_test(basic_nedap nedapmobileaccesscards)
 add_basic_test(basic_pki)
 add_basic_test(basic_desfire_sam samavcards)
 add_basic_test(basic_samkeyentry samavcards)
@@ -113,6 +114,7 @@ add_basic_test(basic_authenticate)
 install(
     TARGETS
         basic
+        basic_nedap
         basic_pki
         basic_desfire_sam
         basic_samkeyentry

@@ -14,6 +14,7 @@ function(create_test file)
                 Boost::boost
                 pcscreaders
                 epasscards
+                nedapmobileaccesscards
                 logicalaccess)
     else ()
         target_link_libraries(${test_name} PUBLIC
@@ -22,6 +23,7 @@ function(create_test file)
                 pthread
                 pcscreaders
                 epasscards
+                nedapmobileaccesscards
                 logicalaccess)
     endif ()
 endfunction()
@@ -41,6 +43,7 @@ add_gtest_test(test_cl1356plus_utils.cpp)
 add_gtest_test(test_format.cpp)
 add_gtest_test(test_bitsetstream.cpp)
 add_gtest_test(test_diversification.cpp)
+add_gtest_test(test_nedapmobileaccess.cpp)
 add_gtest_test(test_regex.cpp)
 add_gtest_test(test_epass_verification_and_parsing.cpp)
 add_gtest_test(test_json_dump.cpp)
