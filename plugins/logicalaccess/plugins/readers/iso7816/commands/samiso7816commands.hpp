@@ -276,7 +276,10 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
         };
         loadInitVector.insert(loadInitVector.end(), iv.begin(), iv.end());
 
-        transmit(loadInitVector);
+        const ByteVector result = transmit(loadInitVector);
+        EXCEPTION_ASSERT_WITH_LOG(result.size() >= 2 && result[result.size() - 2] == 0x90 &&
+                                  result[result.size() - 1] == 0x00,
+                                  LibLogicalAccessException, "loadInitVector failed.");
     }
 
     std::string getSAMTypeFromSAM() override

@@ -16,6 +16,12 @@ class LLA_CORE_API PKCSKeyStorage : public KeyStorage
         return KST_PKCS;
     }
 
+    bool supportsAES() const override { return true; }
+    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key> key) override;
+    ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key> key) override;
+
     std::string getDefaultXmlNodeName() const override
     {
         return "PKCSStorage";

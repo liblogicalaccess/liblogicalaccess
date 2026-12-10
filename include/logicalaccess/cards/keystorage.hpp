@@ -41,6 +41,44 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     virtual KeyStorageType getType() const = 0;
 
     /**
+     * Encrypt or decrypt AES-CBC data using this storage's key.
+     * Unsupported operations throw LibLogicalAccessException.
+     * The IV must be an AES block; callers may use AESCryptoService to normalize
+     * an empty IV. Implementations providing these operations must also report
+     * support through supportsAES().
+     */
+    virtual bool supportsAES() const { return false; }
+    virtual ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                                  std::shared_ptr<Key> key);
+    virtual ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                                  std::shared_ptr<Key> key);
+
+    /**
+     * Calculate an AES-CMAC. The default uses the storage's AES-CBC encryption;
+     * storages can override this to use a native MAC operation.
+     */
+    virtual ByteVector aesCmac(const ByteVector &data, std::shared_ptr<Key> key);
+
+    /**
+     * Diversify an independent key copy in place using its configured method.
+     * The copy must retain its configured key length and reference the resulting key's storage.
+     * A zero key length denotes an unspecified length.
+     * The default uses a storage-aware diversification method and
+     * places the resulting bytes in computer memory. A storage may override this
+     * to manage a non-exportable derived key instead.
+     * Implementations must not alter the original key or shared storage state.
+     * Unsupported diversification throws LibLogicalAccessException.
+     */
+    virtual void diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification);
+
+    /**
+     * Export the key bytes for operations that require plaintext key material.
+     * The caller is responsible for handling the returned sensitive bytes.
+     * Non-exportable storage must throw LibLogicalAccessException.
+     */
+    virtual ByteVector exportKeyData(std::shared_ptr<Key> key);
+
+    /**
      * \brief Get the key storage instance from a key storage type.
      * \return The key storage instance.
      */
@@ -67,6 +105,8 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     void addMetadata(const std::string &key, const std::string &value);
 
   protected:
+    void diversifyKeyToMemory(std::shared_ptr<Key> key, const ByteVector &diversification,
+                              bool replaceStorage);
     std::map<std::string, std::string> metadata_;
 };
 }

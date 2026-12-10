@@ -19,6 +19,11 @@ class LLA_CORE_API KeyDiversification : public XmlSerializable
                                      ByteVector &diversify) = 0;
     virtual ByteVector getDiversifiedKey(std::shared_ptr<Key> key,
                                          ByteVector diversify) = 0;
+    /**
+     * Whether getDiversifiedKey obtains key material or cryptographic operations
+     * through the key's storage rather than reading the key object's data directly.
+     */
+    virtual bool usesKeyStorage() const { return false; }
     virtual std::string getKeyDiversificationType()            = 0;
 
     static std::shared_ptr<KeyDiversification>

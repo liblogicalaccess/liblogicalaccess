@@ -14,6 +14,7 @@ class LLA_CARDS_DESFIRE_API SagemKeyDiversification : public KeyDiversification
                              std::shared_ptr<Key> key, unsigned char keyno,
                              ByteVector &diversify) override;
     ByteVector getDiversifiedKey(std::shared_ptr<Key> key, ByteVector diversify) override;
+    bool usesKeyStorage() const override { return true; }
 
     SagemKeyDiversification()
     {

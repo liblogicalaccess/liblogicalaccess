@@ -16,6 +16,7 @@
 #include <logicalaccess/plugins/cards/desfire/transactionsignaturecrypto.hpp>
 #include <logicalaccess/plugins/cards/desfire/transactioncommon.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
+#include <logicalaccess/services/aes_crypto_service.hpp>
 
 namespace logicalaccess
 {
@@ -877,20 +878,19 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
     EXCEPTION_ASSERT_WITH_LOG(currentKey != nullptr,
         LibLogicalAccessException, "DUOX EV2 AuthenticateEV2NonFirst requires an authentication key.");
 
-    const std::size_t expectedKeyLength = validateAESKey(*currentKey);
+    validateAESKey(*currentKey);
+    const DESFireKeyAuthentication::Exchange exchange =
+        [this](std::uint8_t instruction, const ByteVector &data) {
+            return transmit_plain(instruction, data);
+        };
+    if (authenticateWithKeyStorage(DESFireAuthenticationMode::DUOXNonFirst, keyno,
+                                   currentKey, exchange, nullptr))
+        return;
 
     auto key = std::make_shared<DESFireKey>(*currentKey);
-
-    const ByteVector keyDiversification = getKeyInformations(key, keyno);
-
-    ByteVector keyDiv;
-    security::SecureZeroGuard keyDivGuard{&keyDiv};
-
-    duoxCrypto->getKey(key, keyDiversification, keyDiv);
-
-    EXCEPTION_ASSERT_WITH_LOG(keyDiv.size() == expectedKeyLength,
-        LibLogicalAccessException, "DUOX EV2 diversified authentication key has an invalid length.");
-
+    const auto diversification = getKeyInformations(key, keyno);
+    const auto operationKey = prepareAESAuthenticationKey(key, diversification);
+    AESCryptoService aes;
     const ByteVector iv(duox::authentication::AES_BLOCK_SIZE, 0x00);
     const ByteVector command = {keyno};
 
@@ -904,7 +904,7 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
         EXCEPTION_ASSERT_WITH_LOG(response.getData().size() == duox::authentication::EV2_RANDOM_SIZE,
             LibLogicalAccessException, "AuthenticateEV2NonFirst Part 1 returned an invalid RndB length.");
 
-        ByteVector rndB = AESHelper::AESDecrypt(response.getData(), keyDiv, iv);
+        ByteVector rndB = aes.aes_decrypt(response.getData(), iv, operationKey);
         security::SecureZeroGuard rndBGuard{&rndB};
 
         EXCEPTION_ASSERT_WITH_LOG(rndB.size() == duox::authentication::EV2_RANDOM_SIZE,
@@ -933,7 +933,7 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
             LibLogicalAccessException,
             "Internal DUOX EV2 authentication error : Part 2 plaintext must contain exactly 32 bytes.");
 
-        ByteVector encryptedChallenge = AESHelper::AESEncrypt(challenge, keyDiv, iv);
+        ByteVector encryptedChallenge = aes.aes_encrypt(challenge, iv, operationKey);
         security::SecureZeroGuard encryptedChallengeGuard{&encryptedChallenge};
 
         EXCEPTION_ASSERT_WITH_LOG(encryptedChallenge.size() == duox::authentication::EV2_PART2_COMMAND_SIZE,
@@ -946,7 +946,7 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
         EXCEPTION_ASSERT_WITH_LOG(response.getData().size() == duox::authentication::EV2_RANDOM_SIZE,
             LibLogicalAccessException, "AuthenticateEV2NonFirst Part 2 returned an invalid RndA' length.");
 
-        ByteVector rndAPrime = AESHelper::AESDecrypt(response.getData(), keyDiv, iv);
+        ByteVector rndAPrime = aes.aes_decrypt(response.getData(), iv, operationKey);
         security::SecureZeroGuard rndAPrimeChallengeGuard{&rndAPrime};
 
         EXCEPTION_ASSERT_WITH_LOG(rndAPrime.size() == duox::authentication::EV2_RANDOM_SIZE,
@@ -959,9 +959,10 @@ void DUOXISO7816Commands::authenticateEV2NonFirst(std::uint8_t keyno, std::share
         EXCEPTION_ASSERT_WITH_LOG(rndAPrime == expectedRndAPrime,
             LibLogicalAccessException, "AuthenticateEV2NonFirst authentication failed : invalid RndA'.");
 
-        // Establish the EV2 secure-messaging session.
-        // Don't reset the existing TI or command counter on success !
-        duoxCrypto->generateSessionKey(keyDiv, rndA, rndB);
+        auto sessionKeys = duoxCrypto->deriveSessionKeys(operationKey, rndA, rndB);
+        security::SecureZeroGuard sessionGuard{&sessionKeys.first, &sessionKeys.second};
+        duoxCrypto->d_sessionKey = sessionKeys.first;
+        duoxCrypto->d_macSessionKey = sessionKeys.second;
         duoxCrypto->d_currentKeyNo = keyno;
         duoxCrypto->setKey(duoxCrypto->d_currentAid, 0, keyno, key);
     }
@@ -2535,16 +2536,22 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
     const auto lenCap = static_cast<std::uint8_t>(pcdCap2.size());
     const auto keyNo  = buildEV2KeyNo(targetedKeyNo, secondaryApplication);
 
-    ByteVector keyData;
-    security::SecureZeroGuard keyDataGuard{&keyData};
-
     try
     {
-        const auto diversify = getKeyInformations(key, targetedKeyNo);
-        duoxCrypto->getKey(key, diversify, keyData);
+        DESFireAuthenticationOptions options;
+        options.secondaryApplication = secondaryApplication;
+        options.pcdCapabilities = pcdCap2;
+        const DESFireKeyAuthentication::Exchange exchange =
+            [this](std::uint8_t instruction, const ByteVector &data) {
+                return transmit_plain(instruction, data);
+            };
+        if (authenticateWithKeyStorage(DESFireAuthenticationMode::DUOXFirst, targetedKeyNo,
+                                       key, exchange, nullptr, options))
+            return;
 
-        EXCEPTION_ASSERT_WITH_LOG(keyData.size() == expectedKeyLength,
-            LibLogicalAccessException, "DUOX EV2 diversified authentication key has an invalid length.");
+        const auto diversification = getKeyInformations(key, targetedKeyNo);
+        const auto operationKey = prepareAESAuthenticationKey(key, diversification);
+        AESCryptoService aes;
 
         ByteVector part1Data;
         part1Data.reserve(2U + pcdCap2.size());
@@ -2563,7 +2570,7 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
             LibLogicalAccessException,
             "DUOX AuthenticateEV2First Part 1 returned an invalid response length; expected exactly 16 bytes.");
 
-        ByteVector rndB = AESHelper::AESDecrypt(part1Response.getData(), keyData, {});
+        ByteVector rndB = aes.aes_decrypt(part1Response.getData(), {}, operationKey);
         security::SecureZeroGuard rndBGuard{&rndB};
 
         EXCEPTION_ASSERT_WITH_LOG(rndB.size() == duox::authentication::EV2_RANDOM_SIZE,
@@ -2589,7 +2596,7 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
             LibLogicalAccessException,
             "Internal DUOX EV2 authentication error: Part 2 plaintext must contain exactly 32 bytes.");
 
-        ByteVector encryptedPart2 = AESHelper::AESEncrypt(part2Plaintext, keyData, {});
+        ByteVector encryptedPart2 = aes.aes_encrypt(part2Plaintext, {}, operationKey);
         security::SecureZeroGuard encryptedPart2Guard{&encryptedPart2};
 
         EXCEPTION_ASSERT_WITH_LOG(encryptedPart2.size() == duox::authentication::EV2_PART2_COMMAND_SIZE,
@@ -2604,7 +2611,7 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
             LibLogicalAccessException,
             "DUOX AuthenticateEV2First Part 2 returned an invalid response length; expected exactly 32 bytes.");
 
-        ByteVector decryptedResponse = AESHelper::AESDecrypt(part2Response.getData(), keyData, {});
+        ByteVector decryptedResponse = aes.aes_decrypt(part2Response.getData(), {}, operationKey);
         security::SecureZeroGuard decryptedResponseGuard{&decryptedResponse};
 
         EXCEPTION_ASSERT_WITH_LOG(decryptedResponse.size() == duox::authentication::EV2_PART2_RESPONSE_SIZE,
@@ -2615,7 +2622,7 @@ void DUOXISO7816Commands::authenticateEV2First(std::uint8_t targetedKeyNo, std::
         EXCEPTION_ASSERT_WITH_LOG(ti.size() == duox::authentication::EV2_TI_SIZE,
             LibLogicalAccessException, "DUOX AuthenticateEV2First returned an invalid transaction identifier.");
 
-        auto sessionKeys = duoxCrypto->deriveSessionKeys(keyData, rndA, rndB);
+        auto sessionKeys = duoxCrypto->deriveSessionKeys(operationKey, rndA, rndB);
         security::SecureZeroGuard sessionGuard{&sessionKeys.first, &sessionKeys.second};
 
         EXCEPTION_ASSERT_WITH_LOG(sessionKeys.first.size() == expectedKeyLength,
@@ -3015,11 +3022,6 @@ void DUOXISO7816Commands::setConfiguration(const duox::configuration::Payload &c
 {
     DESFireEV3ISO7816Commands::authenticateEV2First(keyno, key);
 }*/
-
-void DUOXISO7816Commands::sam_authenticateEV2First(uint8_t keyno, std::shared_ptr<DESFireKey> key)
-{
-    DESFireEV3ISO7816Commands::sam_authenticateEV2First(keyno, key);
-}
 
 void DUOXISO7816Commands::createApplication(
     unsigned int aid, DESFireKeySettings settings, unsigned char maxNbKeys,

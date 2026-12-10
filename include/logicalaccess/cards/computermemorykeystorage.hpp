@@ -33,6 +33,14 @@ class LLA_CORE_API ComputerMemoryKeyStorage : public KeyStorage
      */
     KeyStorageType getType() const override;
 
+    bool supportsAES() const override { return true; }
+    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key> key) override;
+    ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                          std::shared_ptr<Key> key) override;
+    void diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification) override;
+    ByteVector exportKeyData(std::shared_ptr<Key> key) override;
+
     /**
      * \brief Serialize the current object to XML.
      * \param parentNode The parent node.

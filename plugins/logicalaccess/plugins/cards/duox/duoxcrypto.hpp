@@ -53,6 +53,13 @@ class LLA_CARDS_DESFIRE_API DUOXCrypto : public DESFireEV2Crypto
     deriveSessionKeys(const ByteVector &key, const ByteVector &rndA, const ByteVector &rndB);
 
     /**
+     * Derive session keys using the authentication key's storage for AES-CMAC.
+     * The derived session keys are returned in host memory.
+     */
+    std::pair<ByteVector, ByteVector>
+    deriveSessionKeys(std::shared_ptr<Key> key, const ByteVector &rndA, const ByteVector &rndB);
+
+    /**
      * \brief Build the plaintext key change payload for DUOX.
      *
      * DUOX supports AES-128 and AES-256 keys.
@@ -172,6 +179,10 @@ class LLA_CARDS_DESFIRE_API DUOXCrypto : public DESFireEV2Crypto
     static void VDE_ValidateCertificate(const EVChargingCertificate &certificate);
 
   private:
+    std::pair<ByteVector, ByteVector>
+    deriveSessionKeys(std::size_t keySize, const ByteVector &rndA, const ByteVector &rndB,
+                      const std::function<ByteVector(const ByteVector &)> &cmac);
+
     /**
      * \brief Build the DUOX EV2 KDF context from RndA and RndB.
      * 

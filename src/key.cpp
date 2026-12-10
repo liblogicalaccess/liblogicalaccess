@@ -19,6 +19,7 @@
 #include <logicalaccess/plugins/crypto/aes_symmetric_key.hpp>
 #include <logicalaccess/plugins/crypto/aes_initialization_vector.hpp>
 #include <logicalaccess/plugins/crypto/sha.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/bufferhelper.hpp>
 
 #include <openssl/rand.h>
@@ -36,8 +37,14 @@ Key::Key()
     d_storeCipheredData = true;
 }
 
+Key::~Key()
+{
+    security::secureZeroBuffer(d_data);
+}
+
 void Key::clear()
 {
+    security::secureZeroBuffer(d_data);
     d_data.clear();
 }
 

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.21)
 project(basic LANGUAGES CXX)
 
 # ========================================
@@ -17,6 +17,59 @@ set(LIBLOGICALACCESS_COMMON_LIBRARIES
 # Executable creation helper
 # ========================================
 
+function(collect_runtime_targets directory result)
+    set(runtime_targets)
+    get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY")
+            list(APPEND runtime_targets ${target})
+        endif()
+    endforeach()
+
+    get_property(subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        collect_runtime_targets("${subdirectory}" child_targets)
+        list(APPEND runtime_targets ${child_targets})
+    endforeach()
+    set(${result} "${runtime_targets}" PARENT_SCOPE)
+endfunction()
+
+if(WIN32)
+    collect_runtime_targets("${CMAKE_SOURCE_DIR}" LLA_RUNTIME_TARGETS)
+    foreach(target IN LISTS LLA_RUNTIME_TARGETS)
+        list(APPEND LLA_RUNTIME_FILES
+            "$<TARGET_FILE:${target}>"
+            "$<TARGET_RUNTIME_DLLS:${target}>"
+        )
+    endforeach()
+
+    # Some CMakeDeps imports expose only import libraries, not runtime DLL locations.
+    get_cmake_property(variables VARIABLES)
+    foreach(variable IN LISTS variables)
+        if(variable MATCHES "_BIN_DIRS_([A-Za-z]+)$")
+            set(configuration "${CMAKE_MATCH_1}")
+            foreach(directory IN LISTS ${variable})
+                file(GLOB dependency_dlls "${directory}/*.dll")
+                list(APPEND LLA_RUNTIME_FILES
+                    "$<$<CONFIG:${configuration}>:${dependency_dlls}>"
+                )
+            endforeach()
+        endif()
+    endforeach()
+
+    # All samples share an output directory; stage once to avoid concurrent copies.
+    add_custom_target(basic_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:basic>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<REMOVE_DUPLICATES:${LLA_RUNTIME_FILES}>"
+            "$<TARGET_FILE_DIR:basic>"
+        DEPENDS ${LLA_RUNTIME_TARGETS}
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+    )
+endif()
+
 function(add_basic_test name)
     add_executable(${name} ${name}.cpp)
 
@@ -25,6 +78,10 @@ function(add_basic_test name)
             ${LIBLOGICALACCESS_COMMON_LIBRARIES}
             ${ARGN}
     )
+
+    if(WIN32)
+        add_dependencies(${name} basic_runtime)
+    endif()
 endfunction()
 
 # ========================================

@@ -7,6 +7,7 @@
 #include <logicalaccess/plugins/crypto/aes_symmetric_key.hpp>
 #include <logicalaccess/plugins/crypto/aes_initialization_vector.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecrypto.hpp>
 #include <vector>
 #include <boost/property_tree/ptree.hpp>
@@ -46,10 +47,17 @@ ByteVector NXPAV1KeyDiversification::getDiversifiedKey(std::shared_ptr<Key> key,
     std::shared_ptr<openssl::SymmetricKey> symkey;
     std::shared_ptr<openssl::InitializationVector> iv;
     std::shared_ptr<openssl::OpenSSLSymmetricCipher> cipher;
-    ByteVector keycipher = key->getData();
+    auto desfireKey = std::dynamic_pointer_cast<DESFireKey>(key);
+    EXCEPTION_ASSERT_WITH_LOG(desfireKey && key->getKeyStorage(),
+                              LibLogicalAccessException, "NXP AV1 diversification requires a DESFire key and storage.");
+    ByteVector keycipher = key->getKeyStorage()->exportKeyData(key);
+    security::SecureZeroGuard keyGuard{&keycipher};
+    EXCEPTION_ASSERT_WITH_LOG(keycipher.size() >= 16 &&
+                              diversify.size() >= (desfireKey->getKeyType() == DF_KEY_AES ? 16 : 8),
+                              LibLogicalAccessException, "Invalid NXP AV1 key or diversification input length.");
     ByteVector divKey, divInputEncP1, divInputEncP2;
 
-    if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() != DF_KEY_AES)
+    if (desfireKey->getKeyType() != DF_KEY_AES)
     {
         LOG(LogLevel::INFOS) << "Diversification NXP AV1 3DES";
         for (int x       = 0; x < 8; ++x)
@@ -73,7 +81,7 @@ ByteVector NXPAV1KeyDiversification::getDiversifiedKey(std::shared_ptr<Key> key,
         cipher->cipher(diversify, divInputEncP2, *symkey.get(), *iv.get(), false);
         divKey.insert(divKey.end(), divInputEncP2.begin(), divInputEncP2.end());
     }
-    else if (std::dynamic_pointer_cast<DESFireKey>(key)->getKeyType() == DF_KEY_AES)
+    else
     {
         LOG(LogLevel::INFOS) << "Diversification NXP AV1 AES";
 
