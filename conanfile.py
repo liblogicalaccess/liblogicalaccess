@@ -99,6 +99,7 @@ class LLAConan(ConanFile):
             self.cpp_info.libs.append('samavcards')
             self.cpp_info.libs.append('epasscards')
             self.cpp_info.libs.append('seoscards')
+            self.cpp_info.libs.append('nedapmobileaccesscards')
             return
 
         if self.settings.os == 'Windows':
@@ -118,6 +119,7 @@ class LLAConan(ConanFile):
         self.cpp_info.libs.append('cps3cards')
         self.cpp_info.libs.append('deisterreaders')
         self.cpp_info.libs.append('desfirecards')
+        self.cpp_info.libs.append('nedapmobileaccesscards')
         self.cpp_info.libs.append('elatecreaders')
         self.cpp_info.libs.append('em4102cards')
         self.cpp_info.libs.append('em4135cards')
