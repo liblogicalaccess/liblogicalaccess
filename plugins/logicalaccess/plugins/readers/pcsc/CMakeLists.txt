@@ -70,6 +70,7 @@ if (UNIX)
             epasscards
             topazcards
             generictagcards
+            nedapmobileaccesscards
             seoscards
 			yubikeycards
             logicalaccess
@@ -92,6 +93,7 @@ else ()
             epasscards
             topazcards
             generictagcards
+            nedapmobileaccesscards
             seoscards
 			yubikeycards
 			winscard
