@@ -9,7 +9,7 @@ NedapMobileAccessChip::NedapMobileAccessChip()
 {
 }
 
-NedapMobileAccessChip::~NedapMobileAccessChip() {}
+NedapMobileAccessChip::~NedapMobileAccessChip() = default;
 
 std::string NedapMobileAccessChip::getGenericCardType() const
 {

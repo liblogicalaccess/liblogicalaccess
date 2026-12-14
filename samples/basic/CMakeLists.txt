@@ -70,12 +70,39 @@ if(WIN32)
     )
 endif()
 
+# ========================================
+# Shared test infrastructure (logging, runner, assertions, reader selection)
+# ========================================
+
+add_library(basic_test_common STATIC
+    common/test_log.cpp
+    common/test_runner.cpp
+    common/test_reader.cpp
+    common/test_card_safety.cpp
+)
+
+target_include_directories(basic_test_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(basic_test_common PUBLIC ${LIBLOGICALACCESS_COMMON_LIBRARIES})
+
+# Shared DUOX card management (reader / card detection, preparation, cleanup)
+add_library(basic_test_duox STATIC
+    common/duox_test_card.cpp
+)
+
+target_link_libraries(basic_test_duox
+    PUBLIC
+        basic_test_common
+        ${LIBLOGICALACCESS_COMMON_LIBRARIES}
+)
+
 function(add_basic_test name)
     add_executable(${name} ${name}.cpp)
 
     target_link_libraries(${name}
         PRIVATE
             ${LIBLOGICALACCESS_COMMON_LIBRARIES}
+            basic_test_common
             ${ARGN}
     )
 
@@ -90,19 +117,19 @@ endfunction()
 
 add_basic_test(basic)
 add_basic_test(basic_nedap nedapmobileaccesscards)
-add_basic_test(basic_pki)
+add_basic_test(basic_sam_pki)
 add_basic_test(basic_desfire_sam samavcards)
 add_basic_test(basic_samkeyentry samavcards)
 
-add_basic_test(basic_duox)
-add_basic_test(basic_duox_aes_authentication)
-add_basic_test(basic_duox_transaction_management)
-add_basic_test(basic_duox_crypto_api)
-add_basic_test(basic_duox_ev_charging)
+add_basic_test(basic_duox basic_test_duox)
+add_basic_test(basic_duox_aes_authentication basic_test_duox)
+add_basic_test(basic_duox_transaction_management basic_test_duox)
+add_basic_test(basic_duox_crypto_api basic_test_duox)
+add_basic_test(basic_duox_ev_charging basic_test_duox)
 
 add_basic_test(basic_certificate)
 add_basic_test(basic_duoxecc)
-add_basic_test(basic_authenticate)
+add_basic_test(basic_authenticate basic_test_duox)
 
 # Factory application is expected on MIFARE DUOX for EV Charging but not on Standard MIFARE DUOX
 # add_basic_test(basic_duox_ev_charging_readonly)
@@ -115,7 +142,7 @@ install(
     TARGETS
         basic
         basic_nedap
-        basic_pki
+        basic_sam_pki
         basic_desfire_sam
         basic_samkeyentry
         basic_duox

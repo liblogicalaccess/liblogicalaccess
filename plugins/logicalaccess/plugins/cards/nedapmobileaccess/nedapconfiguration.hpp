@@ -39,12 +39,12 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapConfiguration
     
     // Common configuration
 
-    NedapWalletType walletType;             // Wallet platform
-    NedapCredentialUsage usage;             // Express or device-user-authenticated credential
-    NedapCredentialApplication application;
-    NedapCredentialFormat outputFormat;     // Requested card number representation.
+    NedapWalletType walletType = NedapWalletType::Unknown;             // Wallet platform
+    NedapCredentialUsage usage = NedapCredentialUsage::Express;        // Express or device-user-authenticated credential
+    NedapCredentialApplication application = NedapCredentialApplication::CredentialExpress;
+    NedapCredentialFormat outputFormat = NedapCredentialFormat::BCD;   // Requested card number representation.
 
-    NedapAuthenticationMode authenticationMode;
+    NedapAuthenticationMode authenticationMode = NedapAuthenticationMode::Diversified;
 
     // Platform-specific configuration
 

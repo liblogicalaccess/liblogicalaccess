@@ -42,7 +42,7 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapAppleConfiguration
      * Sent by the reader in its ECP frame during the RF polling loop, before the device is activated.
      * ECP is a reader prerequisite : the NEDAP commands never send the TCI themselves.
      */
-    NedapAppleTCI terminalCapabilitiesIdentifier;
+    NedapAppleTCI terminalCapabilitiesIdentifier{};
 
     // ----------------------------------------
     // Cryptographic key references
@@ -51,22 +51,22 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapAppleConfiguration
     /**
      * \brief AES-128 key of the random-data application (F056C0). Required for diversified authentication only.
      */
-    NedapAes128Key randomKeyReference;
+    NedapAes128Key randomKeyReference{};
 
     /**
      * \brief AES-128 diversification key (AN10922). Required for diversified authentication only.
      */
-    NedapAes128Key diversificationKeyReference;
+    NedapAes128Key diversificationKeyReference{};
 
     /**
      * \brief Static AES-128 authentication key used when diversification is disabled.
      */
-    NedapAes128Key authenticationKeyReference;
+    NedapAes128Key authenticationKeyReference{};
 
     /**
      * \brief DESFire secure-communication mode used for credential and random-data reads.
      */
-    EncryptionMode communicationMode;
+    EncryptionMode communicationMode = EncryptionMode::CM_UNKNOWN;
 };
 
 } // namespace logicalaccess

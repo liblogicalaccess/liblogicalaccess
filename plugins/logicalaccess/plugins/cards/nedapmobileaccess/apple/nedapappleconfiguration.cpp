@@ -9,14 +9,7 @@
 namespace logicalaccess
 {
 
-NedapAppleConfiguration::NedapAppleConfiguration()
-    : terminalCapabilitiesIdentifier{}
-    , randomKeyReference{}
-    , diversificationKeyReference{}
-    , authenticationKeyReference{}
-    , communicationMode(EncryptionMode::CM_UNKNOWN)
-{
-}
+NedapAppleConfiguration::NedapAppleConfiguration() = default;
 
 void NedapAppleConfiguration::validate(NedapAuthenticationMode authenticationMode) const
 {

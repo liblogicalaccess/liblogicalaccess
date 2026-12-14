@@ -1,13 +1,34 @@
+/**
+ * \file basic_certificate.cpp
+ * \brief Offline tests of the X.509 certificate, public key and DUOX certificate validation classes.
+ *
+ * Tests :
+ *  - X509V3Certificate : DER parsing (empty, malformed, trailing data, oversized input), copy / move semantics,
+ *    transactional replacement, signature verification and DER component encoding
+ *  - PublicKey : ownership and instance independence, P-256 / Brainpool curves, uncompressed EC points
+ *  - DUOXCertificateValidator : DUOX certificate parsing and structure checks, issuer signature,
+ *    certificate chains (one or two levels, wrong root or curve, empty, too long, malformed intermediate)
+ *  - Effective access rights computation
+ *
+ * Certificates and keys are generated in memory with OpenSSL : no reader, card or SAM is required.
+ */
+
 #include <logicalaccess/plugins/cards/duox/duoxCertificateValidator.hpp>
 #include <logicalaccess/plugins/crypto/public_key.hpp>
 #include <logicalaccess/plugins/crypto/x509V3Certificate.hpp>
 
+#include <common/test_format.hpp>
+#include <common/test_openssl.hpp>
+#include <common/test_log.hpp>
+#include <common/test_runner.hpp>
+#include <common/test_assert.hpp>
+
+#include <array>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
-#include <iostream>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -23,149 +44,26 @@
 #include <openssl/x509v3.h>
 
 using namespace logicalaccess;
+using namespace basic_test;
 
 namespace
 {
 
 // ==============================================
-// Test infrastructure
+// Helpers
 // ==============================================
 
-class TestFailure : public std::runtime_error
-{
-  public:
-    explicit TestFailure(const std::string &message) : std::runtime_error(message)
-    {
-    }
-};
-
-class TestSkipped : public std::runtime_error
-{
-  public:
-    explicit TestSkipped(const std::string &message) : std::runtime_error(message)
-    {
-    }
-};
-
-void expect(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw TestFailure(message);
-}
-
-template <typename Exception = std::exception, typename Callable>
-void expectThrows(Callable &&callable, const std::string &description)
-{
-    bool thrown = false;
-    try
-    {
-        callable();
-    }
-    catch (const Exception &)
-    {
-        thrown = true;
-    }
-    if (!thrown)
-        throw TestFailure("Expected exception was not thrown : " + description);
-}
-
-std::string toHex(const ByteVector &data)
-{
-    std::ostringstream stream;
-    stream << std::hex << std::setfill('0');
-
-    for (const std::uint8_t byte : data)
-        stream << std::setw(2) << static_cast<unsigned int>(byte);
-
-    return stream.str();
-}
-
-std::string opensslErrorString()
-{
-    std::ostringstream stream;
-    bool first = true;
-
-    while (const unsigned long error = ERR_get_error())
-    {
-        char buffer[256] = {};
-
-        ERR_error_string_n(error, buffer, sizeof(buffer));
-
-        if (!first)
-            stream << " | ";
-
-        stream << buffer;
-        first = false;
-    }
-
-    return first ? "No OpenSSL error available" : stream.str();
-}
-
-[[noreturn]] void opensslFailure(const std::string &operation)
-{
-    throw std::runtime_error(operation + " : " + opensslErrorString());
-}
-
-void require(bool condition, const std::string &message)
+void requireOpenSSL(bool condition, const std::string &message)
 {
     if (!condition)
         opensslFailure(message);
-}
-
-void printSection(const std::string &name)
-{
-    std::cout << '\n';
-    std::cout << "==============================================\n";
-    std::cout << name << '\n';
-    std::cout << "==============================================\n";
-}
-
-void printInfo(const std::string &name, const std::string &value)
-{
-    std::cout << " " << std::left << std::setw(32) << name << " : " << value << '\n';
-}
-
-void printInfo(const std::string &name, std::size_t value)
-{
-    printInfo(name, std::to_string(value));
-}
-
-void printInfo(const std::string &name, int value)
-{
-    printInfo(name, std::to_string(value));
-}
-
-void printInfo(const std::string &name, bool value)
-{
-    // Do not write printInfo(name, value ? "true" : "false")
-    // Because const char* can select the bool overload again and cause infinite recursion
-    printInfo(name, std::string(value ? "true" : "false"));
 }
 
 // ==============================================
 // OpenSSL RAII
 // ==============================================
 
-// Keep the ownership wrappers local to the test suite
-// The production classes own their OpenSSL objects themselves
-
-struct EVPKeyDeleter
-{
-    void operator()(EVP_PKEY *key) const noexcept
-    {
-        if (key != nullptr)
-            EVP_PKEY_free(key);
-    }
-};
-
-struct EVPKeyContextDeleter
-{
-    void operator()(EVP_PKEY_CTX *context) const noexcept
-    {
-        if (context != nullptr)
-            EVP_PKEY_CTX_free(context);
-    }
-};
+// EVPKeyPtr / EVPKeyContextPtr / generateECKey / getUncompressedPublicPoint : common/test_openssl.hpp
 
 struct X509Deleter
 {
@@ -194,8 +92,6 @@ struct X509NameDeleter
     }
 };
 
-using EVPKeyPtr = std::unique_ptr<EVP_PKEY, EVPKeyDeleter>;
-using EVPKeyContextPtr = std::unique_ptr<EVP_PKEY_CTX, EVPKeyContextDeleter>;
 using X509Ptr = std::unique_ptr<X509, X509Deleter>;
 using X509ExtensionPtr = std::unique_ptr<X509_EXTENSION, X509ExtensionDeleter>;
 using X509NamePtr = std::unique_ptr<X509_NAME, X509NameDeleter>;
@@ -217,12 +113,12 @@ void printCertificate(const ByteVector &der)
     if (cursor != der.data() + der.size())
         throw std::runtime_error("printCertificate : trailing data after certificate");
 
-    std::cout << "\n---------- X.509 CERTIFICATE ----------\n";
+    log::plain("\n---------- X.509 CERTIFICATE ----------");
 
     if (X509_print_fp(stdout, certificate.get()) != 1)
         throw std::runtime_error("printCertificate : X509_print_fp failed : " + opensslErrorString());
 
-    std::cout << "---------------------------------------\n";
+    log::plain("---------------------------------------");
 }
 
 void saveDERCertificate(const ByteVector &der, const std::string &path)
@@ -250,44 +146,22 @@ int getEVPPublicKeyCurveNID(EVP_PKEY *key)
     if (key == nullptr)
         throw std::invalid_argument("getEVPPublicKeyCurveNID : null key");
 
-    char groupName[128]         = {};
+    std::array<char, 128> groupNameBuffer{};
     std::size_t groupNameLength = 0;
 
-    if (EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, groupName,
-                                       sizeof(groupName), &groupNameLength) != 1)
+    if (EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, groupNameBuffer.data(),
+                                       groupNameBuffer.size(), &groupNameLength) != 1)
     {
         opensslFailure("EVP_PKEY_get_utf8_string_param(group-name)");
     }
 
-    groupName[groupNameLength] = '\0';
+    const std::string groupName(groupNameBuffer.data(), groupNameLength);
 
-    const int nid = OBJ_txt2nid(groupName);
+    const int nid = OBJ_txt2nid(groupName.c_str());
     if (nid == NID_undef)
-        throw std::runtime_error(std::string("Unknown EC group name : ") + groupName);
+        throw std::runtime_error("Unknown EC group name : " + groupName);
 
     return nid;
-}
-
-ByteVector getUncompressedPublicPoint(EVP_PKEY *key)
-{
-    require(key != nullptr, "null EC key");
-
-    std::size_t required = 0;
-
-    if (EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0, &required) != 1)
-        opensslFailure("EVP_PKEY_get_octet_string_param(size)");
-
-    require(required != 0, "EC public point is empty");
-
-    ByteVector result(required);
-    std::size_t written = 0;
-
-    if (EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PUB_KEY, result.data(), result.size(), &written) != 1)
-        opensslFailure("EVP_PKEY_get_octet_string_param");
-
-    result.resize(written);
-
-    return result;
 }
 
 // ==============================================
@@ -299,41 +173,6 @@ struct GeneratedCertificate
     ByteVector der;
     std::shared_ptr<PublicKey> publicKey;
 };
-
-EVPKeyPtr generateECKey(int curveNID)
-{
-    EVPKeyContextPtr context(EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr));
-
-    if (!context)
-        opensslFailure("EVP_PKEY_CTX_new_id(EVP_PKEY_EC)");
-    if (EVP_PKEY_keygen_init(context.get()) != 1)
-        opensslFailure("EVP_PKEY_keygen_init");
-    if (EVP_PKEY_CTX_set_ec_paramgen_curve_nid(context.get(), curveNID) != 1)
-        opensslFailure("EVP_PKEY_CTX_set_ec_paramgen_curve_nid");
-
-    EVP_PKEY *generated = nullptr;
-
-    if (EVP_PKEY_keygen(context.get(), &generated) != 1)
-        opensslFailure("EVP_PKEY_keygen");
-    if (generated == nullptr)
-        opensslFailure("EVP_PKEY_keygen returned null key");
-
-    return EVPKeyPtr(generated);
-}
-
-bool canGenerateCurve(int curveNID)
-{
-    try
-    {
-        EVPKeyPtr key = generateECKey(curveNID);
-        return static_cast<bool>(key);
-    }
-    catch (...)
-    {
-        ERR_clear_error();
-        return false;
-    }
-}
 
 X509_NAME *createName(X509 *certificate, const char *commonName)
 {
@@ -422,10 +261,7 @@ GeneratedCertificate createCertificate(int curveNID, EVP_PKEY *subjectKey,
     X509V3_set_ctx_nodb(&extensionContext);
     X509V3_set_ctx(&extensionContext, certificate.get(), certificate.get(), nullptr, nullptr, 0);
 
-    char basicConstraintsValue[] = "CA:TRUE";
-    char endEntityConstraintsValue[] = "CA:FALSE";
-
-    const auto *basicConstraintsConfiguration = caCertificate ? basicConstraintsValue : endEntityConstraintsValue;
+    const char *const basicConstraintsConfiguration = caCertificate ? "CA:TRUE" : "CA:FALSE";
 
     X509ExtensionPtr basicConstraints(X509V3_EXT_conf_nid(nullptr, &extensionContext, NID_basic_constraints,
                             basicConstraintsConfiguration));
@@ -435,9 +271,8 @@ GeneratedCertificate createCertificate(int curveNID, EVP_PKEY *subjectKey,
     if (X509_add_ext(certificate.get(), basicConstraints.get(), -1) != 1)
         opensslFailure("X509_add_ext(basicConstraints)");
 
-    char keyUsageCAValue[] = "keyCertSign,cRLSign";
-    char keyUsageEndEntityValue[] = "digitalSignature,keyAgreement";
-    const auto *keyUsageConfiguration = caCertificate ? keyUsageCAValue : keyUsageEndEntityValue;
+    const char *const keyUsageConfiguration =
+        caCertificate ? "keyCertSign,cRLSign" : "digitalSignature,keyAgreement";
 
     X509ExtensionPtr keyUsage(X509V3_EXT_conf_nid(nullptr, &extensionContext, NID_key_usage, keyUsageConfiguration));
 
@@ -506,106 +341,106 @@ ChainFixture createRootAndLeafChain(int curveNID)
 
 void testEmptyCertificate()
 {
-    printSection("X509V3Certificate : empty input");
+    log::section("X509V3Certificate : empty input");
     expectThrows<std::invalid_argument>(
         [] { X509V3Certificate certificate(ByteVector{}); },
         "constructing certificate from empty ByteVector");
 
     X509V3Certificate certificate;
 
-    expect(!certificate.isValid(), "default certificate must be invalid");
+    require(!certificate.isValid(), "default certificate must be invalid");
 
-    std::cout << " Empty input correctly rejected.\n";
-    std::cout << " Default object correctly remains invalid.\n";
+    log::pass("Empty input correctly rejected.");
+    log::pass("Default object correctly remains invalid.");
 }
 
 void testEmptyStringCertificate()
 {
-    printSection("X509V3Certificate : empty string");
+    log::section("X509V3Certificate : empty string");
 
     const std::string empty;
 
     expectThrows<std::invalid_argument>(
-        [&] { X509V3Certificate certificate(empty); },
+        [&empty] { X509V3Certificate certificate(empty); },
         "constructing certificate from empty std::string");
 
-    std::cout << " Empty binary string correctly rejected.\n";
+    log::pass("Empty binary string correctly rejected.");
 }
 
 void testInvalidCertificate()
 {
-    printSection("X509V3Certificate : malformed DER");
+    log::section("X509V3Certificate : malformed DER");
 
     const ByteVector invalid = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
-    expectThrows([&] { X509V3Certificate certificate(invalid); }, "constructing certificate from malformed DER");
+    expectThrows([&invalid] { X509V3Certificate certificate(invalid); }, "constructing certificate from malformed DER");
 
-    std::cout << " Malformed DER correctly rejected.\n";
+    log::pass("Malformed DER correctly rejected.");
 }
 
 void testTrailingData()
 {
-    printSection("X509V3Certificate : DER trailing data rejection");
+    log::section("X509V3Certificate : DER trailing data rejection");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     ByteVector malformed = fixture.certificate.der;
     malformed.push_back(0x00);
 
-    expectThrows<std::invalid_argument>([&] { X509V3Certificate certificate(malformed); },
+    expectThrows<std::invalid_argument>([&malformed] { X509V3Certificate certificate(malformed); },
                                         "valid certificate followed by trailing byte");
 
-    std::cout << " Trailing data correctly rejected.\n";
+    log::pass("Trailing data correctly rejected.");
 }
 
 void testValidCertificate()
 {
-    printSection("X509V3Certificate : complete valid certificate");
+    log::section("X509V3Certificate : complete valid certificate");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate(fixture.certificate.der);
-    expect(certificate.isValid(), "certificate must be valid");
-    expect(certificate.getDERData() == fixture.certificate.der, "getDERData() must preserve exact DER input");
-    expect(certificate.getX509() != nullptr, "getX509() must return underlying X509");
-    expect(certificate.getVersion() == 2, "certificate must be X.509 v3");
-    expect(certificate.getPublicKeyType() == EVP_PKEY_EC, "certificate public key must be EC");
-    expect(certificate.getPublicKeyCurveNID() == NID_X9_62_prime256v1, "certificate must use NIST P-256");
-    expect(certificate.getSignatureAlgorithmNID() == NID_ecdsa_with_SHA256, "certificate must use ECDSA with SHA-256");
+    require(certificate.isValid(), "certificate must be valid");
+    require(certificate.getDERData() == fixture.certificate.der, "getDERData() must preserve exact DER input");
+    require(certificate.getX509() != nullptr, "getX509() must return underlying X509");
+    require(certificate.getVersion() == 2, "certificate must be X.509 v3");
+    require(certificate.getPublicKeyType() == EVP_PKEY_EC, "certificate public key must be EC");
+    require(certificate.getPublicKeyCurveNID() == NID_X9_62_prime256v1, "certificate must use NIST P-256");
+    require(certificate.getSignatureAlgorithmNID() == NID_ecdsa_with_SHA256, "certificate must use ECDSA with SHA-256");
 
     const auto publicKey = certificate.getKey();
-    expect(publicKey != nullptr, "getKey() must return a public key");
-    expect(publicKey->getPublicKey() != nullptr, "returned PublicKey must contain an EVP_PKEY");
+    require(publicKey != nullptr, "getKey() must return a public key");
+    require(publicKey->getPublicKey() != nullptr, "returned PublicKey must contain an EVP_PKEY");
 
     const ByteVector serial = certificate.getSerialNumber();
-    expect(!serial.empty(), "serial number must not be empty");
-    expect(serial.size() <= 4, "test certificate serial must fit DUOX four-byte limit");
+    require(!serial.empty(), "serial number must not be empty");
+    require(serial.size() <= 4, "test certificate serial must fit DUOX four-byte limit");
 
     const ByteVector signature = certificate.getSignatureValue();
-    expect(!signature.empty(), "certificate signature must not be empty");
+    require(!signature.empty(), "certificate signature must not be empty");
 
     const ByteVector tbs = certificate.getTBSCertificateDER();
-    expect(!tbs.empty(), "TBSCertificate DER must not be empty");
+    require(!tbs.empty(), "TBSCertificate DER must not be empty");
 
     const ByteVector spki = certificate.getSubjectPublicKeyInfoDER();
-    expect(!spki.empty(), "SubjectPublicKeyInfo DER must not be empty");
+    require(!spki.empty(), "SubjectPublicKeyInfo DER must not be empty");
 
-    printInfo("DER size", certificate.getDERData().size());
-    printInfo("X.509 version", static_cast<int>(certificate.getVersion()));
-    printInfo("Public key type NID", certificate.getPublicKeyType());
-    printInfo("Curve NID", certificate.getPublicKeyCurveNID());
-    printInfo("Signature algorithm NID", certificate.getSignatureAlgorithmNID());
-    printInfo("Serial size", serial.size());
-    printInfo("TBS size", tbs.size());
-    printInfo("SPKI size", spki.size());
-    printInfo("Signature size", signature.size());
-    printInfo("Serial", toHex(serial));
+    log::field("DER size", certificate.getDERData().size());
+    log::field("X.509 version", static_cast<int>(certificate.getVersion()));
+    log::field("Public key type NID", certificate.getPublicKeyType());
+    log::field("Curve NID", certificate.getPublicKeyCurveNID());
+    log::field("Signature algorithm NID", certificate.getSignatureAlgorithmNID());
+    log::field("Serial size", serial.size());
+    log::field("TBS size", tbs.size());
+    log::field("SPKI size", spki.size());
+    log::field("Signature size", signature.size());
+    log::field("Serial", toHex(serial));
 
-    std::cout << " Certificate representation validated successfully.\n";
+    log::pass("Certificate representation validated successfully.");
 }
 
 void testMultipleCertificateInstances()
 {
-    printSection("X509V3Certificate : independent certificate instances");
+    log::section("X509V3Certificate : independent certificate instances");
 
     const CertificateFixture firstFixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     const CertificateFixture secondFixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
@@ -613,31 +448,31 @@ void testMultipleCertificateInstances()
     X509V3Certificate first(firstFixture.certificate.der);
     X509V3Certificate second(secondFixture.certificate.der);
 
-    expect(first.isValid(), "first certificate must be valid");
-    expect(second.isValid(), "second certificate must be valid");
-    expect(first.getDERData() == firstFixture.certificate.der, "first certificate must retain its own DER");
-    expect(second.getDERData() == secondFixture.certificate.der, "second certificate must retain its own DER");
-    expect(first.getX509() != nullptr, "first certificate must own an X509 object");
-    expect(second.getX509() != nullptr, "second certificate must own an X509 object");
-    expect(first.getX509() != second.getX509(), "certificate instances must own distinct X509 objects");
-    expect(first.getKey() != nullptr, "first certificate must have a public key");
-    expect(second.getKey() != nullptr, "second certificate must have a public key");
-    expect(first.getKey()->getPublicKey() != second.getKey()->getPublicKey(),
+    require(first.isValid(), "first certificate must be valid");
+    require(second.isValid(), "second certificate must be valid");
+    require(first.getDERData() == firstFixture.certificate.der, "first certificate must retain its own DER");
+    require(second.getDERData() == secondFixture.certificate.der, "second certificate must retain its own DER");
+    require(first.getX509() != nullptr, "first certificate must own an X509 object");
+    require(second.getX509() != nullptr, "second certificate must own an X509 object");
+    require(first.getX509() != second.getX509(), "certificate instances must own distinct X509 objects");
+    require(first.getKey() != nullptr, "first certificate must have a public key");
+    require(second.getKey() != nullptr, "second certificate must have a public key");
+    require(first.getKey()->getPublicKey() != second.getKey()->getPublicKey(),
            "certificate instances must own distinct EVP_PKEY objects");
 
     // Replacing one instance must not modify the other
     first.setDERData(secondFixture.certificate.der);
-    expect(first.isValid(), "first certificate must remain valid after replacement");
-    expect(second.isValid(), "second certificate must remain valid after first replacement");
-    expect(second.getDERData() == secondFixture.certificate.der, "second certificate must remain unchanged");
+    require(first.isValid(), "first certificate must remain valid after replacement");
+    require(second.isValid(), "second certificate must remain valid after first replacement");
+    require(second.getDERData() == secondFixture.certificate.der, "second certificate must remain unchanged");
 
     // Invalidate replacement of first. Previous valid state must remain intact while second remains completely independent
-    expectThrows([&] { first.setDERData(ByteVector{0x01, 0x02, 0x03}); }, "invalid replacement of first certificate");
-    expect(first.isValid(), "failed replacement must preserve first certificate");
-    expect(second.isValid(), "failed replacement of first must not affect second");
-    expect(second.getDERData() == secondFixture.certificate.der, "second certificate DER must remain unchanged");
+    expectThrows([&first] { first.setDERData(ByteVector{0x01, 0x02, 0x03}); }, "invalid replacement of first certificate");
+    require(first.isValid(), "failed replacement must preserve first certificate");
+    require(second.isValid(), "failed replacement of first must not affect second");
+    require(second.getDERData() == secondFixture.certificate.der, "second certificate DER must remain unchanged");
 
-    std::cout << " Multiple certificate instances remain fully independent.\n";
+    log::pass("Multiple certificate instances remain fully independent.");
 }
 
 // ==============================================
@@ -646,40 +481,40 @@ void testMultipleCertificateInstances()
 
 void testMoveConstruction()
 {
-    printSection("X509V3Certificate : move construction");
+    log::section("X509V3Certificate : move construction");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate original(fixture.certificate.der);
 
     X509 *originalX509 = original.getX509();
-    expect(originalX509 != nullptr, "source certificate must initially own X509");
+    require(originalX509 != nullptr, "source certificate must initially own X509");
 
     X509V3Certificate moved(std::move(original));
-    expect(moved.isValid(), "move destination must remain valid");
-    expect(moved.getDERData() == fixture.certificate.der, "move destination must preserve DER");
-    expect(moved.getX509() == originalX509, "move must transfer X509 ownership");
-    expect(!original.isValid(), "moved-from object must be invalid");
-    expect(original.getX509() == nullptr, "moved-from object must not retain X509");
+    require(moved.isValid(), "move destination must remain valid");
+    require(moved.getDERData() == fixture.certificate.der, "move destination must preserve DER");
+    require(moved.getX509() == originalX509, "move must transfer X509 ownership");
+    require(!original.isValid(), "moved-from object must be invalid");
+    require(original.getX509() == nullptr, "moved-from object must not retain X509");
 
-    std::cout << " Move construction preserves ownership correctly.\n";
+    log::pass("Move construction preserves ownership correctly.");
 }
 
 void testMoveAssignment()
 {
-    printSection("X509V3Certificate : move assignment");
+    log::section("X509V3Certificate : move assignment");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate source(fixture.certificate.der);
     X509V3Certificate destination;
     destination = std::move(source);
-    expect(destination.isValid(), "move-assignment destination must be valid");
-    expect(destination.getDERData() == fixture.certificate.der, "move-assignment destination must preserve DER");
-    expect(!source.isValid(), "move-assignment source must be invalid");
-    expect(source.getX509() == nullptr, "move-assignment source must not retain X509");
+    require(destination.isValid(), "move-assignment destination must be valid");
+    require(destination.getDERData() == fixture.certificate.der, "move-assignment destination must preserve DER");
+    require(!source.isValid(), "move-assignment source must be invalid");
+    require(source.getX509() == nullptr, "move-assignment source must not retain X509");
 
-    std::cout << " Move assignment preserves ownership correctly.\n";
+    log::pass("Move assignment preserves ownership correctly.");
 }
 
 // ==============================================
@@ -688,23 +523,23 @@ void testMoveAssignment()
 
 void testSetDERData()
 {
-    printSection("X509V3Certificate : setDERData");
+    log::section("X509V3Certificate : setDERData");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate;
-    expect(!certificate.isValid(), "default certificate must initially be invalid");
+    require(!certificate.isValid(), "default certificate must initially be invalid");
 
     certificate.setDERData(fixture.certificate.der);
-    expect(certificate.isValid(), "setDERData must initialize certificate");
-    expect(certificate.getDERData() == fixture.certificate.der, "setDERData must preserve DER");
+    require(certificate.isValid(), "setDERData must initialize certificate");
+    require(certificate.getDERData() == fixture.certificate.der, "setDERData must preserve DER");
 
-    std::cout << " setDERData successfully initialized certificate.\n";
+    log::pass("setDERData successfully initialized certificate.");
 }
 
 void testSetDERDataString()
 {
-    printSection("X509V3Certificate : binary std::string input");
+    log::section("X509V3Certificate : binary std::string input");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
@@ -712,15 +547,15 @@ void testSetDERDataString()
         fixture.certificate.der.size());
 
     X509V3Certificate certificate(binaryDER);
-    expect(certificate.isValid(), "binary std::string certificate must parse");
-    expect(certificate.getDERData() == fixture.certificate.der, "binary string input must preserve exact bytes");
+    require(certificate.isValid(), "binary std::string certificate must parse");
+    require(certificate.getDERData() == fixture.certificate.der, "binary string input must preserve exact bytes");
 
-    std::cout << " Binary std::string DER handling succeeded.\n";
+    log::pass("Binary std::string DER handling succeeded.");
 }
 
 void testTransactionalReplacement()
 {
-    printSection("X509V3Certificate : transactional replacement");
+    log::section("X509V3Certificate : transactional replacement");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
@@ -729,23 +564,23 @@ void testTransactionalReplacement()
     const ByteVector originalDER = certificate.getDERData();
     const ByteVector malformed = {0x01, 0x02, 0x03};
 
-    expectThrows([&] { certificate.setDERData(malformed); }, "replacing valid certificate with malformed DER");
-    expect(certificate.isValid(), "failed replacement must preserve old certificate");
-    expect(certificate.getDERData() == originalDER, "failed replacement must preserve original DER");
-    expect(certificate.getVersion() == 2, "old certificate must remain fully usable after failure");
+    expectThrows([&certificate, &malformed] { certificate.setDERData(malformed); }, "replacing valid certificate with malformed DER");
+    require(certificate.isValid(), "failed replacement must preserve old certificate");
+    require(certificate.getDERData() == originalDER, "failed replacement must preserve original DER");
+    require(certificate.getVersion() == 2, "old certificate must remain fully usable after failure");
 
-    std::cout << " Failed replacement correctly preserved prior state.\n";
+    log::pass("Failed replacement correctly preserved prior state.");
 }
 
 void testLargeMalformedInput()
 {
-    printSection("X509V3Certificate : malformed large input");
+    log::section("X509V3Certificate : malformed large input");
 
     const ByteVector malformed(4096, 0xAA);
 
-    expectThrows([&] { X509V3Certificate certificate(malformed); }, "4096-byte malformed certificate");
+    expectThrows([&malformed] { X509V3Certificate certificate(malformed); }, "4096-byte malformed certificate");
 
-    std::cout << " Large malformed DER correctly rejected.\n";
+    log::pass("Large malformed DER correctly rejected.");
 }
 
 // ==============================================
@@ -754,7 +589,7 @@ void testLargeMalformedInput()
 
 void testPublicKeyOwnership()
 {
-    printSection("PublicKey : ownership and replacement");
+    log::section("PublicKey : ownership and replacement");
 
     EVPKeyPtr firstKey = generateECKey(NID_X9_62_prime256v1);
     EVPKeyPtr secondKey = generateECKey(NID_X9_62_prime256v1);
@@ -763,20 +598,20 @@ void testPublicKeyOwnership()
     EVP_PKEY *secondRaw = secondKey.release();
 
     PublicKey publicKey(firstRaw);
-    expect(publicKey.getPublicKey() == firstRaw, "PublicKey must take ownership of supplied EVP_PKEY");
+    require(publicKey.getPublicKey() == firstRaw, "PublicKey must take ownership of supplied EVP_PKEY");
 
     publicKey.setPublicKey(secondRaw);
-    expect(publicKey.getPublicKey() == secondRaw, "setPublicKey must replace owned EVP_PKEY");
+    require(publicKey.getPublicKey() == secondRaw, "setPublicKey must replace owned EVP_PKEY");
 
     publicKey.setPublicKey(nullptr);
-    expect(publicKey.getPublicKey() == nullptr, "setPublicKey(nullptr) must clear the key");
+    require(publicKey.getPublicKey() == nullptr, "setPublicKey(nullptr) must clear the key");
 
-    std::cout << " PublicKey ownership and replacement validated.\n";
+    log::pass("PublicKey ownership and replacement validated.");
 }
 
 void testPublicKeyInstancesAreIndependent()
 {
-    printSection("PublicKey : independent instances");
+    log::section("PublicKey : independent instances");
 
     EVPKeyPtr firstRaw = generateECKey(NID_X9_62_prime256v1);
     EVPKeyPtr secondRaw = generateECKey(NID_X9_62_prime256v1);
@@ -784,18 +619,18 @@ void testPublicKeyInstancesAreIndependent()
     PublicKey first(firstRaw.release());
     PublicKey second(secondRaw.release());
 
-    expect(first.getPublicKey() != nullptr, "first PublicKey must contain EVP_PKEY");
-    expect(second.getPublicKey() != nullptr, "second PublicKey must contain EVP_PKEY");
-    expect(first.getPublicKey() != second.getPublicKey(),
+    require(first.getPublicKey() != nullptr, "first PublicKey must contain EVP_PKEY");
+    require(second.getPublicKey() != nullptr, "second PublicKey must contain EVP_PKEY");
+    require(first.getPublicKey() != second.getPublicKey(),
            "different PublicKey instances must own different EVP_PKEY objects");
 
     EVP_PKEY *secondKey = second.getPublicKey();
     first.setPublicKey(nullptr);
 
-    expect(first.getPublicKey() == nullptr, "clearing first PublicKey must clear only first instance");
-    expect(second.getPublicKey() == secondKey, "clearing first PublicKey must not affect second instance");
+    require(first.getPublicKey() == nullptr, "clearing first PublicKey must clear only first instance");
+    require(second.getPublicKey() == secondKey, "clearing first PublicKey must not affect second instance");
 
-    std::cout << " PublicKey instances remain independent.\n";
+    log::pass("PublicKey instances remain independent.");
 }
 
 // ==============================================
@@ -804,21 +639,21 @@ void testPublicKeyInstancesAreIndependent()
 
 void testCertificateVerification()
 {
-    printSection("X509V3Certificate : certificate signature verification");
+    log::section("X509V3Certificate : certificate signature verification");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate(fixture.certificate.der);
 
     const auto certificateKey = certificate.getKey();
-    expect(certificate.verify(certificateKey), "self-signed certificate must verify with its own public key");
+    require(certificate.verify(certificateKey), "self-signed certificate must verify with its own public key");
 
-    std::cout << " Self-signature verification succeeded.\n";
+    log::pass("Self-signature verification succeeded.");
 }
 
 void testCertificateVerificationWithWrongKey()
 {
-    printSection("X509V3Certificate : wrong issuer key rejection");
+    log::section("X509V3Certificate : wrong issuer key rejection");
 
     const CertificateFixture certificateFixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     const CertificateFixture wrongKeyFixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
@@ -826,21 +661,21 @@ void testCertificateVerificationWithWrongKey()
     X509V3Certificate certificate(certificateFixture.certificate.der);
 
     const auto wrongKey = wrongKeyFixture.certificate.publicKey;
-    expect(!certificate.verify(wrongKey), "certificate must not verify with unrelated public key");
+    require(!certificate.verify(wrongKey), "certificate must not verify with unrelated public key");
 
-    std::cout << " Unrelated issuer key correctly rejected.\n";
+    log::pass("Unrelated issuer key correctly rejected.");
 }
 
 void testCertificateVerificationNullKey()
 {
-    printSection("X509V3Certificate : null issuer key handling");
+    log::section("X509V3Certificate : null issuer key handling");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate(fixture.certificate.der);
-    expectThrows<std::invalid_argument>([&] { certificate.verify(nullptr); }, "certificate.verify(nullptr)");
+    expectThrows<std::invalid_argument>([&certificate] { certificate.verify(nullptr); }, "certificate.verify(nullptr)");
 
-    std::cout << " Null issuer key correctly rejected.\n";
+    log::pass("Null issuer key correctly rejected.");
 }
 
 // ==============================================
@@ -849,39 +684,39 @@ void testCertificateVerificationNullKey()
 
 void testDERComponentExactEncoding()
 {
-    printSection("X509V3Certificate : exact DER component encoding");
+    log::section("X509V3Certificate : exact DER component encoding");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate(fixture.certificate.der);
     X509 *x509 = certificate.getX509();
-    expect(x509 != nullptr, "underlying X509 must not be null");
+    require(x509 != nullptr, "underlying X509 must not be null");
 
     // TBSCertificate
     const int expectedTbsLength = i2d_re_X509_tbs(x509, nullptr);
-    expect(expectedTbsLength > 0, "i2d_re_X509_tbs must return a positive length");
+    require(expectedTbsLength > 0, "i2d_re_X509_tbs must return a positive length");
 
     ByteVector expectedTbs(static_cast<std::size_t>(expectedTbsLength));
     unsigned char *tbsCursor = expectedTbs.data();
 
     const int encodedTbsLength = i2d_re_X509_tbs(x509, &tbsCursor);
-    expect(encodedTbsLength == expectedTbsLength, "i2d_re_X509_tbs returned inconsistent length");
-    expect(certificate.getTBSCertificateDER() == expectedTbs,
+    require(encodedTbsLength == expectedTbsLength, "i2d_re_X509_tbs returned inconsistent length");
+    require(certificate.getTBSCertificateDER() == expectedTbs,
            "getTBSCertificateDER must exactly match OpenSSL DER encoding");
 
     // SubjectPublicKeyInfo
     X509_PUBKEY *publicKey = X509_get_X509_PUBKEY(x509);
-    expect(publicKey != nullptr, "certificate must contain SubjectPublicKeyInfo");
+    require(publicKey != nullptr, "certificate must contain SubjectPublicKeyInfo");
 
     const int expectedSpkiLength = i2d_X509_PUBKEY(publicKey, nullptr);
-    expect(expectedSpkiLength > 0, "i2d_X509_PUBKEY must return a positive length");
+    require(expectedSpkiLength > 0, "i2d_X509_PUBKEY must return a positive length");
 
     ByteVector expectedSpki(static_cast<std::size_t>(expectedSpkiLength));
     unsigned char *spkiCursor = expectedSpki.data();
 
     const int encodedSpkiLength = i2d_X509_PUBKEY(publicKey, &spkiCursor);
-    expect(encodedSpkiLength == expectedSpkiLength, "i2d_X509_PUBKEY returned inconsistent length");
-    expect(certificate.getSubjectPublicKeyInfoDER() == expectedSpki,
+    require(encodedSpkiLength == expectedSpkiLength, "i2d_X509_PUBKEY returned inconsistent length");
+    require(certificate.getSubjectPublicKeyInfoDER() == expectedSpki,
            "getSubjectPublicKeyInfoDER must exactly match OpenSSL DER encoding");
 
     // SignatureValue
@@ -889,36 +724,36 @@ void testDERComponentExactEncoding()
     const X509_ALGOR *signatureAlgorithm = nullptr;
 
     X509_get0_signature(&signature, &signatureAlgorithm, x509);
-    expect(signature != nullptr, "certificate signature BIT STRING must not be null");
-    expect(signature->data != nullptr, "certificate signature data must not be null");
-    expect(signature->length > 0, "certificate signature must not be empty");
+    require(signature != nullptr, "certificate signature BIT STRING must not be null");
+    require(signature->data != nullptr, "certificate signature data must not be null");
+    require(signature->length > 0, "certificate signature must not be empty");
 
     const ByteVector expectedSignature(signature->data, signature->data + signature->length);
-    expect(certificate.getSignatureValue() == expectedSignature,
+    require(certificate.getSignatureValue() == expectedSignature,
            "getSignatureValue must exactly match X509 signature BIT STRING");
 
-    std::cout << " TBS, SPKI and signature DER extraction validated exactly.\n";
+    log::pass("TBS, SPKI and signature DER extraction validated exactly.");
 }
 
 void testSerialNumberEncoding()
 {
-    printSection("X509V3Certificate : serial number encoding");
+    log::section("X509V3Certificate : serial number encoding");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
 
     X509V3Certificate certificate(fixture.certificate.der);
     X509 *x509 = certificate.getX509();
-    expect(x509 != nullptr, "underlying X509 must not be null");
+    require(x509 != nullptr, "underlying X509 must not be null");
 
     const ASN1_INTEGER *serial = X509_get0_serialNumber(x509);
-    expect(serial != nullptr, "certificate serial number must not be null");
-    expect(serial->data != nullptr, "certificate serial number data must not be null");
-    expect(serial->length > 0, "certificate serial number must not be empty");
+    require(serial != nullptr, "certificate serial number must not be null");
+    require(serial->data != nullptr, "certificate serial number data must not be null");
+    require(serial->length > 0, "certificate serial number must not be empty");
 
     const ByteVector expected(serial->data, serial->data + serial->length);
-    expect(certificate.getSerialNumber() == expected, "getSerialNumber must return the ASN.1 INTEGER value bytes");
+    require(certificate.getSerialNumber() == expected, "getSerialNumber must return the ASN.1 INTEGER value bytes");
 
-    std::cout << " Serial number extraction matches OpenSSL exactly.\n";
+    log::pass("Serial number extraction matches OpenSSL exactly.");
 }
 
 // ==============================================
@@ -927,31 +762,31 @@ void testSerialNumberEncoding()
 
 void testDUOXParse()
 {
-    printSection("DUOXCertificateValidator : parse");
+    log::section("DUOXCertificateValidator : parse");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     const duox::ValidatedCertificate result = duox::DUOXCertificateValidator::parse(fixture.certificate.der);
 
-    expect(result.certificate.isValid(), "validated certificate must contain valid X509V3Certificate");
-    expect(result.publicKey != nullptr, "validated certificate must expose public key");
-    expect(result.publicKey->getPublicKey() != nullptr, "validated certificate public key must contain EVP_PKEY");
-    expect(result.curve == CurveID::NIST_P256, "parsed certificate curve must be NIST P-256");
-    expect(result.serialNumber == ByteVector{0x01}, "generated certificate serial must be 1");
-    expect(!result.hasAccessRightsExtension, "test certificate must not have DUOX access-right extension");
-    expect(result.accessRights.arType == 0, "default access-right arType must be zero");
-    expect(result.accessRights.arValue.empty(), "default access-right value must be empty");
+    require(result.certificate.isValid(), "validated certificate must contain valid X509V3Certificate");
+    require(result.publicKey != nullptr, "validated certificate must expose public key");
+    require(result.publicKey->getPublicKey() != nullptr, "validated certificate public key must contain EVP_PKEY");
+    require(result.curve == CurveID::NIST_P256, "parsed certificate curve must be NIST P-256");
+    require(result.serialNumber == ByteVector{0x01}, "generated certificate serial must be 1");
+    require(!result.hasAccessRightsExtension, "test certificate must not have DUOX access-right extension");
+    require(result.accessRights.arType == 0, "default access-right arType must be zero");
+    require(result.accessRights.arValue.empty(), "default access-right value must be empty");
 
-    printInfo("Validated DER size", result.certificate.getDERData().size());
-    printInfo("Curve", result.curve == CurveID::NIST_P256 ? std::string("NIST_P256") : std::string("other"));
-    printInfo("Serial", toHex(result.serialNumber));
-    printInfo("Has access-right extension", result.hasAccessRightsExtension);
+    log::field("Validated DER size", result.certificate.getDERData().size());
+    log::field("Curve", result.curve == CurveID::NIST_P256 ? std::string("NIST_P256") : std::string("other"));
+    log::field("Serial", toHex(result.serialNumber));
+    log::field("Has access-right extension", result.hasAccessRightsExtension);
 
-    std::cout << " DUOX single-certificate parsing succeeded.\n";
+    log::pass("DUOX single-certificate parsing succeeded.");
 }
 
 void testDUOXStructureValidation()
 {
-    printSection("DUOXCertificateValidator : structure validation");
+    log::section("DUOXCertificateValidator : structure validation");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
@@ -959,30 +794,30 @@ void testDUOXStructureValidation()
     duox::DUOXCertificateValidator::validateStructure(certificate);
     duox::DUOXCertificateValidator::validateForCurve(certificate, CurveID::NIST_P256);
 
-    std::cout << " DUOX structural validation succeeded.\n";
-    std::cout << " P-256 curve validation succeeded.\n";
+    log::pass("DUOX structural validation succeeded.");
+    log::pass("P-256 curve validation succeeded.");
 }
 
 void testDUOXWrongCurveValidation()
 {
-    printSection("DUOXCertificateValidator : wrong curve rejection");
+    log::section("DUOXCertificateValidator : wrong curve rejection");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
 
     expectThrows(
-        [&]
+        [&certificate]
         {
             duox::DUOXCertificateValidator::validateForCurve(certificate, CurveID::BRAINPOOL_P256R1);
         },
         "P-256 certificate validated as Brainpool P-256r1");
 
-    std::cout << " Wrong curve correctly rejected.\n";
+    log::pass("Wrong curve correctly rejected.");
 }
 
 void testDUOXWrongIssuerSignature()
 {
-    printSection("DUOXCertificateValidator : wrong issuer signature");
+    log::section("DUOXCertificateValidator : wrong issuer signature");
 
     const CertificateFixture certificateFixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     const CertificateFixture wrongIssuer = createSelfSignedCertificate(NID_X9_62_prime256v1);
@@ -990,18 +825,18 @@ void testDUOXWrongIssuerSignature()
     X509V3Certificate certificate(certificateFixture.certificate.der);
 
     expectThrows(
-        [&]
+        [&certificate, &wrongIssuer]
         {
             duox::DUOXCertificateValidator::validateSignature(certificate, wrongIssuer.certificate.publicKey);
         },
         "certificate validated against unrelated issuer key");
 
-    std::cout << " Wrong issuer correctly rejected.\n";
+    log::pass("Wrong issuer correctly rejected.");
 }
 
 void testDUOXNullIssuer()
 {
-    printSection("DUOXCertificateValidator : null issuer");
+    log::section("DUOXCertificateValidator : null issuer");
 
     const auto fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
@@ -1010,29 +845,29 @@ void testDUOXNullIssuer()
         [&certificate] { duox::DUOXCertificateValidator::validateSignature(certificate, nullptr); },
         "validateSignature with null issuer");
 
-    std::cout << " Null issuer correctly rejected.\n";
+    log::pass("Null issuer correctly rejected.");
 }
 
 void testDUOXInvalidCertificate()
 {
-    printSection("DUOXCertificateValidator : malformed certificate");
+    log::section("DUOXCertificateValidator : malformed certificate");
 
     const ByteVector malformed = {0x30, 0x01, 0x00};
 
-    expectThrows([&] { duox::DUOXCertificateValidator::parse(malformed); }, "parsing malformed DUOX certificate");
+    expectThrows([&malformed] { duox::DUOXCertificateValidator::parse(malformed); }, "parsing malformed DUOX certificate");
 
-    std::cout << " Malformed certificate correctly rejected.\n";
+    log::pass("Malformed certificate correctly rejected.");
 }
 
 void testDUOXEmptyCertificate()
 {
-    printSection("DUOXCertificateValidator : empty certificate");
+    log::section("DUOXCertificateValidator : empty certificate");
 
     expectThrows<std::invalid_argument>(
         [] { duox::DUOXCertificateValidator::parse(ByteVector{}); },
         "parsing empty DUOX certificate");
 
-    std::cout << " Empty certificate correctly rejected.\n";
+    log::pass("Empty certificate correctly rejected.");
 }
 
 // ==============================================
@@ -1041,7 +876,7 @@ void testDUOXEmptyCertificate()
 
 void testSingleCertificateChain()
 {
-    printSection("DUOXCertificateValidator : one-certificate chain");
+    log::section("DUOXCertificateValidator : one-certificate chain");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
     const std::vector<ByteVector> certificates = {fixture.root.der};
@@ -1050,20 +885,20 @@ void testSingleCertificateChain()
     const auto result = duox::DUOXCertificateValidator::validateChain(
         certificates, fixture.root.publicKey, CurveID::NIST_P256, caRights);
 
-    expect(result.certificateCount == 1, "single-certificate chain must contain one certificate");
-    expect(result.leaf.certificate.isValid(), "chain leaf must be valid");
-    expect(result.leaf.publicKey != nullptr, "chain leaf must expose public key");
-    expect(result.leaf.curve == CurveID::NIST_P256, "chain leaf must use P-256");
+    require(result.certificateCount == 1, "single-certificate chain must contain one certificate");
+    require(result.leaf.certificate.isValid(), "chain leaf must be valid");
+    require(result.leaf.publicKey != nullptr, "chain leaf must expose public key");
+    require(result.leaf.curve == CurveID::NIST_P256, "chain leaf must use P-256");
 
-    printInfo("Certificate count", result.certificateCount);
-    printInfo("Leaf DER size", result.leaf.certificate.getDERData().size());
+    log::field("Certificate count", result.certificateCount);
+    log::field("Leaf DER size", result.leaf.certificate.getDERData().size());
 
-    std::cout << " One-certificate trust-anchor validation succeeded.\n";
+    log::pass("One-certificate trust-anchor validation succeeded.");
 }
 
 void testTwoCertificateChain()
 {
-    printSection("DUOXCertificateValidator : two-certificate chain");
+    log::section("DUOXCertificateValidator : two-certificate chain");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
 
@@ -1078,22 +913,22 @@ void testTwoCertificateChain()
     const auto result = duox::DUOXCertificateValidator::validateChain(
         certificates, fixture.root.publicKey, CurveID::NIST_P256, caRights);
 
-    expect(result.certificateCount == 2, "two-certificate chain must contain two certificates");
-    expect(result.leaf.certificate.isValid(), "leaf certificate must be valid");
-    expect(result.leaf.curve == CurveID::NIST_P256, "leaf must use P-256");
-    expect(result.leaf.serialNumber == ByteVector{0x02}, "leaf serial number must be 2");
-    expect(result.leaf.publicKey != nullptr, "leaf public key must be available");
+    require(result.certificateCount == 2, "two-certificate chain must contain two certificates");
+    require(result.leaf.certificate.isValid(), "leaf certificate must be valid");
+    require(result.leaf.curve == CurveID::NIST_P256, "leaf must use P-256");
+    require(result.leaf.serialNumber == ByteVector{0x02}, "leaf serial number must be 2");
+    require(result.leaf.publicKey != nullptr, "leaf public key must be available");
 
-    printInfo("Certificate count", result.certificateCount);
-    printInfo("Leaf serial", toHex(result.leaf.serialNumber));
-    printInfo("Leaf public key type", result.leaf.certificate.getPublicKeyType());
+    log::field("Certificate count", result.certificateCount);
+    log::field("Leaf serial", toHex(result.leaf.serialNumber));
+    log::field("Leaf public key type", result.leaf.certificate.getPublicKeyType());
 
-    std::cout << " Two-certificate chain validation succeeded.\n";
+    log::pass("Two-certificate chain validation succeeded.");
 }
 
 void testChainWrongRoot()
 {
-    printSection("DUOXCertificateValidator : wrong CA root rejection");
+    log::section("DUOXCertificateValidator : wrong CA root rejection");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
     const CertificateFixture wrongRoot = createSelfSignedCertificate(NID_X9_62_prime256v1);
@@ -1101,90 +936,90 @@ void testChainWrongRoot()
     const duox::CertificateAccessRights caRights;
 
     expectThrows(
-        [&]
+        [&caRights, &certificates, &wrongRoot]
         {
             duox::DUOXCertificateValidator::validateChain(certificates, wrongRoot.certificate.publicKey,
                                                           CurveID::NIST_P256, caRights);
         },
         "chain validated using unrelated CA root key");
 
-    std::cout << " Wrong CA root correctly rejected.\n";
+    log::pass("Wrong CA root correctly rejected.");
 }
 
 void testChainWrongCurve()
 {
-    printSection("DUOXCertificateValidator : chain curve mismatch");
+    log::section("DUOXCertificateValidator : chain curve mismatch");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
     const std::vector<ByteVector> certificates = {fixture.leaf.der, fixture.root.der};
     const duox::CertificateAccessRights caRights;
 
     expectThrows(
-        [&]
+        [&caRights, &certificates, &fixture]
         {
             duox::DUOXCertificateValidator::validateChain(
                 certificates, fixture.root.publicKey, CurveID::BRAINPOOL_P256R1, caRights);
         },
         "P-256 chain validated as Brainpool");
 
-    std::cout << " Chain curve mismatch correctly rejected.\n";
+    log::pass("Chain curve mismatch correctly rejected.");
 }
 
 void testChainEmpty()
 {
-    printSection("DUOXCertificateValidator : empty chain");
+    log::section("DUOXCertificateValidator : empty chain");
 
     const CertificateFixture root = createSelfSignedCertificate(NID_X9_62_prime256v1);
     const std::vector<ByteVector> certificates;
     const duox::CertificateAccessRights caRights;
 
     expectThrows(
-        [&]
+        [&caRights, &certificates, &root]
         {
             duox::DUOXCertificateValidator::validateChain(
                 certificates, root.certificate.publicKey, CurveID::NIST_P256, caRights);
         },
         "empty certificate chain");
 
-    std::cout << " Empty chain correctly rejected.\n";
+    log::pass("Empty chain correctly rejected.");
 }
 
 void testChainTooLong()
 {
-    printSection("DUOXCertificateValidator : excessive chain length");
+    log::section("DUOXCertificateValidator : excessive chain length");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
     const std::vector<ByteVector> certificates = {fixture.leaf.der, fixture.root.der, fixture.root.der};
     const duox::CertificateAccessRights caRights;
 
     expectThrows(
-        [&]
+        [&caRights, &certificates, &fixture]
         {
             duox::DUOXCertificateValidator::validateChain(
                 certificates, fixture.root.publicKey, CurveID::NIST_P256, caRights);
         },
         "three-certificate DUOX chain");
 
-    std::cout << " Excessive chain length correctly rejected.\n";
+    log::pass("Excessive chain length correctly rejected.");
 }
 
 void testChainMalformedIntermediate()
 {
-    printSection("DUOXCertificateValidator : malformed chain member");
+    log::section("DUOXCertificateValidator : malformed chain member");
 
     const ChainFixture fixture = createRootAndLeafChain(NID_X9_62_prime256v1);
     const std::vector<ByteVector> certificates = {fixture.leaf.der, ByteVector{0x01, 0x02, 0x03}};
     const duox::CertificateAccessRights caRights;
 
     expectThrows(
-        [&]
+        [&caRights, &certificates, &fixture]
         {
             duox::DUOXCertificateValidator::validateChain(
                 certificates, fixture.root.publicKey, CurveID::NIST_P256, caRights);
         },
         "malformed second certificate in chain");
 
-    std::cout << " Malformed chain member correctly rejected.\n";
+    log::pass("Malformed chain member correctly rejected.");
 }
 
 // ==============================================
@@ -1193,7 +1028,7 @@ void testChainMalformedIntermediate()
 
 void testEffectiveAccessRightsZero()
 {
-    printSection("DUOXCertificateValidator : effective access rights");
+    log::section("DUOXCertificateValidator : effective access rights");
 
     duox::CertificateAccessRights certificateRights;
     duox::CertificateAccessRights caRootRights;
@@ -1212,15 +1047,15 @@ void testEffectiveAccessRightsZero()
 
     const auto effective = duox::DUOXCertificateValidator::calculateEffectiveAccessRights(certificateRights, caRootRights);
 
-    expect(effective.arType == 0x01, "effective access-right type must remain AID-based");
-    expect(effective.arValue == certificateRights.arValue, "zero permissions must remain zero after restriction");
+    require(effective.arType == 0x01, "effective access-right type must remain AID-based");
+    require(effective.arValue == certificateRights.arValue, "zero permissions must remain zero after restriction");
 
-    std::cout << " Zero-right calculation is deterministic.\n";
+    log::pass("Zero-right calculation is deterministic.");
 }
 
 void testEffectiveAccessRightsIntersection()
 {
-    printSection("DUOXCertificateValidator : effective access rights");
+    log::section("DUOXCertificateValidator : effective access rights");
 
     duox::CertificateAccessRights certificateRights;
     duox::CertificateAccessRights caRootRights;
@@ -1240,17 +1075,17 @@ void testEffectiveAccessRightsIntersection()
 
     const auto effective = duox::DUOXCertificateValidator::calculateEffectiveAccessRights(certificateRights, caRootRights);
 
-    expect(effective.arType == 0x01, "effective access-right type must remain AID-based");
-    expect(effective.arValue.size() == 5U, "effective access-right payload must remain five bytes");
+    require(effective.arType == 0x01, "effective access-right type must remain AID-based");
+    require(effective.arValue.size() == 5U, "effective access-right payload must remain five bytes");
 
 
-    expect(effective.arValue[0] == 0x01 && effective.arValue[1] == 0x02 && effective.arValue[2] == 0x03,
+    require(effective.arValue[0] == 0x01 && effective.arValue[1] == 0x02 && effective.arValue[2] == 0x03,
            "effective access rights must preserve the AID");
     // 0x0F & 0x05 = 0x05
-    expect(effective.arValue[3] == 0x05 && effective.arValue[4] == 0x00,
+    require(effective.arValue[3] == 0x05 && effective.arValue[4] == 0x00,
            "effective ACMap must be the intersection of certificate and CA-root rights");
 
-    std::cout << " Effective access-right calculation validated.\n";
+    log::pass("Effective access-right calculation validated.");
 }
 
 // ==============================================
@@ -1259,53 +1094,53 @@ void testEffectiveAccessRightsIntersection()
 
 void testP256CurveAbstraction()
 {
-    printSection("DUOX / OpenSSL : P-256 curve abstraction");
+    log::section("DUOX / OpenSSL : P-256 curve abstraction");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
-    expect(certificate.getPublicKeyType() == EVP_PKEY_EC, "P-256 certificate must contain an EC public key");
-    expect(certificate.getPublicKeyCurveNID() == NID_X9_62_prime256v1, "P-256 certificate must report prime256v1");
+    require(certificate.getPublicKeyType() == EVP_PKEY_EC, "P-256 certificate must contain an EC public key");
+    require(certificate.getPublicKeyCurveNID() == NID_X9_62_prime256v1, "P-256 certificate must report prime256v1");
 
     duox::DUOXCertificateValidator::validateForCurve(certificate, CurveID::NIST_P256);
 
     const auto parsed = duox::DUOXCertificateValidator::parse(fixture.certificate.der);
-    expect(parsed.curve == CurveID::NIST_P256, "P-256 must map to CurveID::NIST_P256");
+    require(parsed.curve == CurveID::NIST_P256, "P-256 must map to CurveID::NIST_P256");
 
-    std::cout << " P-256 curve abstraction validated.\n";
+    log::pass("P-256 curve abstraction validated.");
 }
 
 void testBrainpoolSupport()
 {
-    printSection("DUOX / OpenSSL : Brainpool P-256r1 support");
+    log::section("DUOX / OpenSSL : Brainpool P-256r1 support");
 
     if (!canGenerateCurve(NID_brainpoolP256r1))
         throw TestSkipped("OpenSSL runtime cannot generate Brainpool P-256r1");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_brainpoolP256r1);
     X509V3Certificate certificate(fixture.certificate.der);
-    expect(certificate.getPublicKeyType() == EVP_PKEY_EC, "Brainpool certificate must contain EC key");
-    expect(certificate.getPublicKeyCurveNID() == NID_brainpoolP256r1,
+    require(certificate.getPublicKeyType() == EVP_PKEY_EC, "Brainpool certificate must contain EC key");
+    require(certificate.getPublicKeyCurveNID() == NID_brainpoolP256r1,
         "Brainpool certificate must report Brainpool P-256r1");
 
     duox::DUOXCertificateValidator::validateStructure(certificate);
     duox::DUOXCertificateValidator::validateForCurve(certificate, CurveID::BRAINPOOL_P256R1);
 
     const auto parsed = duox::DUOXCertificateValidator::parse(fixture.certificate.der);
-    expect(parsed.curve == CurveID::BRAINPOOL_P256R1, "parsed Brainpool certificate must report Brainpool curve");
-    expect(parsed.publicKey != nullptr, "Brainpool parsed public key must not be null");
+    require(parsed.curve == CurveID::BRAINPOOL_P256R1, "parsed Brainpool certificate must report Brainpool curve");
+    require(parsed.publicKey != nullptr, "Brainpool parsed public key must not be null");
 
     EVP_PKEY *evpPublicKey = parsed.publicKey->getPublicKey();
-    expect(evpPublicKey != nullptr, "Brainpool PublicKey must contain EVP_PKEY");
+    require(evpPublicKey != nullptr, "Brainpool PublicKey must contain EVP_PKEY");
 
     const ByteVector publicPoint = getUncompressedPublicPoint(evpPublicKey);
-    expect(publicPoint.size() == 65, "Brainpool P-256r1 uncompressed point must be 65 bytes");
-    expect(publicPoint[0] == 0x04, "Brainpool public key must use uncompressed point format");
+    require(publicPoint.size() == 65, "Brainpool P-256r1 uncompressed point must be 65 bytes");
+    require(publicPoint[0] == 0x04, "Brainpool public key must use uncompressed point format");
 
-    printInfo("Curve NID", certificate.getPublicKeyCurveNID());
-    printInfo("Public point size", publicPoint.size());
-    printInfo("Public point prefix", toHex(ByteVector{publicPoint[0]}));
+    log::field("Curve NID", certificate.getPublicKeyCurveNID());
+    log::field("Public point size", publicPoint.size());
+    log::field("Public point prefix", toHex(ByteVector{publicPoint[0]}));
 
-    std::cout << " Brainpool P-256r1 support validated successfully.\n";
+    log::pass("Brainpool P-256r1 support validated successfully.");
 }
 
 // ==============================================
@@ -1314,24 +1149,24 @@ void testBrainpoolSupport()
 
 void testECUncompressedPublicPoint()
 {
-    printSection("EC public key : uncompressed point validation");
+    log::section("EC public key : uncompressed point validation");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
 
     const auto publicKey = certificate.getKey();
-    expect(publicKey != nullptr, "certificate must expose a public key");
+    require(publicKey != nullptr, "certificate must expose a public key");
 
     EVP_PKEY *evpKey = publicKey->getPublicKey();
-    expect(evpKey != nullptr, "PublicKey must contain EVP_PKEY");
+    require(evpKey != nullptr, "PublicKey must contain EVP_PKEY");
 
     const ByteVector publicPoint = getUncompressedPublicPoint(evpKey);
 
     // P-256 : 0x04 || X (32 bytes) || Y (32 bytes)
-    expect(publicPoint.size() == 65, "P-256 uncompressed public point must contain 65 bytes");
-    expect(publicPoint.front() == 0x04, "EC public point must use uncompressed-point format");
+    require(publicPoint.size() == 65, "P-256 uncompressed public point must contain 65 bytes");
+    require(publicPoint.front() == 0x04, "EC public point must use uncompressed-point format");
 
-    std::cout << " EC public point size/prefix validation succeeded.\n";
+    log::pass("EC public point size/prefix validation succeeded.");
 }
 
 // ==============================================
@@ -1340,199 +1175,103 @@ void testECUncompressedPublicPoint()
 
 void testCertificateFixtureDiagnostics()
 {
-    printSection("Diagnostic : generated DUOX P-256 certificate");
+    log::section("Diagnostic : generated DUOX P-256 certificate");
 
     const CertificateFixture fixture = createSelfSignedCertificate(NID_X9_62_prime256v1);
     X509V3Certificate certificate(fixture.certificate.der);
 
-    printInfo("DER length", certificate.getDERData().size());
-    printInfo("Version", static_cast<int>(certificate.getVersion()));
-    printInfo("Public key type", certificate.getPublicKeyType());
-    printInfo("Curve", certificate.getPublicKeyCurveNID());
-    printInfo("Signature algorithm", certificate.getSignatureAlgorithmNID());
-    printInfo("Serial", toHex(certificate.getSerialNumber()));
-    printInfo("TBS length", certificate.getTBSCertificateDER().size());
-    printInfo("SPKI length", certificate.getSubjectPublicKeyInfoDER().size());
-    printInfo("Signature length", certificate.getSignatureValue().size());
+    log::field("DER length", certificate.getDERData().size());
+    log::field("Version", static_cast<int>(certificate.getVersion()));
+    log::field("Public key type", certificate.getPublicKeyType());
+    log::field("Curve", certificate.getPublicKeyCurveNID());
+    log::field("Signature algorithm", certificate.getSignatureAlgorithmNID());
+    log::field("Serial", toHex(certificate.getSerialNumber()));
+    log::field("TBS length", certificate.getTBSCertificateDER().size());
+    log::field("SPKI length", certificate.getSubjectPublicKeyInfoDER().size());
+    log::field("Signature length", certificate.getSignatureValue().size());
 
     const ByteVector &der = certificate.getDERData();
     const std::size_t prefixLength = std::min<std::size_t>(der.size(), 16);
     const ByteVector prefix(der.begin(), der.begin() + prefixLength);
 
-    printInfo("DER prefix", toHex(prefix));
+    log::field("DER prefix", toHex(prefix));
 
-    std::cout << "\n Full OpenSSL certificate dump follows :\n";
+    log::info("Full OpenSSL certificate dump follows :");
 
     printCertificate(certificate.getDERData());
-}
-
-// ==============================================
-// Test runner
-// ==============================================
-
-enum class TestStatus
-{
-    Passed,
-    Failed,
-    Skipped
-};
-
-struct TestResult
-{
-    std::string name;
-    TestStatus status;
-    std::string message;
-};
-
-template <typename Callable>
-TestResult runTest(const std::string &name, Callable &&callable)
-{
-    std::cout << "\n[ RUN ] " << name;
-
-    try
-    {
-        callable();
-        std::cout << "[ OK ] " << name << '\n';
-
-        return {name, TestStatus::Passed, {}};
-    }
-    catch (const TestSkipped &exception)
-    {
-        std::cout << "[ SKIPPED ] " << name << "\n" << exception.what() << '\n';
-
-        return {name, TestStatus::Skipped, exception.what()};
-    }
-    catch (const TestFailure &exception)
-    {
-        std::cout << "[ FAILED ] " << name << "\n" << exception.what() << '\n';
-
-        return {name, TestStatus::Failed, exception.what()};
-    }
-    catch (const std::exception &exception)
-    {
-        std::cout << "[ FAILED ] " << name << "\n" << "Unexpected exception : " << exception.what() << '\n';
-
-        return {name, TestStatus::Failed, exception.what()};
-    }
-    catch (...)
-    {
-        std::cout << "[ FAILED ] " << name << "\n" << "Unknown exception" << '\n';
-
-        return {name, TestStatus::Failed, "unknown exception"};
-    }
 }
 
 } // namespace
 
 int main()
 {
-    std::cout << "==============================================\n"
-              << "LLA DUOX / X.509 CERTIFICATE TEST SUITE\n"
-              << "==============================================\n";
+    log::banner("LLA DUOX / X.509 CERTIFICATE TEST SUITE");
+    log::field("OpenSSL", OpenSSL_version(OPENSSL_VERSION));
 
-    std::cout << "OpenSSL : " << OpenSSL_version(OPENSSL_VERSION) << '\n';
+    TestSuite suite("LLA DUOX / X.509 CERTIFICATE");
 
-    std::vector<TestResult> results;
-
-#define RUN_TEST(function) results.push_back(runTest(#function, function))
+#define ADD_TEST(function) suite.add(#function, function)
 
     // X509V3Certificate : input / lifecycle / representation
-    RUN_TEST(testEmptyCertificate);
-    RUN_TEST(testEmptyStringCertificate);
-    RUN_TEST(testInvalidCertificate);
-    RUN_TEST(testTrailingData);
-    RUN_TEST(testValidCertificate);
-    RUN_TEST(testMultipleCertificateInstances);
-    RUN_TEST(testMoveConstruction);
-    RUN_TEST(testMoveAssignment);
-    RUN_TEST(testSetDERData);
-    RUN_TEST(testSetDERDataString);
-    RUN_TEST(testTransactionalReplacement);
-    RUN_TEST(testLargeMalformedInput);
+    ADD_TEST(testEmptyCertificate);
+    ADD_TEST(testEmptyStringCertificate);
+    ADD_TEST(testInvalidCertificate);
+    ADD_TEST(testTrailingData);
+    ADD_TEST(testValidCertificate);
+    ADD_TEST(testMultipleCertificateInstances);
+    ADD_TEST(testMoveConstruction);
+    ADD_TEST(testMoveAssignment);
+    ADD_TEST(testSetDERData);
+    ADD_TEST(testSetDERDataString);
+    ADD_TEST(testTransactionalReplacement);
+    ADD_TEST(testLargeMalformedInput);
 
     // PublicKey ownership
-    RUN_TEST(testPublicKeyOwnership);
-    RUN_TEST(testPublicKeyInstancesAreIndependent);
+    ADD_TEST(testPublicKeyOwnership);
+    ADD_TEST(testPublicKeyInstancesAreIndependent);
 
     // X509V3Certificate : cryptographic verification
-    RUN_TEST(testCertificateVerification);
-    RUN_TEST(testCertificateVerificationWithWrongKey);
-    RUN_TEST(testCertificateVerificationNullKey);
+    ADD_TEST(testCertificateVerification);
+    ADD_TEST(testCertificateVerificationWithWrongKey);
+    ADD_TEST(testCertificateVerificationNullKey);
 
     // X509V3Certificate : exact DER / ASN.1 extraction
-    RUN_TEST(testDERComponentExactEncoding);
-    RUN_TEST(testSerialNumberEncoding);
+    ADD_TEST(testDERComponentExactEncoding);
+    ADD_TEST(testSerialNumberEncoding);
 
     // DUOXCertificateValidator : single certificate
-    RUN_TEST(testDUOXParse);
-    RUN_TEST(testDUOXStructureValidation);
-    RUN_TEST(testDUOXWrongCurveValidation);
-    RUN_TEST(testDUOXWrongIssuerSignature);
-    RUN_TEST(testDUOXNullIssuer);
-    RUN_TEST(testDUOXInvalidCertificate);
-    RUN_TEST(testDUOXEmptyCertificate);
+    ADD_TEST(testDUOXParse);
+    ADD_TEST(testDUOXStructureValidation);
+    ADD_TEST(testDUOXWrongCurveValidation);
+    ADD_TEST(testDUOXWrongIssuerSignature);
+    ADD_TEST(testDUOXNullIssuer);
+    ADD_TEST(testDUOXInvalidCertificate);
+    ADD_TEST(testDUOXEmptyCertificate);
 
     // DUOXCertificateValidator : certificate chain
-    RUN_TEST(testSingleCertificateChain);
-    RUN_TEST(testTwoCertificateChain);
-    RUN_TEST(testChainWrongRoot);
-    RUN_TEST(testChainWrongCurve);
-    RUN_TEST(testChainEmpty);
-    RUN_TEST(testChainTooLong);
-    RUN_TEST(testChainMalformedIntermediate);
+    ADD_TEST(testSingleCertificateChain);
+    ADD_TEST(testTwoCertificateChain);
+    ADD_TEST(testChainWrongRoot);
+    ADD_TEST(testChainWrongCurve);
+    ADD_TEST(testChainEmpty);
+    ADD_TEST(testChainTooLong);
+    ADD_TEST(testChainMalformedIntermediate);
 
     // DUOXCertificateValidator : access rights
-    RUN_TEST(testEffectiveAccessRightsZero);
-    RUN_TEST(testEffectiveAccessRightsIntersection);
+    ADD_TEST(testEffectiveAccessRightsZero);
+    ADD_TEST(testEffectiveAccessRightsIntersection);
 
     // EC curve abstraction
-    RUN_TEST(testP256CurveAbstraction);
-    RUN_TEST(testBrainpoolSupport);
+    ADD_TEST(testP256CurveAbstraction);
+    ADD_TEST(testBrainpoolSupport);
 
     // EC public-point encoding
-    RUN_TEST(testECUncompressedPublicPoint);
+    ADD_TEST(testECUncompressedPublicPoint);
 
     // Diagnostics
-    RUN_TEST(testCertificateFixtureDiagnostics);
+    ADD_TEST(testCertificateFixtureDiagnostics);
 
-#undef RUN_TEST
+#undef ADD_TEST
 
-    std::size_t passed  = 0U;
-    std::size_t failed  = 0U;
-    std::size_t skipped = 0U;
-
-    for (const TestResult &result : results)
-    {
-        switch (result.status)
-        {
-        case TestStatus::Passed: ++passed; break;
-        case TestStatus::Failed: ++failed; break;
-        case TestStatus::Skipped: ++skipped; break;
-        }
-    }
-
-    std::cout << "\n"
-              << "==============================================\n"
-              << "TEST SUMMARY\n"
-              << "==============================================\n";
-
-    printInfo("Total", results.size());
-    printInfo("Passed", passed);
-    printInfo("Failed", failed);
-    printInfo("Skipped", skipped);
-
-    if (failed != 0)
-    {
-        std::cout << "\nFailed tests :\n";
-
-        for (const TestResult &result : results)
-        {
-            if (result.status == TestStatus::Failed)
-                std::cout << "  - " << result.name << " : " << result.message << '\n';
-        }
-        std::cout << "\nTEST SUITE RESULT : FAILURE\n";
-        return EXIT_FAILURE;
-    }
-    std::cout << "\nTEST SUITE RESULT : SUCCESS\n";
-    return EXIT_SUCCESS;
+    return suite.run();
 }

@@ -32,13 +32,15 @@
  *  - Optional irreversible file locking
  *
  * SAFETY :
- *  - The factory EV Charging application is never modified
+ *  - The factory EV Charging application is never modified, deleted or erased (protected application) :
+ *    when it is present, the full PICC erase is replaced by the deletion of the test application only
  *  - An existing test application is never overwritten
  *  - Only a test application created by this execution is eligible for automatic cleanup
  *  - The PICC Master Key and application AES keys are never changed
  *  - ECC private keys are generated on the card
  *  - No private key is imported or exported
- *  - The irreversible lock test is disabled by default
+ *  - The irreversible lock test is ENABLED by default (RUN_IRREVERSIBLE_LOCK_TEST) : it only locks files
+ *    of the test application, which is deleted afterwards
  *
  * IMPORTANT :
  *  - Use a dedicated DUOX test card
@@ -50,21 +52,15 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
-#include <ctime>
 #include <exception>
-#include <iomanip>
-#include <iostream>
 #include <memory>
 #include <random>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <logicalaccess/bufferhelper.hpp>
-#include <logicalaccess/dynlibrary/librarymanager.hpp>
-#include <logicalaccess/readerproviders/readerconfiguration.hpp>
 
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
@@ -75,7 +71,15 @@
 
 #include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
 
+#include <common/duox_test_card.hpp>
+#include <common/test_reader.hpp>
+#include <common/test_format.hpp>
+#include <common/test_log.hpp>
+#include <common/test_runner.hpp>
+#include <common/test_assert.hpp>
+
 using namespace logicalaccess;
+using namespace basic_test;
 
 namespace
 {
@@ -84,22 +88,16 @@ namespace
 // Configuration
 // ==============================================
 
-enum class DUOXCardPreparationMode
-{
-    EraseCard,
-    DeleteTestApplication
-};
-
 // Factory EV Charging application.
 // The commonly displayed identifier is 0xF61010. 0x1010F6 in MSB first representation.
+// Registered as a protected application in duox_test_card.cpp : never written, deleted or erased.
 constexpr std::uint32_t EV_CHARGING_FACTORY_AID = 0x1010F6U;
 
 // Dedicated application reserved for this sample
 constexpr std::uint32_t EV_CHARGING_TEST_AID = 0x123456U;
 
-constexpr std::uint32_t PICC_LEVEL_AID = 0x000000U;
+using duoxtest::PICC_LEVEL_AID;
 
-constexpr std::uint8_t PICC_MASTER_KEY_NO = 0x00U;
 constexpr std::uint8_t APP_MASTER_KEY_NO  = 0x00U;
 constexpr std::uint8_t ECC_KEY_NO         = 0x00U;
 
@@ -138,8 +136,9 @@ constexpr std::uint16_t ADDITIONAL_DATA_ISO_FILE_ID = duox_ev_charging::protocol
 constexpr std::uint8_t CERTIFICATE_FILE_NO     = 0x00U;
 constexpr std::uint8_t ADDITIONAL_DATA_FILE_NO = 0x01U;
 
-// Preserve the original preparation setting.
-constexpr DUOXCardPreparationMode CARD_PREPARATION_MODE = DUOXCardPreparationMode::EraseCard;
+// EraseCard : full PICC erase, automatically replaced by the deletion of the test application only
+// when a protected application (factory EV Charging application) is present on the card
+constexpr duoxtest::CardPreparationMode CARD_PREPARATION_MODE = duoxtest::CardPreparationMode::EraseCard;
 
 // Test-application operations can be disabled
 constexpr bool TEST_APPLICATION_VDE_CONFIGURED = true;
@@ -155,300 +154,25 @@ constexpr bool DELETE_TEST_APPLICATION_AFTER_TESTS = true;
 // Leave empty to skip certificate authenticity verification.
 const ByteVector TRUSTED_CA_PUBLIC_KEY = {};
 
-// Reader configuration
-constexpr char READER_PROVIDER[]     = "PCSC";
-constexpr char DESFIRE_READER_NAME[] = "HID Global OMNIKEY 5422CL Smartcard Reader 0";
-
-constexpr unsigned int CARD_INSERTION_TIMEOUT_MS = 15000U;
-
 // Test credentials
-constexpr char TEST_PICC_MASTER_KEY_HEX[] = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00";
+// PICC Master Key : duoxtest::DEFAULT_PICC_MASTER_KEY_NO / DEFAULT_PICC_MASTER_KEY_HEX (common/duox_test_card.hpp)
 constexpr char TEST_APPLICATION_AUTH_KEY_HEX[] = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00";
 
 // ==============================================
-// Logging and assertions
-// ==============================================
 
-void printSection(const std::string &name)
-{
-    std::cout << "\n==============================================\n"
-              << name << '\n'
-              << "==============================================\n";
-}
-
-void logInfo(const std::string &message)
-{
-    std::cout << "[INFO] " << message << std::endl;
-}
-
-void logPass(const std::string &message)
-{
-    std::cout << "[PASS] " << message << std::endl;
-}
-
-void logSkip(const std::string &message)
-{
-    std::cout << "[SKIP] " << message << std::endl;
-}
-
-void logFailure(const std::string &operation, const std::string &message)
-{
-    std::cerr << "[FAIL] " << operation << " : " << message << std::endl;
-}
-
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
-
-template <typename T>
-void requireNonNull(const T &value, const std::string &message)
-{
-    if (!value)
-        throw std::runtime_error(message);
-}
-
-template <typename Function>
-void expectException(Function &&function, const std::string &description)
-{
-    try
-    {
-        std::forward<Function>(function)();
-    }
-    catch (const std::exception &exception)
-    {
-        logPass(description + " : correctly rejected (" + exception.what() + ")");
-        return;
-    }
-
-    throw std::runtime_error(description + " : expected an exception, but none was thrown.");
-}
-
-template <typename Function>
-void traceOperation(const std::string &name, Function &&function)
-{
-    logInfo("START : " + name);
-
-    try
-    {
-        std::forward<Function>(function)();
-        logPass("DONE  : " + name);
-    }
-    catch (const std::exception &exception)
-    {
-        logFailure(name, exception.what());
-        throw;
-    }
-    catch (...)
-    {
-        logFailure(name, "Unknown exception.");
-        throw;
-    }
-}
-
-std::string formatAid(std::uint32_t aid)
-{
-    std::ostringstream stream;
-
-    stream << "0x" << std::uppercase << std::hex << std::setw(6) << std::setfill('0') << aid;
-
-    return stream.str();
-}
-
-template <typename Container>
-std::string toHex(const Container &data)
-{
-    std::ostringstream stream;
-
-    stream << std::hex << std::uppercase << std::setfill('0');
-
-    for (const auto byte : data)
-        stream << std::setw(2) << static_cast<unsigned int>(byte);
-
-    return stream.str();
-}
-
-void expectResponseSize(const ByteVector &response, std::size_t expectedSize, const std::string &description)
-{
-    require(response.size() == expectedSize,
-            description + " : expected " + std::to_string(expectedSize) +
-                " bytes, received " + std::to_string(response.size()) + ".");
-
-    logInfo(description + " : " + std::to_string(response.size()) + " bytes.");
-}
-
-void expectEqual(const ByteVector &actual, const ByteVector &expected, const std::string &description)
-{
-    require(actual == expected, description + " : byte sequences differ.");
-
-    logPass(description);
-}
+static_assert(EV_CHARGING_FACTORY_AID != EV_CHARGING_TEST_AID, "The test application cannot use the factory application AID.");
 
 // ==============================================
-// Reader handling
+// Assertions
 // ==============================================
-
-std::shared_ptr<ReaderUnit>
-findReaderByName(const std::shared_ptr<ReaderProvider> &provider, const std::string &readerName)
-{
-    requireNonNull(provider, "PCSC reader provider is null.");
-
-    const auto readers = provider->getReaderList();
-
-    require(!readers.empty(), "No PCSC readers detected.");
-
-    for (const auto &reader : readers)
-    {
-        if (reader && reader->getName() == readerName)
-            return reader;
-    }
-
-    std::ostringstream availableReaders;
-
-    for (const auto &reader : readers)
-    {
-        if (reader)
-            availableReaders << "  - " << reader->getName() << '\n';
-    }
-
-    throw std::runtime_error("Required PCSC reader was not found.\nExpected : " +
-                             readerName + "\nAvailable readers :\n" + availableReaders.str());
-}
-
-std::shared_ptr<ReaderConfiguration> createReaderConfiguration()
-{
-    auto configuration = std::make_shared<ReaderConfiguration>();
-
-    auto *libraryManager = LibraryManager::getInstance();
-
-    requireNonNull(libraryManager, "LogicalAccess LibraryManager is unavailable.");
-
-    const auto provider = libraryManager->getReaderProvider(READER_PROVIDER);
-
-    requireNonNull(provider, "Unable to load the PCSC reader provider.");
-
-    const auto reader = findReaderByName(provider, DESFIRE_READER_NAME);
-
-    configuration->setReaderProvider(provider);
-    configuration->setReaderUnit(reader);
-
-    return configuration;
-}
-
-class ReaderConnectionGuard
-{
-  public:
-    explicit ReaderConnectionGuard(std::shared_ptr<ReaderUnit> reader)
-        : reader_(std::move(reader))
-    {
-    }
-
-    ~ReaderConnectionGuard()
-    {
-        if (!reader_)
-            return;
-
-        try
-        {
-            reader_->disconnect();
-        }
-        catch (...)
-        {
-            std::cerr << "[WARNING] Reader disconnect failed.\n";
-        }
-    }
-
-    ReaderConnectionGuard(const ReaderConnectionGuard &) = delete;
-    ReaderConnectionGuard &operator=(const ReaderConnectionGuard &) = delete;
-
-  private:
-    std::shared_ptr<ReaderUnit> reader_;
-};
-
-std::shared_ptr<Chip>
-waitForCard(const std::shared_ptr<ReaderConfiguration> &configuration)
-{
-    requireNonNull(configuration, "Reader configuration is null.");
-
-    const auto reader = configuration->getReaderUnit();
-
-    requireNonNull(reader, "Configured reader is null.");
-
-    logInfo("Reader name : " + reader->getName());
-    logInfo("Waiting " + std::to_string(CARD_INSERTION_TIMEOUT_MS / 1000U) + " seconds for card insertion...");
-
-    const auto startTime = std::time(nullptr);
-
-    if (startTime != static_cast<std::time_t>(-1))
-    {
-        char timeBuffer[26] = {};
-
-#if defined(_WIN32)
-        const bool success = ctime_s(timeBuffer, sizeof(timeBuffer), &startTime) == 0;
-#else
-        const bool success = ctime_r(&startTime, timeBuffer) != nullptr;
-#endif
-
-        if (success)
-            logInfo(std::string("Time start : ") + timeBuffer);
-    }
-
-    traceOperation("Connect to physical reader",
-                   [&reader]() { reader->connectToReader(); });
-
-    traceOperation("Wait for card insertion",
-                   [&reader]()
-                   {
-                       require(reader->waitInsertion(CARD_INSERTION_TIMEOUT_MS), "No card was inserted within the timeout.");
-                   });
-
-    traceOperation(
-        "Establish card communication", [&reader]()
-        { require(reader->connect(), "Card communication could not be established."); });
-
-    std::shared_ptr<Chip> chip;
-
-    traceOperation("Identify card type",
-                   [&reader, &chip]()
-                   {
-                       chip = reader->getSingleChip();
-
-                       requireNonNull(chip, "LogicalAccess could not identify the card.");
-                   });
-
-    logInfo("Identified card type : " + chip->getCardType());
-
-    return chip;
-}
-
-bool isDUOXCard(const std::shared_ptr<Chip> &chip)
-{
-    return chip && chip->getCardType() == "DUOX";
-}
 
 // ==============================================
 // Test keys
 // ==============================================
 
-std::shared_ptr<DESFireKey> createTestPICCKey()
-{
-    auto key = std::make_shared<DESFireKey>();
-
-    key->setKeyType(DF_KEY_AES);
-    key->fromString(TEST_PICC_MASTER_KEY_HEX);
-
-    return key;
-}
-
 std::shared_ptr<DESFireKey> createTestApplicationKey()
 {
-    auto key = std::make_shared<DESFireKey>();
-
-    key->setKeyType(DF_KEY_AES);
-    key->fromString(TEST_APPLICATION_AUTH_KEY_HEX);
-
-    return key;
+    return duoxtest::makeKey(TEST_APPLICATION_AUTH_KEY_HEX);
 }
 
 // ==============================================
@@ -482,92 +206,43 @@ ByteVector createTestPayload(std::size_t size)
 // DUOX test context
 // ==============================================
 
-struct DUOXTestContext
+duoxtest::DUOXCardConfiguration createCardConfiguration()
 {
-    std::shared_ptr<ReaderConfiguration> readerConfiguration;
-    std::shared_ptr<ReaderUnit> reader;
-    std::shared_ptr<Chip> chip;
+    duoxtest::DUOXCardConfiguration configuration;
+    configuration.preparationMode  = CARD_PREPARATION_MODE;
+    configuration.testApplications = {{"EV Charging test", EV_CHARGING_TEST_AID}};
+    return configuration;
+}
 
-    std::shared_ptr<DESFireCommands> desfireCommands;
-    std::shared_ptr<DUOXCommands> duoxCommands;
-    std::shared_ptr<DUOXISO7816Commands> iso7816Commands;
-
-    ByteVector cardUID;
-
-    bool connected = false;
-
-    void selectPICC()
+class DUOXTestContext : public duoxtest::DUOXTestCard
+{
+  public:
+    explicit DUOXTestContext(const std::shared_ptr<Chip> &chip)
+        : DUOXTestCard(chip, createCardConfiguration())
+        , desfireCommands(desfire())
+        , duoxCommands(duox())
+        , iso7816Commands(duoxISO7816())
     {
-        requireNonNull(duoxCommands, "DUOX commands unavailable.");
-
-        traceOperation("Select PICC master application", [this]() { duoxCommands->selectApplication(PICC_LEVEL_AID); });
-    }
-
-    void selectApplication(std::uint32_t aid)
-    {
-        requireNonNull(duoxCommands, "DUOX commands unavailable.");
-
-        traceOperation("Select application " + formatAid(aid), [this, aid]() { duoxCommands->selectApplication(aid); });
-    }
-
-    void authenticatePICC()
-    {
-        selectPICC();
-
-        traceOperation("Authenticate PICC using EV2 First", [this]()
-                       {
-                           duoxCommands->authenticateEV2First(PICC_MASTER_KEY_NO, createTestPICCKey());
-                       });
-
-        logPass("PICC EV2 First authentication successful.");
     }
 
     void authenticateApplication()
     {
-        selectApplication(EV_CHARGING_TEST_AID);
-
-        traceOperation("Authenticate application using EV2 First", [this]()
-                       {
-                           duoxCommands->authenticateEV2First(APP_MASTER_KEY_NO, createTestApplicationKey());
-                       });
-
-        logPass("Application EV2 First authentication successful.");
+        DUOXTestCard::authenticateApplication(EV_CHARGING_TEST_AID, APP_MASTER_KEY_NO, createTestApplicationKey());
     }
+
+    const std::shared_ptr<DESFireCommands> desfireCommands;
+    const std::shared_ptr<DUOXCommands> duoxCommands;
+    const std::shared_ptr<DUOXISO7816Commands> iso7816Commands;
+
+    ByteVector cardUID;
 };
 
-void initializeDUOXTestContext(DUOXTestContext &context)
+void printTestSafetyPolicy(const DUOXTestContext &context)
 {
-    printSection("DUOX TEST CONTEXT INITIALIZATION");
-
-    context.readerConfiguration = createReaderConfiguration();
-
-    requireNonNull(context.readerConfiguration, "Unable to create reader configuration.");
-
-    context.reader = context.readerConfiguration->getReaderUnit();
-
-    requireNonNull(context.reader, "Reader unit is unavailable.");
-
-    context.chip = waitForCard(context.readerConfiguration);
-
-    require(isDUOXCard(context.chip), "The detected card is not a DUOX card.");
-
-    logPass("DUOX card successfully detected.");
-
-    const auto commands = context.chip->getCommands();
-
-    requireNonNull(commands, "Card command interface is unavailable.");
-
-    context.desfireCommands = std::dynamic_pointer_cast<DESFireCommands>(commands);
-    context.duoxCommands = std::dynamic_pointer_cast<DUOXCommands>(commands);
-    context.iso7816Commands = std::dynamic_pointer_cast<DUOXISO7816Commands>(commands);
-
-    requireNonNull(context.desfireCommands, "DESFire commands unavailable.");
-    requireNonNull(context.duoxCommands, "DUOX commands unavailable.");
-    requireNonNull(context.iso7816Commands, "DUOX ISO7816 commands unavailable.");
-
-    context.connected = true;
-
-    logPass("All DUOX command interfaces initialized.");
+    context.printSafetyPolicy({{"Factory application", "READ / SIGN ONLY"},
+                               {"Existing test app", "NEVER OVERWRITTEN"},
+                               {"Application keys", "NEVER CHANGED"},
+                               {"Irreversible lock", RUN_IRREVERSIBLE_LOCK_TEST ? "ENABLED" : "DISABLED"}});
 }
 
 // ==============================================
@@ -576,23 +251,23 @@ void initializeDUOXTestContext(DUOXTestContext &context)
 
 ByteVector getCardUID(DUOXTestContext &context)
 {
-    printSection("AUTHENTICATED CARD UID RETRIEVAL");
+    log::section("AUTHENTICATED CARD UID RETRIEVAL");
 
     requireNonNull(context.duoxCommands, "DUOX command interface is unavailable.");
 
     // GetCardUID is performed at PICC level
-    context.authenticatePICC();
+    context.authenticatePicc();
 
     ByteVector uid;
 
-    traceOperation("Retrieve authenticated physical card UID",
+    log::traceOperation("Retrieve authenticated physical card UID",
                    [&context, &uid]() { uid = context.duoxCommands->getCardUID(); });
 
     require(uid.size() == 7U || uid.size() == 10U, "GetCardUID returned an unsupported UID length.");
 
-    logPass("Authenticated GetCardUID operation successful.");
+    log::pass("Authenticated GetCardUID operation successful.");
 
-    logInfo("Card UID : " + toHex(uid));
+    log::info("Card UID : " + toHex(uid));
 
     return uid;
 }
@@ -617,43 +292,17 @@ DESFireAccessRights createEVChargingFileAccessRights()
 // Application selection and discovery
 // ==============================================
 
-void selectPICCApplication(DUOXTestContext &context)
-{
-    traceOperation("Select PICC master application", [&context]()
-                   { context.desfireCommands->selectApplication(PICC_LEVEL_AID); });
-}
-
-void selectApplication(DUOXTestContext &context, std::uint32_t aid)
-{
-    traceOperation("Select application " + formatAid(aid), [&context, aid]()
-                   { context.desfireCommands->selectApplication(aid); });
-}
-
-std::vector<std::uint32_t> getApplicationIDs(DUOXTestContext &context)
-{
-    requireNonNull(context.desfireCommands, "DESFire command interface is unavailable.");
-
-    return context.desfireCommands->getApplicationIDs();
-}
-
-bool applicationExists(DUOXTestContext &context, std::uint32_t aid)
-{
-    const auto applicationIDs = getApplicationIDs(context);
-
-    return std::find(applicationIDs.begin(), applicationIDs.end(), aid) != applicationIDs.end();
-}
-
 bool factoryApplicationExists(DUOXTestContext &context)
 {
-    const bool exists = applicationExists(context, EV_CHARGING_FACTORY_AID);
+    const bool exists = context.applicationExists(EV_CHARGING_FACTORY_AID);
 
     if (exists)
     {
-        logPass("Factory EV Charging application found : " + formatAid(EV_CHARGING_FACTORY_AID));
+        log::pass("Factory EV Charging application found : " + formatAid(EV_CHARGING_FACTORY_AID));
     }
     else
     {
-        logSkip("Factory EV Charging application not found.");
+        log::skip("Factory EV Charging application not found.");
     }
 
     return exists;
@@ -661,15 +310,15 @@ bool factoryApplicationExists(DUOXTestContext &context)
 
 bool testApplicationExists(DUOXTestContext &context)
 {
-    const bool exists = applicationExists(context, EV_CHARGING_TEST_AID);
+    const bool exists = context.applicationExists(EV_CHARGING_TEST_AID);
 
     if (exists)
     {
-        logInfo("Dedicated test application already exists : " + formatAid(EV_CHARGING_TEST_AID));
+        log::info("Dedicated test application already exists : " + formatAid(EV_CHARGING_TEST_AID));
     }
     else
     {
-        logInfo("Dedicated test application does not exist : " + formatAid(EV_CHARGING_TEST_AID));
+        log::info("Dedicated test application does not exist : " + formatAid(EV_CHARGING_TEST_AID));
     }
 
     return exists;
@@ -685,7 +334,7 @@ ByteVector selectEVChargingApplication(DUOXTestContext &context, const ByteVecto
 
     ByteVector response;
 
-    traceOperation("ISO7816 SELECT FILE by DF name", [&context, &dfName, &response]()
+    log::traceOperation("ISO7816 SELECT FILE by DF name", [&context, &dfName, &response]()
                    { response = context.iso7816Commands->isoSelectFile(dfName); });
 
     return response;
@@ -693,92 +342,21 @@ ByteVector selectEVChargingApplication(DUOXTestContext &context, const ByteVecto
 
 void selectFactoryEVChargingApplication(DUOXTestContext &context)
 {
-    selectApplication(context, EV_CHARGING_FACTORY_AID);
+    context.selectApplication(EV_CHARGING_FACTORY_AID);
 
     selectEVChargingApplication(context, FACTORY_EV_CHARGING_DF_NAME);
 
-    logPass("Factory EV Charging application selected.");
+    log::pass("Factory EV Charging application selected.");
 }
 
 void selectTestEVChargingApplication(DUOXTestContext &context)
 {
     selectEVChargingApplication(context, TEST_EV_CHARGING_DF_NAME);
 
-    logPass("Test EV Charging application selected.");
+    log::pass("Test EV Charging application selected.");
 }
 
 // ==============================================
-// Card preparation
-// ==============================================
-
-void deleteTestApplication(DUOXTestContext &context)
-{
-    printSection("DELETE DEDICATED TEST APPLICATION");
-
-    if (!applicationExists(context, EV_CHARGING_TEST_AID))
-    {
-        logInfo("Test application already absent. Nothing to delete.");
-
-        return;
-    }
-
-    context.authenticatePICC();
-
-    traceOperation("Delete dedicated test application", [&context]()
-                   { context.desfireCommands->deleteApplication(EV_CHARGING_TEST_AID); });
-
-    require(!applicationExists(context, EV_CHARGING_TEST_AID), "Test application still exists after deletion.");
-
-    logPass("Dedicated test application deleted.");
-}
-
-// TODO Centralize erase() method in all test suites. This erase() can currently erase EV_CHARGING_FACTORY_AID
-// But a card can already lose information with other test suites.
-void eraseTestCard(DUOXTestContext &context)
-{
-    printSection("ERASE TEST CARD");
-    std::cout << "[WARNING] This operation will permanently remove ALL applications and files from the card.\n"
-              << "[WARNING] The PICC Master Key will NOT be modified.\n";
-
-    context.authenticatePICC();
-
-    logInfo("Erasing / formatting PICC...");
-
-    // IMPORTANT :
-    // Erase is a PICC-level destructive operation !
-    // Do not rely on the previous authentication/session remaining valid after the erase
-    context.desfireCommands->erase();
-
-    logPass("PICC erased successfully.");
-    logInfo("All applications and files were removed.");
-
-    const auto applications = context.desfireCommands->getApplicationIDs();
-
-    require(applications.empty(), "PICC erase completed but applications are still reported.");
-
-    logPass("Application list is empty after erase.");
-    logInfo("NV memory is now available for reuse.");
-    std::cout << "=============================================\n";
-}
-
-void prepareDUOXTestCard(DUOXTestContext &context)
-{
-    printSection("DUOX CARD PREPARATION");
-
-    switch (CARD_PREPARATION_MODE)
-    {
-    case DUOXCardPreparationMode::EraseCard: eraseTestCard(context); break;
-
-    case DUOXCardPreparationMode::DeleteTestApplication:
-        deleteTestApplication(context);
-        break;
-
-    default: throw std::runtime_error("Unsupported DUOX card preparation mode.");
-    }
-
-    logPass("Card preparation completed.");
-}
-
 // ==============================================
 // Application file configuration
 // ==============================================
@@ -787,7 +365,7 @@ void createCertificateFile(DUOXTestContext &context)
 {
     const DESFireAccessRights accessRights = createEVChargingFileAccessRights();
 
-    traceOperation("Create EV Charging certificate StandardDataFile",
+    log::traceOperation("Create EV Charging certificate StandardDataFile",
                    [&context, &accessRights]()
                    {
                        context.iso7816Commands->createStdDataFile(
@@ -800,7 +378,7 @@ void createAdditionalDataFile(DUOXTestContext &context)
 {
     const DESFireAccessRights accessRights = createEVChargingFileAccessRights();
 
-    traceOperation("Create EV Charging additional data StandardDataFile",
+    log::traceOperation("Create EV Charging additional data StandardDataFile",
                    [&context, &accessRights]()
                    {
                        context.iso7816Commands->createStdDataFile(
@@ -815,13 +393,13 @@ void createAdditionalDataFile(DUOXTestContext &context)
 
 void createTestApplication(DUOXTestContext &context)
 {
-    printSection("CREATE DEDICATED EV CHARGING TEST APPLICATION");
+    log::section("CREATE DEDICATED EV CHARGING TEST APPLICATION");
 
-    require(!applicationExists(context, EV_CHARGING_TEST_AID), "Refusing to overwrite an existing test application.");
+    require(!context.applicationExists(EV_CHARGING_TEST_AID), "Refusing to overwrite an existing test application.");
 
-    context.authenticatePICC();
+    context.authenticatePicc();
 
-    traceOperation("Create dedicated EV Charging application",
+    log::traceOperation("Create dedicated EV Charging application",
                    [&context]()
                    {
                        context.duoxCommands->createApplication(
@@ -832,11 +410,11 @@ void createTestApplication(DUOXTestContext &context)
                            false); // specificVCKeys
                    });
 
-    require(applicationExists(context, EV_CHARGING_TEST_AID), "Test application creation could not be verified.");
+    require(context.applicationExists(EV_CHARGING_TEST_AID), "Test application creation could not be verified.");
 
-    selectApplication(context, EV_CHARGING_TEST_AID);
+    context.selectApplication(EV_CHARGING_TEST_AID);
 
-    traceOperation("Authenticate with test application master key",
+    log::traceOperation("Authenticate with test application master key",
                    [&context]()
                    {
                        context.duoxCommands->authenticateEV2First(APP_MASTER_KEY_NO, createTestApplicationKey());
@@ -845,99 +423,10 @@ void createTestApplication(DUOXTestContext &context)
     createCertificateFile(context);
     createAdditionalDataFile(context);
 
-    logPass("Dedicated EV Charging test application provisioned.");
+    log::pass("Dedicated EV Charging test application provisioned.");
 
-    logInfo("Application AID : " + formatAid(EV_CHARGING_TEST_AID));
+    log::info("Application AID : " + formatAid(EV_CHARGING_TEST_AID));
 }
-
-// ==============================================
-// Application ownership and cleanup
-// ==============================================
-
-class TestApplicationGuard
-{
-  public:
-    explicit TestApplicationGuard(DUOXTestContext &context)
-        : context_(context)
-    {
-    }
-
-    TestApplicationGuard(const TestApplicationGuard &) = delete;
-
-    TestApplicationGuard &operator=(const TestApplicationGuard &) = delete;
-
-    void arm()
-    {
-        require(!armed_, "Test application cleanup guard is already armed.");
-
-        armed_ = true;
-
-        logInfo("Test application cleanup guard armed.");
-    }
-
-    bool armed() const
-    {
-        return armed_;
-    }
-
-    void cleanup()
-    {
-        if (!armed_)
-        {
-            logInfo("Cleanup skipped : this execution does not own the test application.");
-
-            return;
-        }
-
-        // EV Charging operations require an unauthenticated application session.
-        // Re-authentication is therefore mandatory before performing operations such as application deletion.
-        context_.authenticatePICC();
-
-        printSection("TEST APPLICATION CLEANUP");
-
-        if (!applicationExists(context_, EV_CHARGING_TEST_AID))
-        {
-            logInfo("Owned test application is already absent.");
-
-            armed_ = false;
-            return;
-        }
-
-        try
-        {
-            deleteTestApplication(context_);
-
-            armed_ = false;
-
-            logPass("Owned test application successfully removed.");
-        }
-        catch (const std::exception &exception)
-        {
-            logFailure("Test application cleanup", exception.what());
-
-            throw;
-        }
-    }
-
-    ~TestApplicationGuard()
-    {
-        if (!armed_)
-            return;
-
-        try
-        {
-            cleanup();
-        }
-        catch (...)
-        {
-            std::cerr << "[WARNING] Automatic test application cleanup failed. Manual cleanup may be required.\n";
-        }
-    }
-
-  private:
-    DUOXTestContext &context_;
-    bool armed_ = false;
-};
 
 // ==============================================
 // Test application discovery and file checks
@@ -947,23 +436,23 @@ bool testApplicationHasRequiredFiles(DUOXTestContext &context)
 {
     try
     {
-        selectApplication(context, EV_CHARGING_TEST_AID);
+        context.selectApplication(EV_CHARGING_TEST_AID);
 
         const auto files = context.desfireCommands->getFileIDs();
         const bool hasCertificateFile = std::find(files.begin(), files.end(), CERTIFICATE_FILE_NO) != files.end();
         const bool hasAdditionalDataFile = std::find(files.begin(), files.end(), ADDITIONAL_DATA_FILE_NO) != files.end();
 
         if (!hasCertificateFile)
-            logSkip("Existing test application has no certificate file.");
+            log::skip("Existing test application has no certificate file.");
 
         if (!hasAdditionalDataFile)
-            logSkip("Existing test application has no additional data file.");
+            log::skip("Existing test application has no additional data file.");
 
         return hasCertificateFile && hasAdditionalDataFile;
     }
-    catch (const std::exception &exception)
+    catch (const std::exception &exception) // NOSONAR - best-effort discovery : any failure means "files unavailable"
     {
-        logFailure("Test application file discovery", exception.what());
+        log::fail("Test application file discovery", exception.what());
 
         return false;
     }
@@ -975,21 +464,21 @@ bool testApplicationHasRequiredFiles(DUOXTestContext &context)
 
 void discoverFactoryApplication(DUOXTestContext &context)
 {
-    printSection("FACTORY EV CHARGING APPLICATION DISCOVERY");
+    log::section("FACTORY EV CHARGING APPLICATION DISCOVERY");
 
     if (!factoryApplicationExists(context))
     {
-        logSkip("Factory EV Charging tests cannot run.");
+        log::skip("Factory EV Charging tests cannot run.");
 
         return;
     }
 
-    selectApplication(context, EV_CHARGING_FACTORY_AID);
+    context.selectApplication(EV_CHARGING_FACTORY_AID);
     selectFactoryEVChargingApplication(context);
 
-    logPass("Factory EV Charging application discovered and selected successfully.");
+    log::pass("Factory EV Charging application discovered and selected successfully.");
 
-    logInfo("Factory application will remain untouched.");
+    log::info("Factory application will remain untouched.");
 }
 
 // ==============================================
@@ -998,13 +487,13 @@ void discoverFactoryApplication(DUOXTestContext &context)
 
 ByteVector readFactoryCertificate(DUOXTestContext &context)
 {
-    printSection("FACTORY CERTIFICATE RETRIEVAL");
+    log::section("FACTORY CERTIFICATE RETRIEVAL");
 
     selectFactoryEVChargingApplication(context);
 
     ByteVector certificate;
 
-    traceOperation("Read factory EV Charging certificate",
+    log::traceOperation("Read factory EV Charging certificate",
                    [&context, &certificate]()
                    {
                        certificate = context.duoxCommands->VDE_ReadData(duox_ev_charging::FileNo::Certificate);
@@ -1012,8 +501,8 @@ ByteVector readFactoryCertificate(DUOXTestContext &context)
 
     require(!certificate.empty(), "Factory certificate is empty.");
 
-    logInfo("Certificate size : " + std::to_string(certificate.size()) + " bytes.");
-    logInfo("Certificate data : " + toHex(certificate));
+    log::info("Certificate size : " + std::to_string(certificate.size()) + " bytes.");
+    log::info("Certificate data : " + toHex(certificate));
 
     return certificate;
 }
@@ -1024,18 +513,18 @@ ByteVector readFactoryCertificate(DUOXTestContext &context)
 
 void testCertificateSize(const ByteVector &certificate)
 {
-    printSection("CERTIFICATE SIZE VALIDATION");
+    log::section("CERTIFICATE SIZE VALIDATION");
 
     require(certificate.size() == CERTIFICATE_SIZE_UID7 || certificate.size() == CERTIFICATE_SIZE_UID10,
             "Unexpected EV Charging certificate size. Expected 193 or 199 bytes.");
 
     if (certificate.size() == CERTIFICATE_SIZE_UID7)
     {
-        logPass("Certificate has the expected 193 byte UID7 format.");
+        log::pass("Certificate has the expected 193 byte UID7 format.");
     }
     else
     {
-        logPass("Certificate has the expected 199 byte UID10 format.");
+        log::pass("Certificate has the expected 199 byte UID10 format.");
     }
 }
 
@@ -1045,15 +534,15 @@ void testCertificateSize(const ByteVector &certificate)
 
 EVChargingCertificate parseFactoryCertificate(const ByteVector &certificate)
 {
-    printSection("CERTIFICATE TLV PARSING");
+    log::section("CERTIFICATE TLV PARSING");
 
     EVChargingCertificate parsedCertificate;
 
-    traceOperation(
+    log::traceOperation(
         "Parse EV Charging certificate", [&certificate, &parsedCertificate]()
         { parsedCertificate = DUOXCrypto::VDE_ParseCertificate(certificate); });
 
-    logPass("Certificate successfully parsed.");
+    log::pass("Certificate successfully parsed.");
 
     return parsedCertificate;
 }
@@ -1064,12 +553,12 @@ EVChargingCertificate parseFactoryCertificate(const ByteVector &certificate)
 
 void printCertificateField(const std::string &name, const ByteVector &value)
 {
-    std::cout << "[CERTIFICATE] " << std::left << std::setw(24) << name << " : " << toHex(value) << std::endl;
+    log::taggedField("CERTIFICATE", name, toHex(value));
 }
 
 void printCertificateInformation(const EVChargingCertificate &certificate)
 {
-    printSection("CERTIFICATE INFORMATION");
+    log::section("CERTIFICATE INFORMATION");
 
     printCertificateField("UID", certificate.uid);
     printCertificateField("CA identifier", certificate.caId);
@@ -1078,19 +567,17 @@ void printCertificateInformation(const EVChargingCertificate &certificate)
     printCertificateField("Effective date", certificate.effectiveDate);
     printCertificateField("Expiration date", certificate.expirationDate);
 
-    std::cout << "[CERTIFICATE] " << std::left << std::setw(24) << "CA SD image number" << " : "
-              << static_cast<unsigned int>(certificate.caSecurityDomainImageNumber) << std::endl;
+    log::taggedField("CERTIFICATE", "CA SD image number", static_cast<unsigned int>(certificate.caSecurityDomainImageNumber));
 
     printCertificateField("Public key data", certificate.publicKeyData);
     printCertificateField("Public key", certificate.publicKey);
 
-    std::cout << "[CERTIFICATE] " << std::left << std::setw(24) << "Key parameter reference" << " : "
-              << static_cast<unsigned int>(certificate.keyParameterReference) << std::endl;
+    log::taggedField("CERTIFICATE", "Key parameter reference", static_cast<unsigned int>(certificate.keyParameterReference));
 
     printCertificateField("Signature", certificate.signature);
 
-    logInfo("Signed data size : " + std::to_string(certificate.signedData.size()) + " bytes.");
-    logInfo("Signed data : " + toHex(certificate.signedData));
+    log::info("Signed data size : " + std::to_string(certificate.signedData.size()) + " bytes.");
+    log::info("Signed data : " + toHex(certificate.signedData));
 }
 
 // ==============================================
@@ -1099,9 +586,9 @@ void printCertificateInformation(const EVChargingCertificate &certificate)
 
 void testCertificateStructure(const EVChargingCertificate &certificate)
 {
-    printSection("CERTIFICATE STRUCTURAL VALIDATION");
+    log::section("CERTIFICATE STRUCTURAL VALIDATION");
 
-    traceOperation("Validate certificate mandatory fields", [&certificate]()
+    log::traceOperation("Validate certificate mandatory fields", [&certificate]()
                    { DUOXCrypto::VDE_ValidateCertificate(certificate); });
 
     require(certificate.uid.size() == 7U || certificate.uid.size() == 10U, "Certificate UID has an unsupported size.");
@@ -1117,7 +604,7 @@ void testCertificateStructure(const EVChargingCertificate &certificate)
     require(!certificate.subjectIdentifier.empty(), "Certificate subject identifier is empty.");
     require(!certificate.keyUsage.empty(), "Certificate key usage is empty.");
 
-    logPass("Certificate structure and mandatory fields are valid.");
+    log::pass("Certificate structure and mandatory fields are valid.");
 }
 
 // ==============================================
@@ -1126,16 +613,16 @@ void testCertificateStructure(const EVChargingCertificate &certificate)
 
 void testCertificateUID(const EVChargingCertificate &certificate, const ByteVector &cardUID)
 {
-    printSection("CERTIFICATE UID BINDING");
+    log::section("CERTIFICATE UID BINDING");
 
-    traceOperation("Verify certificate UID against physical card UID",
+    log::traceOperation("Verify certificate UID against physical card UID",
                    [&certificate, &cardUID]()
                    {
                        require(DUOXCrypto::VDE_VerifyCertificateUID(certificate, cardUID),
                                "Certificate UID does not match the card UID.");
                    });
 
-    logPass("Certificate UID matches the physical card UID.");
+    log::pass("Certificate UID matches the physical card UID.");
 
     // Negative test : a modified UID must not match.
     ByteVector invalidUID = cardUID;
@@ -1145,7 +632,7 @@ void testCertificateUID(const EVChargingCertificate &certificate, const ByteVect
     require(!DUOXCrypto::VDE_VerifyCertificateUID(certificate, invalidUID),
             "Certificate UID verification accepted an incorrect UID.");
 
-    logPass("Negative UID verification correctly rejected a modified UID.");
+    log::pass("Negative UID verification correctly rejected a modified UID.");
 }
 
 // ==============================================
@@ -1154,10 +641,10 @@ void testCertificateUID(const EVChargingCertificate &certificate, const ByteVect
 
 void testCertificateValidityDates(const EVChargingCertificate &certificate)
 {
-    printSection("CERTIFICATE VALIDITY DATES");
+    log::section("CERTIFICATE VALIDITY DATES");
 
-    logInfo("Certificate effective date : " + toHex(certificate.effectiveDate));
-    logInfo("Certificate expiration date : " + toHex(certificate.expirationDate));
+    log::info("Certificate effective date : " + toHex(certificate.effectiveDate));
+    log::info("Certificate expiration date : " + toHex(certificate.expirationDate));
 
     // The caller must supply a trustworthy current date.
     // This test uses the system clock only as a diagnostic reference; it is not a trusted time source
@@ -1177,14 +664,14 @@ void testCertificateValidityDates(const EVChargingCertificate &certificate)
     const int month = currentTime.tm_mon + 1;
     const int day   = currentTime.tm_mday;
 
-    logInfo("System date : " + std::to_string(year) + "-" + std::to_string(month) + "-" + std::to_string(day));
+    log::info("System date : " + std::to_string(year) + "-" + std::to_string(month) + "-" + std::to_string(day));
 
     // Date is the date representation used by the DUOX certificate validator in this codebase
     const EVChargingDate currentDate{static_cast<std::uint16_t>(year),
                                      static_cast<std::uint8_t>(month),
                                      static_cast<std::uint8_t>(day)};
 
-    traceOperation("Verify certificate validity period",
+    log::traceOperation("Verify certificate validity period",
                    [&certificate, &currentDate]()
                    {
                        require(
@@ -1192,7 +679,7 @@ void testCertificateValidityDates(const EVChargingCertificate &certificate)
                            "Certificate is not currently valid.");
                    });
 
-    logPass("Certificate is within its validity period.");
+    log::pass("Certificate is within its validity period.");
 }
 
 // ==============================================
@@ -1201,21 +688,21 @@ void testCertificateValidityDates(const EVChargingCertificate &certificate)
 
 void testCertificateAuthenticity(const ByteVector &rawCertificate, const EVChargingCertificate &certificate)
 {
-    printSection("CERTIFICATE AUTHENTICITY");
+    log::section("CERTIFICATE AUTHENTICITY");
 
     if (TRUSTED_CA_PUBLIC_KEY.empty())
     {
-        logSkip("No trusted CA public key configured. Certificate authenticity cannot be established.");
+        log::skip("No trusted CA public key configured. Certificate authenticity cannot be established.");
 
         return;
     }
 
     expectResponseSize(TRUSTED_CA_PUBLIC_KEY, EV_CHARGING_PUBLIC_KEY_SIZE, "Trusted CA public key");
 
-    traceOperation("Validate trusted CA public key",
+    log::traceOperation("Validate trusted CA public key",
                    []() { DUOXCrypto::VDE_ValidatePublicKey(TRUSTED_CA_PUBLIC_KEY); });
 
-    traceOperation(
+    log::traceOperation(
         "Verify factory certificate signature",
         [&certificate]()
         {
@@ -1223,17 +710,17 @@ void testCertificateAuthenticity(const ByteVector &rawCertificate, const EVCharg
                     "Certificate signature verification failed.");
         });
 
-    logPass("Factory certificate signature verified.");
+    log::pass("Factory certificate signature verified.");
 
     // Verify the overload accepting the original raw certificate
-    traceOperation("Verify raw factory certificate",
+    log::traceOperation("Verify raw factory certificate",
                    [&rawCertificate]()
                    {
                        require(DUOXCrypto::VDE_VerifyCertificate(rawCertificate, TRUSTED_CA_PUBLIC_KEY),
                                "Raw certificate signature verification failed.");
                    });
 
-    logPass("Raw certificate verification succeeded.");
+    log::pass("Raw certificate verification succeeded.");
 }
 
 // ==============================================
@@ -1242,25 +729,25 @@ void testCertificateAuthenticity(const ByteVector &rawCertificate, const EVCharg
 
 ByteVector readFactoryAdditionalData(DUOXTestContext &context)
 {
-    printSection("FACTORY ADDITIONAL DATA RETRIEVAL");
+    log::section("FACTORY ADDITIONAL DATA RETRIEVAL");
 
     selectFactoryEVChargingApplication(context);
 
     ByteVector additionalData;
 
-    traceOperation("Read factory additional data file",
+    log::traceOperation("Read factory additional data file",
                    [&context, &additionalData]()
                    {
                        additionalData = context.duoxCommands->VDE_ReadData(
                            duox_ev_charging::FileNo::AdditionalData);
                    });
 
-    logInfo("Additional data size : " + std::to_string(additionalData.size()) + " bytes.");
-    logInfo("Additional data : " + toHex(additionalData));
+    log::info("Additional data size : " + std::to_string(additionalData.size()) + " bytes.");
+    log::info("Additional data : " + toHex(additionalData));
 
     require(additionalData.size() <= ADDITIONAL_DATA_FILE_SIZE, "Factory additional data exceeds supported file capacity.");
 
-    logPass("Factory additional data retrieved successfully.");
+    log::pass("Factory additional data retrieved successfully.");
 
     return additionalData;
 }
@@ -1271,14 +758,14 @@ ByteVector readFactoryAdditionalData(DUOXTestContext &context)
 
 void testChallengeValidation()
 {
-    printSection("EV CHARGING CHALLENGE VALIDATION");
+    log::section("EV CHARGING CHALLENGE VALIDATION");
 
     const ByteVector validChallenge = generateChallenge();
 
-    traceOperation("Validate 32 byte challenge", [&validChallenge]()
+    log::traceOperation("Validate 32 byte challenge", [&validChallenge]()
                    { DUOXCrypto::VDE_ValidateChallenge(validChallenge); });
 
-    logPass("Valid challenge accepted.");
+    log::pass("Valid challenge accepted.");
 
     const ByteVector emptyChallenge;
 
@@ -1302,14 +789,14 @@ void testChallengeValidation()
 
 void testSignatureValidation()
 {
-    printSection("EV CHARGING SIGNATURE VALIDATION");
+    log::section("EV CHARGING SIGNATURE VALIDATION");
 
     ByteVector validSignature(EV_CHARGING_SIGNATURE_SIZE, 0x01U);
 
-    traceOperation("Validate 64 byte raw signature representation", [&validSignature]()
+    log::traceOperation("Validate 64 byte raw signature representation", [&validSignature]()
                    { DUOXCrypto::VDE_ValidateSignature(validSignature); });
 
-    logPass("Correctly sized raw signature accepted.");
+    log::pass("Correctly sized raw signature accepted.");
 
     ByteVector shortSignature(EV_CHARGING_SIGNATURE_SIZE - 1U, 0x01U);
 
@@ -1328,12 +815,12 @@ void testSignatureValidation()
 
 void testPublicKeyValidation(const ByteVector &publicKey)
 {
-    printSection("BRAINPOOLP256R1 PUBLIC KEY VALIDATION");
+    log::section("BRAINPOOLP256R1 PUBLIC KEY VALIDATION");
 
-    traceOperation("Validate certificate BrainpoolP256r1 public key", [&publicKey]()
+    log::traceOperation("Validate certificate BrainpoolP256r1 public key", [&publicKey]()
                    { DUOXCrypto::VDE_ValidatePublicKey(publicKey); });
 
-    logPass("Certificate public key representation is valid.");
+    log::pass("Certificate public key representation is valid.");
 
     ByteVector emptyKey;
 
@@ -1357,21 +844,21 @@ void testPublicKeyValidation(const ByteVector &publicKey)
 
 ByteVector signFactoryChallenge(DUOXTestContext &context, const ByteVector &challenge)
 {
-    printSection("FACTORY EV CHARGING ECDSA SIGNING");
+    log::section("FACTORY EV CHARGING ECDSA SIGNING");
 
     selectFactoryEVChargingApplication(context);
 
     ByteVector signature;
 
-    traceOperation("Generate factory EV Charging ECDSA signature", [&context, &challenge, &signature]()
+    log::traceOperation("Generate factory EV Charging ECDSA signature", [&context, &challenge, &signature]()
                    { signature = context.duoxCommands->VDE_ECDSASign(challenge); });
 
     expectResponseSize(signature, EV_CHARGING_SIGNATURE_SIZE, "Factory ECDSA signature");
 
-    traceOperation("Validate generated ECDSA signature", [&signature]()
+    log::traceOperation("Validate generated ECDSA signature", [&signature]()
                    { DUOXCrypto::VDE_ValidateSignature(signature); });
 
-    logPass("Factory generated a valid-length raw ECDSA signature.");
+    log::pass("Factory generated a valid-length raw ECDSA signature.");
 
     return signature;
 }
@@ -1382,55 +869,56 @@ ByteVector signFactoryChallenge(DUOXTestContext &context, const ByteVector &chal
 
 void testFactoryECDSAVerification(const ByteVector &publicKey, const ByteVector &challenge, const ByteVector &signature)
 {
-    printSection("FACTORY ECDSA SIGNATURE VERIFICATION");
+    log::section("FACTORY ECDSA SIGNATURE VERIFICATION");
 
-    traceOperation("Verify factory ECDSA signature",
+    log::traceOperation("Verify factory ECDSA signature",
                    [&publicKey, &challenge, &signature]()
                    {
                        require(DUOXCrypto::VDE_ECDSAVerify(publicKey, challenge, signature),
                            "Factory ECDSA signature verification failed.");
                    });
 
-    logPass("Factory ECDSA signature verified successfully.");
+    log::pass("Factory ECDSA signature verified successfully.");
 
     // Negative test : changing the challenge must invalidate the signature
     ByteVector modifiedChallenge = challenge;
 
     modifiedChallenge.front() ^= 0x01U;
 
-    traceOperation("Reject signature against modified challenge", [&publicKey, &modifiedChallenge, &signature]()
+    log::traceOperation("Reject signature against modified challenge", [&publicKey, &modifiedChallenge, &signature]()
         {
             require(!DUOXCrypto::VDE_ECDSAVerify(publicKey, modifiedChallenge, signature),
                     "ECDSA signature unexpectedly verified against a modified challenge.");
         });
 
-    logPass("Modified challenge correctly rejected.");
+    log::pass("Modified challenge correctly rejected.");
 
     // Negative test : changing the signature must invalidate it
     ByteVector modifiedSignature = signature;
 
     modifiedSignature.back() ^= 0x01U;
 
-    traceOperation("Reject modified ECDSA signature", [&publicKey, &challenge, &modifiedSignature]()
+    log::traceOperation("Reject modified ECDSA signature", [&publicKey, &challenge, &modifiedSignature]()
         {
             require(!DUOXCrypto::VDE_ECDSAVerify(publicKey, challenge, modifiedSignature),
                     "Modified ECDSA signature was accepted.");
         });
 
-    logPass("Modified signature correctly rejected.");
+    log::pass("Modified signature correctly rejected.");
 }
 
 // ==============================================
 // Complete factory EV Charging test sequence
 // ==============================================
 
+/** \brief Read-only tests of the factory EV Charging application : no write operation is ever sent to it. */
 void runFactoryEVChargingTests(DUOXTestContext &context)
 {
-    printSection("FACTORY EV CHARGING TEST SUITE");
+    log::section("FACTORY EV CHARGING TEST SUITE");
 
     if (!factoryApplicationExists(context))
     {
-        logSkip("Factory EV Charging application unavailable. Skipping factory tests.");
+        log::skip("Factory EV Charging application unavailable. Skipping factory tests.");
         return;
     }
 
@@ -1497,30 +985,35 @@ void runFactoryEVChargingTests(DUOXTestContext &context)
 
     testFactoryECDSAVerification(certificate.publicKey, challenge, signature);
 
-    logPass("Factory EV Charging test suite completed.");
+    log::pass("Factory EV Charging test suite completed.");
 }
 
 // ==============================================
 // Dedicated test application preparation
 // ==============================================
 
-bool prepareTestApplication(DUOXTestContext &context, TestApplicationGuard &applicationGuard)
+/**
+ * \brief Creates the test application, or reuses an existing one that has the required files (never modified nor deleted).
+ *
+ * \return false when the test application cannot be used : the dependent tests are then skipped.
+ */
+bool prepareTestApplication(DUOXTestContext &context, duoxtest::TestApplicationCleanup &applicationGuard)
 {
-    printSection("DEDICATED TEST APPLICATION PREPARATION");
+    log::section("DEDICATED TEST APPLICATION PREPARATION");
 
     if (testApplicationExists(context))
     {
-        logInfo("Existing test application detected.");
+        log::info("Existing test application detected.");
 
         if (!testApplicationHasRequiredFiles(context))
         {
-            logSkip("Existing test application does not contain all required files.");
-            logSkip("Existing application will NOT be deleted or modified automatically.");
+            log::skip("Existing test application does not contain all required files.");
+            log::skip("Existing application will NOT be deleted or modified automatically.");
 
             return false;
         }
 
-        logPass("Existing test application has the required files.");
+        log::pass("Existing test application has the required files.");
 
         return false;
     }
@@ -1530,7 +1023,7 @@ bool prepareTestApplication(DUOXTestContext &context, TestApplicationGuard &appl
 
     applicationGuard.arm();
 
-    logPass("Test application ownership successfully registered.");
+    log::pass("Test application ownership successfully registered.");
 
     return true;
 }
@@ -1543,14 +1036,14 @@ void selectAndAuthenticateTestApplication(DUOXTestContext &context)
 {
     context.authenticateApplication();
 
-    logPass("Test application selected and authenticated.");
+    log::pass("Test application selected and authenticated.");
 }
 
 void authenticateTestApplication(DUOXTestContext &context)
 {
     context.authenticateApplication();
 
-    logPass("Test application authentication successful.");
+    log::pass("Test application authentication successful.");
 }
 
 void unauthenticateTestApplication(DUOXTestContext &context)
@@ -1561,7 +1054,7 @@ void unauthenticateTestApplication(DUOXTestContext &context)
     // Selecting the test application without authenticating leaves the card in an unauthenticated application session
     context.duoxCommands->selectApplication(EV_CHARGING_TEST_AID);
 
-    logPass("Test application selected without authentication.");
+    log::pass("Test application selected without authentication.");
 }
 
 // ==============================================
@@ -1570,13 +1063,13 @@ void unauthenticateTestApplication(DUOXTestContext &context)
 
 void provisionTestApplicationECC(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION ECC PROVISIONING");
+    log::section("TEST APPLICATION ECC PROVISIONING");
 
     selectAndAuthenticateTestApplication(context);
 
     ByteVector generatedPublicKey;
 
-    traceOperation("Generate BrainpoolP256r1 ECC private key",
+    log::traceOperation("Generate BrainpoolP256r1 ECC private key",
                    [&context, &generatedPublicKey]()
                    {
                        generatedPublicKey = context.duoxCommands->manageKeyPair(
@@ -1587,9 +1080,9 @@ void provisionTestApplicationECC(DUOXTestContext &context)
 
     DUOXCrypto::VDE_ValidatePublicKey(generatedPublicKey);
 
-    logPass("ECC key pair generation command completed.");
+    log::pass("ECC key pair generation command completed.");
 
-    logInfo("Generated public key : " + toHex(generatedPublicKey));
+    log::info("Generated public key : " + toHex(generatedPublicKey));
 
     // ------------------------------------------
     // EV Charging configuration
@@ -1599,7 +1092,7 @@ void provisionTestApplicationECC(DUOXTestContext &context)
     // EV Charging configuration: Secure Messaging
     // ------------------------------------------
 
-    traceOperation("Enable EV Charging functionality",
+    log::traceOperation("Enable EV Charging functionality",
                    [&context]()
                    {
                        duox::configuration::secure_messaging::Configuration smConfig;
@@ -1616,7 +1109,7 @@ void provisionTestApplicationECC(DUOXTestContext &context)
     // EV Charging configuration: Crypto API
     // ------------------------------------------
 
-    traceOperation("Enable unrestricted EV Charging ECDSA signing access",
+    log::traceOperation("Enable unrestricted EV Charging ECDSA signing access",
                    [&context]()
                    {
                        duox::configuration::crypto_api::Configuration cryptoConfig;
@@ -1631,10 +1124,10 @@ void provisionTestApplicationECC(DUOXTestContext &context)
                        context.duoxCommands->setConfiguration(payload, false);
                    });
 
-    logPass("EV Charging Secure Messaging configuration completed.");
-    logPass("EV Charging Crypto API configuration completed.");
+    log::pass("EV Charging Secure Messaging configuration completed.");
+    log::pass("EV Charging Crypto API configuration completed.");
 
-    logPass("ECC provisioning and EV Charging configuration completed.");
+    log::pass("ECC provisioning and EV Charging configuration completed.");
 }
 
 // ==============================================
@@ -1643,19 +1136,19 @@ void provisionTestApplicationECC(DUOXTestContext &context)
 
 ByteVector readTestApplicationCertificate(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION CERTIFICATE RETRIEVAL");
+    log::section("TEST APPLICATION CERTIFICATE RETRIEVAL");
 
     unauthenticateTestApplication(context);
 
     ByteVector certificate;
 
-    traceOperation("Read test application certificate",
+    log::traceOperation("Read test application certificate",
                    [&context, &certificate]()
                    {
                        certificate = context.duoxCommands->VDE_ReadData(duox_ev_charging::FileNo::Certificate);
                    });
 
-    logInfo("Test certificate size : " + std::to_string(certificate.size()));
+    log::info("Test certificate size : " + std::to_string(certificate.size()));
 
     return certificate;
 }
@@ -1666,19 +1159,19 @@ ByteVector readTestApplicationCertificate(DUOXTestContext &context)
 
 ByteVector readTestApplicationAdditionalData(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION ADDITIONAL DATA RETRIEVAL");
+    log::section("TEST APPLICATION ADDITIONAL DATA RETRIEVAL");
 
     unauthenticateTestApplication(context);
 
     ByteVector data;
 
-    traceOperation("Read test application additional data file",
+    log::traceOperation("Read test application additional data file",
                    [&context, &data]()
                    {
                        data = context.duoxCommands->VDE_ReadData(duox_ev_charging::FileNo::AdditionalData);
                    });
 
-    logInfo("Test additional data size : " + std::to_string(data.size()));
+    log::info("Test additional data size : " + std::to_string(data.size()));
 
     return data;
 }
@@ -1689,13 +1182,13 @@ ByteVector readTestApplicationAdditionalData(DUOXTestContext &context)
 
 ByteVector signTestApplicationChallenge(DUOXTestContext &context, const ByteVector &challenge)
 {
-    printSection("TEST APPLICATION ECDSA SIGNING");
+    log::section("TEST APPLICATION ECDSA SIGNING");
 
     unauthenticateTestApplication(context);
 
     ByteVector signature;
 
-    traceOperation("Generate test application ECDSA signature",
+    log::traceOperation("Generate test application ECDSA signature",
                    [&context, &challenge, &signature]()
                    { signature = context.duoxCommands->VDE_ECDSASign(challenge); });
 
@@ -1703,7 +1196,7 @@ ByteVector signTestApplicationChallenge(DUOXTestContext &context, const ByteVect
 
     DUOXCrypto::VDE_ValidateSignature(signature);
 
-    logPass("Test application generated a 64 byte ECDSA signature.");
+    log::pass("Test application generated a 64 byte ECDSA signature.");
 
     return signature;
 }
@@ -1714,7 +1207,7 @@ ByteVector signTestApplicationChallenge(DUOXTestContext &context, const ByteVect
 
 void testAdditionalDataWriting(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION ADDITIONAL DATA WRITING");
+    log::section("TEST APPLICATION ADDITIONAL DATA WRITING");
 
     require(TEST_APPLICATION_VDE_CONFIGURED, "Test application EV Charging configuration is disabled.");
 
@@ -1722,13 +1215,13 @@ void testAdditionalDataWriting(DUOXTestContext &context)
 
     const ByteVector payload = createTestPayload(128U);
 
-    logInfo("Payload size : " + std::to_string(payload.size()));
-    logInfo("Payload : " + toHex(payload));
+    log::info("Payload size : " + std::to_string(payload.size()));
+    log::info("Payload : " + toHex(payload));
 
-    traceOperation("Write additional data payload", [&context, &payload]()
+    log::traceOperation("Write additional data payload", [&context, &payload]()
                    { context.duoxCommands->VDE_WriteData(payload); });
 
-    logPass("Additional data write operation completed.");
+    log::pass("Additional data write operation completed.");
 
     // Read-after-write verification
     const ByteVector readBack = readTestApplicationAdditionalData(context);
@@ -1739,7 +1232,7 @@ void testAdditionalDataWriting(DUOXTestContext &context)
     require(std::equal(payload.begin(), payload.end(), readBack.begin()),
             "Read-back data does not match the written payload.");
 
-    logPass("Additional data read-after-write verification succeeded.");
+    log::pass("Additional data read-after-write verification succeeded.");
 }
 
 // ==============================================
@@ -1748,25 +1241,25 @@ void testAdditionalDataWriting(DUOXTestContext &context)
 
 void testAdditionalDataLocking(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION ADDITIONAL DATA LOCKING");
+    log::section("TEST APPLICATION ADDITIONAL DATA LOCKING");
 
     if (!RUN_IRREVERSIBLE_LOCK_TEST)
     {
-        logSkip("Irreversible lock test disabled.");
+        log::skip("Irreversible lock test disabled.");
 
         return;
     }
 
     require(TEST_APPLICATION_VDE_CONFIGURED, "Cannot lock an unconfigured test application.");
 
-    logInfo("WARNING : The following operation is irreversible.");
-    logInfo("Further writes to the additional data file may be permanently prevented.");
+    log::info("WARNING : The following operation is irreversible.");
+    log::info("Further writes to the additional data file may be permanently prevented.");
 
     unauthenticateTestApplication(context);
 
-    traceOperation("Lock test application additional data file", [&context]() { context.duoxCommands->VDE_LockData(); });
+    log::traceOperation("Lock test application additional data file", [&context]() { context.duoxCommands->VDE_LockData(); });
 
-    logPass("Additional data lock command completed.");
+    log::pass("Additional data lock command completed.");
 
     // Verify that a subsequent write is rejected
     const ByteVector rejectedPayload = createTestPayload(16U);
@@ -1777,16 +1270,16 @@ void testAdditionalDataLocking(DUOXTestContext &context)
     {
         context.duoxCommands->VDE_WriteData(rejectedPayload);
     }
-    catch (const std::exception &exception)
+    catch (const LibLogicalAccessException &exception) // CardException : status word returned by the card
     {
         writeRejected = true;
 
-        logInfo("Write after lock rejected : " + std::string(exception.what()));
+        log::info("Write after lock rejected : " + std::string(exception.what()));
     }
 
     require(writeRejected, "Card accepted a write after the file was locked.");
 
-    logPass("Write after lock correctly rejected.");
+    log::pass("Write after lock correctly rejected.");
 }
 
 // ==============================================
@@ -1795,33 +1288,34 @@ void testAdditionalDataLocking(DUOXTestContext &context)
 
 void runTestApplicationReadOnlyTests(DUOXTestContext &context)
 {
-    printSection("TEST APPLICATION READ-ONLY TESTS");
+    log::section("TEST APPLICATION READ-ONLY TESTS");
 
     const ByteVector certificate = readTestApplicationCertificate(context);
 
-    logInfo("Certificate currently contains " + std::to_string(certificate.size()) + " bytes.");
+    log::info("Certificate currently contains " + std::to_string(certificate.size()) + " bytes.");
 
     const ByteVector additionalData = readTestApplicationAdditionalData(context);
 
-    logInfo("Additional data file currently contains " + std::to_string(additionalData.size()) + " bytes.");
+    log::info("Additional data file currently contains " + std::to_string(additionalData.size()) + " bytes.");
 
-    logPass("Test application read-only operations completed.");
+    log::pass("Test application read-only operations completed.");
 }
 
 // ==============================================
 // Complete test application test sequence
 // ==============================================
 
-void runTestApplicationTests(DUOXTestContext &context, TestApplicationGuard &applicationGuard)
+/** \brief Provisioning, VDE read / sign / write and optional irreversible lock tests on the test application. */
+void runTestApplicationTests(DUOXTestContext &context, duoxtest::TestApplicationCleanup &applicationGuard)
 {
-    printSection("DEDICATED TEST APPLICATION TEST SUITE");
+    log::section("DEDICATED TEST APPLICATION TEST SUITE");
 
     const bool newlyCreated = prepareTestApplication(context, applicationGuard);
 
     if (!newlyCreated && !applicationGuard.armed())
     {
-        logSkip("Test application was not created by this execution.");
-        logSkip("No provisioning, writing or locking will be performed.");
+        log::skip("Test application was not created by this execution.");
+        log::skip("No provisioning, writing or locking will be performed.");
 
         runTestApplicationReadOnlyTests(context);
 
@@ -1855,157 +1349,89 @@ void runTestApplicationTests(DUOXTestContext &context, TestApplicationGuard &app
 }
 
 // ==============================================
-// Test execution summary
-// ==============================================
-
-struct TestExecutionSummary
-{
-    unsigned int successfulSuites = 0U;
-    unsigned int skippedSuites    = 0U;
-    unsigned int failedSuites     = 0U;
-};
-
-void skipTestSuite(TestExecutionSummary &summary, const std::string &name, const std::string &reason)
-{
-    ++summary.skippedSuites;
-    logSkip(name + " : " + reason);
-}
-
-template <typename Function>
-void executeTestSuite(TestExecutionSummary &summary, const std::string &name, Function &&function)
-{
-    try
-    {
-        traceOperation(name, std::forward<Function>(function));
-
-        ++summary.successfulSuites;
-    }
-    catch (const std::exception &exception)
-    {
-        ++summary.failedSuites;
-
-        logFailure(name, exception.what());
-
-        throw;
-    }
-}
-
-void printExecutionSummary(const TestExecutionSummary &summary)
-{
-    printSection("EV CHARGING TEST EXECUTION SUMMARY");
-
-    std::cout << "Successful suites : " << summary.successfulSuites << '\n';
-    std::cout << "Skipped suites    : " << summary.skippedSuites << '\n';
-    std::cout << "Failed suites     : " << summary.failedSuites << '\n';
-
-    std::cout << std::endl;
-}
-
 // ==============================================
 // Complete DUOX EV Charging execution
 // ==============================================
 
-int runDUOXEVChargingTests()
+/** \brief Runs the factory (read-only) and dedicated test application EV Charging suites. */
+int runDUOXEVChargingTests(DUOXTestContext &context)
 {
-    TestExecutionSummary summary;
+    printTestSafetyPolicy(context);
 
-    DUOXTestContext context;
+    // Launch cleanup : the factory application is never erased (protected application)
+    context.prepare();
 
-    initializeDUOXTestContext(context);
+    // Owns the test application only when this execution creates it (armed by prepareTestApplication)
+    duoxtest::TestApplicationCleanup applicationGuard(context, {EV_CHARGING_TEST_AID}, false);
 
-    ReaderConnectionGuard readerGuard(context.reader);
+    TestSuite suite("DUOX EV CHARGING");
 
-    // Retrieve card UID before application operations
-    executeTestSuite(summary, "Read physical card UID",
-                     [&context]() { context.cardUID = getCardUID(context); });
+    // Tests share the card session state
+    suite.setStopOnFirstFailure(true);
 
-    // ------------------------------------------
-    // Card preparation
-    // ------------------------------------------
-
-    executeTestSuite(summary, "Prepare DUOX test card",
-                     [&context]() { prepareDUOXTestCard(context); });
-
-    // ------------------------------------------
-    // Factory application tests
-    // ------------------------------------------
-
-    if (factoryApplicationExists(context))
+    TestHooks hooks;
+    hooks.afterAll = [&applicationGuard]()
     {
-        executeTestSuite(summary, "Factory EV Charging application tests",
-                         [&context]() { runFactoryEVChargingTests(context); });
-    }
-    else
-    {
-        skipTestSuite(summary, "Factory EV Charging tests", "Factory application does not exist.");
-    }
-
-    // ------------------------------------------
-    // Dedicated test application tests
-    // ------------------------------------------
-
-    TestApplicationGuard applicationGuard(context);
-
-    try
-    {
-        executeTestSuite(summary, "Dedicated EV Charging test application tests", [&context, &applicationGuard]()
-                         { runTestApplicationTests(context, applicationGuard); });
-
+        // When disabled, the guard destructor still deletes an application created by this execution
         if (DELETE_TEST_APPLICATION_AFTER_TESTS)
             applicationGuard.cleanup();
-    }
-    catch (...)
-    {
-        // The guard retains ownership and attempts cleanup during stack unwinding
-        throw;
-    }
+    };
+    suite.setHooks(hooks);
 
-    printExecutionSummary(summary);
+    suite.add("Read physical card UID", [&context]() { context.cardUID = getCardUID(context); });
 
-    return summary.failedSuites == 0U ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (context.applicationExists(EV_CHARGING_FACTORY_AID))
+        suite.add("Factory EV Charging application tests", [&context]() { runFactoryEVChargingTests(context); });
+    else
+        suite.addSkipped("Factory EV Charging application tests", "factory application does not exist");
+
+    suite.add("Dedicated EV Charging test application tests",
+              [&context, &applicationGuard]() { runTestApplicationTests(context, applicationGuard); });
+
+    return suite.run();
 }
+
+} // anonymous namespace
 
 // ==============================================
 // Main
 // ==============================================
 
-} // anonymous namespace
-
 int main()
 {
+    log::banner("LIBLOGICALACCESS DUOX EV CHARGING TEST SUITE");
+
     try
     {
-        printSection("LIBLOGICALACCESS DUOX EV CHARGING TEST SUITE");
+        log::field("Test application", formatAid(EV_CHARGING_TEST_AID));
+        log::field("Factory application", formatAid(EV_CHARGING_FACTORY_AID));
+        log::field("Preparation mode",
+                   CARD_PREPARATION_MODE == duoxtest::CardPreparationMode::EraseCard ? "EraseCard" : "DeleteTestApplications");
+        log::field("Irreversible locking", RUN_IRREVERSIBLE_LOCK_TEST);
 
-        logInfo("Dedicated test application AID : " + formatAid(EV_CHARGING_TEST_AID));
-        logInfo("Factory EV Charging application AID : " + formatAid(EV_CHARGING_FACTORY_AID));
-        logInfo("Card preparation mode : DeleteTestApplication");
-        logInfo("SetConfiguration enabled : true");
-        logInfo("Irreversible locking enabled : " + std::string(RUN_IRREVERSIBLE_LOCK_TEST ? "true" : "false"));
+        CardSession session(cardReaderName());
+        session.waitForCard();
 
-        const int result = runDUOXEVChargingTests();
-
-        if (result == EXIT_SUCCESS)
+        if (!duoxtest::isDUOXCard(session.chip()))
         {
-            logPass("DUOX EV Charging test suite completed successfully.");
-        }
-        else
-        {
-            logFailure("DUOX EV Charging test suite", "One or more test suites failed.");
+            log::info("Card is not a DUOX card. Nothing will be modified.");
+            return EXIT_SUCCESS;
         }
 
-        return result;
+        log::ok("DUOX card successfully detected.");
+
+        DUOXTestContext context(session.chip());
+
+        return runDUOXEVChargingTests(context);
     }
-    catch (const std::exception &exception)
+    catch (const std::exception &exception) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        logFailure("DUOX EV Charging test suite", exception.what());
-
+        log::error(std::string("FATAL : ") + exception.what());
         return EXIT_FAILURE;
     }
-    catch (...)
+    catch (...) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        logFailure("DUOX EV Charging test suite", "Unknown fatal exception.");
-
+        log::error("FATAL : unknown exception.");
         return EXIT_FAILURE;
     }
 }

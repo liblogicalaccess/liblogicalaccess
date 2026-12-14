@@ -90,10 +90,7 @@ bool removeIso7816Padding(ByteVector &plaintext)
 // Result
 // ----------------------------------------
 
-NedapFCIDecryptionResult::NedapFCIDecryptionResult()
-    : status(NedapFCIDecryptionStatus::InvalidArgument)
-{
-}
+NedapFCIDecryptionResult::NedapFCIDecryptionResult() = default;
 
 bool NedapFCIDecryptionResult::success() const noexcept
 {
@@ -133,7 +130,7 @@ NedapGoogleFCIDecryptor::decrypt(const ByteVector &encryptedFci, const NedapAes1
     {
         calculatedMac = openssl::CMACCrypto::cmac(key, "aes", authenticationData);
     }
-    catch (const std::exception &)
+    catch (const std::exception &) // NOSONAR - status-returning API : any crypto backend failure maps to a status
     {
         return makeFailure(NedapFCIDecryptionStatus::CryptographicOperationFailed,
             "AES-CMAC calculation failed.");
@@ -154,7 +151,7 @@ NedapGoogleFCIDecryptor::decrypt(const ByteVector &encryptedFci, const NedapAes1
     {
         plaintext = AESHelper::AESDecrypt(ciphertext, key, ByteVector(iv.begin(), iv.end()));
     }
-    catch (const std::exception &)
+    catch (const std::exception &) // NOSONAR - status-returning API : any crypto backend failure maps to a status
     {
         return makeFailure(NedapFCIDecryptionStatus::DecryptionFailed, "AES-CBC decryption failed.");
     }

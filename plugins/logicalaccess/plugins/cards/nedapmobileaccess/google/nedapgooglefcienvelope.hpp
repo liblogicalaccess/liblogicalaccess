@@ -85,9 +85,9 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapGoogleFCIEnvelope
     static bool decodeDerLength(const std::uint8_t *data, std::size_t available,
                                 std::size_t &decodedLength, std::size_t &encodedLength);
 
-    InitializationVector initializationVector_;
+    InitializationVector initializationVector_{};
     ByteVector ciphertext_;
-    Mac mac_;
+    Mac mac_{};
 };
 
 } // namespace logicalaccess

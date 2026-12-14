@@ -1,7 +1,10 @@
 /**
  * \file basic_samkeyentry.cpp
- * \brief Tests for SAMKeyEntry serialization, deserialization, SET handling,
- * and read only validation against a physical SAM.
+ * \brief SAMKeyEntry serialization, deserialization and SET handling tests,
+ * followed by a read-only validation against a physical SAM AV3.
+ *
+ * Phase 1 runs offline. Phase 2 requires a SAM in the SAM reader (LLA_TEST_SAM_READER) :
+ * key entries are only read, never written.
  *
  * This test intentionally remains an integration or functional test rather than a unit-test abstraction.
  * The goal is to preserve exhaustive hardware level validation while making
@@ -15,7 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <iomanip>
-#include <iostream>
+#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -32,6 +35,14 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/samav3iso7816commands.hpp>
 
 #include <logicalaccess/plugins/cards/desfire/desfirekey.hpp>
+
+#include <common/test_format.hpp>
+#include <common/test_log.hpp>
+#include <common/test_reader.hpp>
+#include <common/test_runner.hpp>
+#include <common/test_assert.hpp>
+
+using namespace basic_test;
 
 namespace
 {
@@ -61,172 +72,6 @@ constexpr bool REAUTH_AFTER_EACH_TEST = false;
 const std::vector<std::uint8_t> LIVE_KEY_SLOTS = {0x00};
 
 // =================================================
-// Generic test infrastructure
-// =================================================
-
-struct TestHooks
-{
-    std::function<void()> beforeEach;
-    std::function<void()> afterEach;
-};
-
-template <typename TestCase, typename TestFunction, typename ResultFunction>
-void runTestSuite(const std::string &name, const std::vector<TestCase> &tests,
-                  TestFunction testFunction, ResultFunction resultFunction,
-                  const TestHooks &hooks = {})
-{
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << " TEST SUITE : " << name << '\n';
-    std::cout << "=================================================\n";
-
-    std::size_t passed = 0;
-    std::size_t failed = 0;
-
-    for (std::size_t i = 0; i < tests.size(); ++i)
-    {
-        const auto &test = tests[i];
-
-        std::cout << "\n";
-        std::cout << "-------------------------------------------------\n";
-        std::cout << " Test " << (i + 1) << "/" << tests.size() << '\n';
-        std::cout << "-------------------------------------------------\n";
-
-        if (hooks.beforeEach)
-            hooks.beforeEach();
-
-        bool success = false;
-
-        try
-        {
-            testFunction(test);
-            success = true;
-        }
-        catch (const std::exception &e)
-        {
-            std::cerr << "[EXCEPTION] " << e.what() << '\n';
-        }
-        catch (...)
-        {
-            std::cerr << "[EXCEPTION] Unknown exception.\n";
-        }
-
-        try
-        {
-            resultFunction(test, success);
-        }
-        catch (const std::exception &e)
-        {
-            ++failed;
-
-            std::cerr << "[FAIL] " << e.what() << '\n';
-
-            if (hooks.afterEach)
-                hooks.afterEach();
-
-            continue;
-        }
-
-        if (success)
-            ++passed;
-        else
-            ++failed;
-
-        if (hooks.afterEach)
-            hooks.afterEach();
-    }
-
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << " RESULT : " << name << '\n';
-    std::cout << " PASSED : " << passed << '\n';
-    std::cout << " FAILED : " << failed << '\n';
-    std::cout << "=================================================\n";
-
-    if (failed != 0)
-        throw std::runtime_error("Test suite failed : " + name);
-}
-
-template <typename Function>
-void runSingleTest(const std::string &name, Function &&function)
-{
-    std::cout << "\n";
-    std::cout << "[TEST] " << name << '\n';
-
-    try
-    {
-        function();
-        std::cout << "[PASS] " << name << '\n';
-    }
-    catch (const std::exception &e)
-    {
-        std::cerr << "[FAIL] " << name << " : " << e.what() << '\n';
-        throw;
-    }
-}
-
-// =================================================
-// Assertions
-// =================================================
-
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
-
-template <typename T, typename U>
-void requireEqual(const T &actual, const U &expected, const std::string &message)
-{
-    if (!(actual == expected))
-        throw std::runtime_error(message);
-}
-
-void requireThrows(const std::string &name, const std::function<void()> &function)
-{
-    bool thrown = false;
-
-    try
-    {
-        function();
-    }
-    catch (...)
-    {
-        thrown = true;
-    }
-
-    if (!thrown)
-        throw std::runtime_error("Expected exception was not thrown : " + name);
-}
-
-// =================================================
-// Hex helpers
-// =================================================
-
-std::string toHex(const unsigned char *data, std::size_t size)
-{
-    std::ostringstream stream;
-    stream << std::hex << std::uppercase << std::setfill('0');
-
-    for (std::size_t i = 0; i < size; ++i)
-    {
-        if (i != 0)
-            stream << ' ';
-        stream << std::setw(2) << static_cast<unsigned int>(data[i]);
-    }
-
-    return stream.str();
-}
-
-std::string toHex(const ByteVector &data)
-{
-    if (data.empty())
-        return {};
-
-    return toHex(data.data(), data.size());
-}
-
-// =================================================
 // Byte comparison helpers
 // =================================================
 
@@ -241,7 +86,7 @@ template <typename T>
 void requireRawObjectEqual(const T &actual, const T &expected, const std::string &message)
 {
     if (!rawObjectEquals(actual, expected))
-        throw std::runtime_error(message);
+        throw TestFailure(message);
 }
 
 // =================================================
@@ -409,7 +254,7 @@ SET makeSyntheticSET()
 template <typename Entry>
 void initialiseSyntheticKeyMaterial(Entry &entry, logicalaccess::SAMKeyType keyType)
 {
-    const std::size_t keyLength = [&]()
+    const std::size_t keyLength = [&keyType]()
     {
         switch (keyType)
         {
@@ -431,7 +276,7 @@ void initialiseSyntheticKeyMaterial(Entry &entry, logicalaccess::SAMKeyType keyT
 
     std::vector<ByteVector> keys;
 
-    const unsigned char keyCount = [&]()
+    const unsigned char keyCount = [&keyType]()
     {
         switch (keyType)
         {
@@ -481,7 +326,7 @@ void requireKeyInformationEqual(const T &actual, const T &expected)
 template <typename Entry, typename SET>
 void testSAMKeyEntryRoundTrip(const std::string &name, logicalaccess::SAMKeyType keyType)
 {
-    std::cout << " [ROUND-TRIP] " << name << '\n';
+    log::tagged("ROUND-TRIP", name);
 
     Entry original;
     original.setKeyType(keyType);
@@ -501,29 +346,17 @@ void testSAMKeyEntryRoundTrip(const std::string &name, logicalaccess::SAMKeyType
     // Re-read the information after setKeysData() writes the key type into SET
     const auto expectedInformation = original.getKeyEntryInformation();
 
-    std::cout << "  supplied key type : 0x" << std::hex << std::uppercase
-              << static_cast<unsigned int>(keyType) << '\n';
-    std::cout << "  entry key type    : 0x" << std::hex << std::uppercase
-              << static_cast<unsigned int>(original.getKeyType()) << std::dec << '\n';
+    log::taggedField("ROUND-TRIP", "supplied key type", hexValue(static_cast<unsigned int>(keyType)));
+    log::taggedField("ROUND-TRIP", "entry key type", hexValue(static_cast<unsigned int>(original.getKeyType())));
 
     requireEqual(original.getKeyType(), keyType, name + " synthetic entry key type mismatch.");
 
     const ByteVector serialized = original.serializeKSTKeyEntry();
 
-    std::cout << "  serialized size    : " << serialized.size() << '\n';
-    std::cout << "  serialized bytes  : ";
-    for (std::size_t i = 0; i < serialized.size(); ++i)
-    {
-        std::cout << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
-                  << static_cast<unsigned int>(serialized[i]) << ' ';
-    }
-    std::cout << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("ROUND-TRIP", "serialized size", std::to_string(serialized.size()) + " bytes");
+    log::taggedField("ROUND-TRIP", "serialized bytes", toHex(serialized, " "));
 
     require(!serialized.empty(), name + " produced empty KST serialization.");
-
-    std::cout << "  original.getKeyType() : 0x" << std::hex << std::uppercase
-              << static_cast<unsigned int>(original.getKeyType()) << '\n';
-    std::cout << "  supplied keyType      : 0x" << static_cast<unsigned int>(keyType) << std::dec << '\n';
 
     // Deserialize into completely independent object
     Entry restored;
@@ -550,11 +383,9 @@ void testSAMKeyEntryRoundTrip(const std::string &name, logicalaccess::SAMKeyType
     const ByteVector reserialized = restored.serializeKSTKeyEntry();
 
     requireEqual(reserialized, serialized, name + " serialize/deserialize/serialize is not byte-stable");
-    std::cout << "  size      : " << serialized.size() << " bytes\n"
-              << "  key count : " << static_cast<unsigned int>(restored.getKeyNb())
-              << '\n'
-              << "  key size  : " << restored.getLength() << " bytes\n"
-              << "  result    : OK\n";
+    log::taggedField("ROUND-TRIP", "key count", static_cast<unsigned int>(restored.getKeyNb()));
+    log::taggedField("ROUND-TRIP", "key size", std::to_string(restored.getLength()) + " bytes");
+    log::pass("[ROUND-TRIP] " + name + " : OK");
 }
 
 // =================================================
@@ -651,7 +482,7 @@ void testMetadataRoundTrip(const std::string &name, logicalaccess::SAMKeyType ke
 
     checkMetadataExtra(restoredInfo, originalInfo, name);
 
-    std::cout << " [METADATA] " << name << " : OK\n";
+    log::pass("[METADATA] " + name + " : OK");
 }
 
 // =================================================
@@ -676,33 +507,30 @@ void testMalformedKST(const std::string &name, logicalaccess::SAMKeyType keyType
     {
         ByteVector truncated = serialized;
         truncated.pop_back();
-        requireThrows(name + " truncated KST",
-                      [&]()
+        expectThrows([&keyType, &truncated]()
                       {
                           Entry restored;
                           restored.deserializeKSTKeyEntry(truncated.data(), truncated.size(), keyType);
-                      });
+                      }, name + " truncated KST");
     }
 
     // Trailing garbage
     {
         ByteVector withTrailingData = serialized;
         withTrailingData.push_back(0xEE);
-        requireThrows(name + " trailing KST bytes",
-                      [&]()
+        expectThrows([&keyType, &withTrailingData]()
                       {
                           Entry restored;
                           restored.deserializeKSTKeyEntry(withTrailingData.data(), withTrailingData.size(), keyType);
-                      });
+                      }, name + " trailing KST bytes");
     }
 
     // Null pointer with non-zero size
-    requireThrows(name + " null KST buffer",
-                  [&]()
+    expectThrows([&keyType, &serialized]()
                   {
                       Entry restored;
                       restored.deserializeKSTKeyEntry(nullptr, serialized.size(), keyType);
-                  });
+                  }, name + " null KST buffer");
 
     // Wrong key type (choose another valid key type)
     logicalaccess::SAMKeyType wrongType = logicalaccess::SAMKeyType::SAM_KEY_AES256;
@@ -710,14 +538,13 @@ void testMalformedKST(const std::string &name, logicalaccess::SAMKeyType keyType
     if (keyType == logicalaccess::SAMKeyType::SAM_KEY_AES256)
         wrongType = logicalaccess::SAMKeyType::SAM_KEY_AES128;
 
-    requireThrows(name + " wrong key type",
-                  [&]()
+    expectThrows([&serialized, &wrongType]()
                   {
                       Entry restored;
                       restored.deserializeKSTKeyEntry(serialized.data(), serialized.size(), wrongType);
-                  });
+                  }, name + " wrong key type");
 
-    std::cout << " [MALFORMED INPUT] " << name << " : OK\n";
+    log::pass("[MALFORMED INPUT] " + name + " : OK");
 }
 
 // =================================================
@@ -743,9 +570,9 @@ void testPublicSETAPI(const std::string &name)
     requireEqual(information.set[1], rawSET[1], name + " raw SET byte 1 was not stored.");
 
     // Null pointer must be rejected
-    requireThrows(name + " null SET", [&]() { entry.setSET(nullptr); });
+    expectThrows([&entry]() { entry.setSET(nullptr); }, name + " null SET");
 
-    std::cout << " [PUBLIC SET API] " << name << " : OK\n";
+    log::pass("[PUBLIC SET API] " + name + " : OK");
 }
 
 // =================================================
@@ -772,45 +599,45 @@ void testKeyTypeSynchronization(const std::string &name, logicalaccess::SAMKeyTy
     entry.setKeyTypeFromSET();
     requireEqual(entry.getKeyType(), keyType, name + " key type could not be recovered from SET");
 
-    std::cout << " [KEY TYPE / SET] " << name << " : OK\n";
+    log::pass("[KEY TYPE / SET] " + name + " : OK");
 }
 
 // =================================================
 // Offline suite
 // =================================================
 
-void runOfflineTests()
+/** \brief Phase 1 : serialization, deserialization and SET encoding tests (no SAM required). */
+int runOfflineTests()
 {
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << "== OFFLINE SAMKeyEntry TESTS ==\n";
-    std::cout << "== No reader. No SAM. No APDU. No key-writing operation. ==\n";
-    std::cout << "=================================================\n";
+    log::section("OFFLINE SAMKeyEntry TESTS");
+    log::info("No reader. No SAM. No APDU. No key-writing operation.");
+
+    TestSuite suite("OFFLINE SAMKeyEntry");
 
     // -------------------------------------------------
     // Structure layout
     // -------------------------------------------------
 
-    runSingleTest("SETAV1 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV1>("SETAV1"); });
-    runSingleTest("SETAV2 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV2>("SETAV2"); });
-    runSingleTest("SETAV3 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV3>("SETAV3"); });
+    suite.add("SETAV1 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV1>("SETAV1"); });
+    suite.add("SETAV2 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV2>("SETAV2"); });
+    suite.add("SETAV3 layout", []() { requireSETStructureIsValid<logicalaccess::SETAV3>("SETAV3"); });
 
     // -------------------------------------------------
     // SET codec
     // -------------------------------------------------
 
-    runSingleTest("SETAV1 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV1>("SETAV1"); });
-    runSingleTest("SETAV2 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV2>("SETAV2"); });
-    runSingleTest("SETAV3 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV3>("SETAV3"); });
-    runSingleTest("SETAV1 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV1>("SETAV1"); });
-    runSingleTest("SETAV2 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV2>("SETAV2"); });
-    runSingleTest("SETAV3 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV3>("SETAV3"); });
+    suite.add("SETAV1 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV1>("SETAV1"); });
+    suite.add("SETAV2 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV2>("SETAV2"); });
+    suite.add("SETAV3 encode/decode", []() { testSETRoundTrip<logicalaccess::SETAV3>("SETAV3"); });
+    suite.add("SETAV1 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV1>("SETAV1"); });
+    suite.add("SETAV2 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV2>("SETAV2"); });
+    suite.add("SETAV3 individual-bit encoding", []() { testSETAllBits<logicalaccess::SETAV3>("SETAV3"); });
 
     // -------------------------------------------------
     // SAM AV1
     // -------------------------------------------------
 
-    runSingleTest("SAMKeyEntry AV1 / 128-bit / 3 keys",
+    suite.add("SAMKeyEntry AV1 / 128-bit / 3 keys",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -819,21 +646,21 @@ void runOfflineTests()
                           "AV1", logicalaccess::SAMKeyType::SAM_KEY_AES128);
                   });
 
-    runSingleTest("SAMKeyEntry AV1 metadata",
+    suite.add("SAMKeyEntry AV1 metadata",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV1Information, logicalaccess::SETAV1>;
             testMetadataRoundTrip<Entry>("AV1", logicalaccess::SAMKeyType::SAM_KEY_AES128);
         });
 
-    runSingleTest("SAMKeyEntry AV1 malformed input",
+    suite.add("SAMKeyEntry AV1 malformed input",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV1Information, logicalaccess::SETAV1>;
             testMalformedKST<Entry>("AV1", logicalaccess::SAMKeyType::SAM_KEY_AES128);
         });
 
-    runSingleTest("SAMKeyEntry AV1 SET API",
+    suite.add("SAMKeyEntry AV1 SET API",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -845,7 +672,7 @@ void runOfflineTests()
     // SAM AV2
     // -------------------------------------------------
 
-    runSingleTest("SAMKeyEntry AV2 / 192-bit / 2 keys",
+    suite.add("SAMKeyEntry AV2 / 192-bit / 2 keys",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -854,21 +681,21 @@ void runOfflineTests()
                           "AV2", logicalaccess::SAMKeyType::SAM_KEY_AES192);
                   });
 
-    runSingleTest("SAMKeyEntry AV2 metadata",
+    suite.add("SAMKeyEntry AV2 metadata",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV2Information, logicalaccess::SETAV2>;
             testMetadataRoundTrip<Entry>("AV2", logicalaccess::SAMKeyType::SAM_KEY_AES192);
         });
 
-    runSingleTest("SAMKeyEntry AV2 malformed input",
+    suite.add("SAMKeyEntry AV2 malformed input",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV2Information, logicalaccess::SETAV2>;
             testMalformedKST<Entry>("AV2", logicalaccess::SAMKeyType::SAM_KEY_AES192);
         });
 
-    runSingleTest("SAMKeyEntry AV2 SET API",
+    suite.add("SAMKeyEntry AV2 SET API",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -881,7 +708,7 @@ void runOfflineTests()
     // SAM AV3
     // -------------------------------------------------
 
-    runSingleTest("SAMKeyEntry AV3 / 256-bit / 1 key",
+    suite.add("SAMKeyEntry AV3 / 256-bit / 1 key",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -891,21 +718,21 @@ void runOfflineTests()
                           "AV3", logicalaccess::SAMKeyType::SAM_KEY_AES256);
                   });
 
-    runSingleTest("SAMKeyEntry AV3 metadata",
+    suite.add("SAMKeyEntry AV3 metadata",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV3Information, logicalaccess::SETAV3>;
             testMetadataRoundTrip<Entry>("AV3", logicalaccess::SAMKeyType::SAM_KEY_AES256);
         });
 
-    runSingleTest("SAMKeyEntry AV3 malformed input",
+    suite.add("SAMKeyEntry AV3 malformed input",
         []()
         {
             using Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV3Information, logicalaccess::SETAV3>;
             testMalformedKST<Entry>("AV3", logicalaccess::SAMKeyType::SAM_KEY_AES256);
         });
 
-    runSingleTest("SAMKeyEntry AV3 SET API",
+    suite.add("SAMKeyEntry AV3 SET API",
                   []()
                   {
                       using Entry = logicalaccess::SAMKeyEntry<
@@ -914,46 +741,28 @@ void runOfflineTests()
                       testPublicSETAPI<Entry, logicalaccess::SETAV3>("AV3");
                   });
 
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << "== OFFLINE TESTS COMPLETED ==\n";
-    std::cout << "=================================================\n";
+    return suite.run();
 }
 
 // =================================================
 // Live SAM helpers
 // =================================================
 
-void printByteArray(const unsigned char *data, std::size_t size)
-{
-    std::cout << " HEX : ";
-
-    for (std::size_t i = 0; i < size; ++i)
-    {
-        if (i != 0)
-            std::cout << ' ';
-        std::cout << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(data[i]);
-    }
-
-    std::cout << std::dec << std::setfill(' ') << '\n';
-}
-
 template <typename T>
 void printSetStruct(const T &set)
 {
     const auto *bytes = reinterpret_cast<const unsigned char *>(&set);
-    std::cout << " Struct size : " << sizeof(T) << " bytes\n";
-    std::cout << " Struct bytes :\n";
 
-    printByteArray(bytes, sizeof(T));
-    std::cout << " Active fields :\n";
+    log::taggedField("SET STRUCT", "Struct size", std::to_string(sizeof(T)) + " bytes");
+    log::taggedField("SET STRUCT", "Struct bytes", toHex(bytes, sizeof(T), " "));
 
     for (std::size_t byte = 0; byte < sizeof(T); ++byte)
     {
         for (std::size_t bit = 0; bit < 8; ++bit)
         {
             if ((bytes[byte] & (1U << bit)) != 0)
-                std::cout << "  byte " << byte << ", bit " << bit << '\n';
+                log::taggedField("SET STRUCT", "Active field",
+                                 "byte " + std::to_string(byte) + ", bit " + std::to_string(bit));
         }
     }
 }
@@ -975,30 +784,21 @@ void printVersionSpecificInformation(const Entry &)
 
 void printVersionSpecificInformation(const logicalaccess::KeyEntryAV2Information &info)
 {
-    std::cout << "\n[AV2 EXTSET]\n";
-    std::cout << " ExtSET      : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(info.ExtSET) << std::dec
-              << std::setfill(' ') << '\n';
+    log::taggedField("AV2 EXTSET", "ExtSET", hexValue(static_cast<unsigned int>(info.ExtSET)));
 }
 
 void printVersionSpecificInformation(const logicalaccess::KeyEntryAV3Information &info)
 {
-    std::cout << "\n[AV3 EXTSET]\n";
-    std::cout << " ExtSET      : 0x" << std::hex << std::uppercase << std::setw(4)
-              << std::setfill('0') << static_cast<unsigned int>(info.ExtSET) << '\n';
-    std::cout << " keyNoAEK    : 0x" << std::setw(2) << std::setfill('0')
-              << static_cast<unsigned int>(info.keyNoAEK) << '\n';
-    std::cout << " keyVerAEK   : 0x" << std::setw(2) << std::setfill('0')
-              << static_cast<unsigned int>(info.keyVerAEK) << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("AV3 EXTSET", "ExtSET", hexValue(static_cast<unsigned int>(info.ExtSET), 4));
+    log::taggedField("AV3 EXTSET", "keyNoAEK", hexValue(static_cast<unsigned int>(info.keyNoAEK)));
+    log::taggedField("AV3 EXTSET", "keyVerAEK", hexValue(static_cast<unsigned int>(info.keyVerAEK)));
 }
 
 void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, std::uint8_t keyNo)
 {
     require(static_cast<bool>(samCmd), "SAM command object is null");
 
-    std::cout << "\n[READ-ONLY] SAM_GetKeyEntry\n";
-    std::cout << " KeyNo : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(keyNo) << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("READ-ONLY", "SAM_GetKeyEntry KeyNo", hexValue(keyNo));
 
     // =================================================
     // Physical SAM key entry operation is set here
@@ -1009,15 +809,10 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
 
     require(static_cast<bool>(keyEntry), "SAM_GetKeyEntry returned null.");
 
-    std::cout << "\n[KEY ENTRY]\n";
-    std::cout << " Key number : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(keyEntry->getKeyNb())
-              << std::dec << std::setfill(' ') << '\n';
-    std::cout << " Key length : " << keyEntry->getLength() << " bytes\n";
-    std::cout << " Key count  : " << static_cast<unsigned int>(keyEntry->getKeyNb()) << '\n';
-    std::cout << " Key type   : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(keyEntry->getKeyType())
-              << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("KEY ENTRY", "Key number", hexValue(static_cast<unsigned int>(keyEntry->getKeyNb())));
+    log::taggedField("KEY ENTRY", "Key length", std::to_string(keyEntry->getLength()) + " bytes");
+    log::taggedField("KEY ENTRY", "Key count", static_cast<unsigned int>(keyEntry->getKeyNb()));
+    log::taggedField("KEY ENTRY", "Key type", hexValue(static_cast<unsigned int>(keyEntry->getKeyType())));
 
     // -------------------------------------------------
     // KST information
@@ -1025,35 +820,22 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
 
     const auto &info = keyEntry->getKeyEntryInformation();
 
-    std::cout << "\n[KST INFORMATION]\n";
-    std::cout << " DF_AID      : ";
-
-    printByteArray(info.desfireAid, sizeof(info.desfireAid));
-
-    std::cout << " DF_KeyNo    : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(info.desfirekeyno)
-              << std::dec << std::setfill(' ') << '\n';
-    std::cout << " KeyNoCEK    : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(info.cekno) << '\n';
-    std::cout << " KeyVerCEK   : 0x" << std::setw(2) << static_cast<unsigned int>(info.cekv) << '\n';
-    std::cout << " RefNoKUC    : 0x" << std::setw(2)
-              << static_cast<unsigned int>(info.kuc) << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("KST INFORMATION", "DF_AID", toHex(info.desfireAid, sizeof(info.desfireAid), " "));
+    log::taggedField("KST INFORMATION", "DF_KeyNo", hexValue(static_cast<unsigned int>(info.desfirekeyno)));
+    log::taggedField("KST INFORMATION", "KeyNoCEK", hexValue(static_cast<unsigned int>(info.cekno)));
+    log::taggedField("KST INFORMATION", "KeyVerCEK", hexValue(static_cast<unsigned int>(info.cekv)));
+    log::taggedField("KST INFORMATION", "RefNoKUC", hexValue(static_cast<unsigned int>(info.kuc)));
 
     // -------------------------------------------------
     // SET raw
     // -------------------------------------------------
 
-    std::cout << "\n[SET RAW]\n";
-    std::cout << " SET[0]      : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(info.set[0]) << '\n';
-    std::cout << " SET[1]      : 0x" << std::setw(2)
-              << static_cast<unsigned int>(info.set[1]) << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("SET RAW", "SET[0]", hexValue(static_cast<unsigned int>(info.set[0])));
+    log::taggedField("SET RAW", "SET[1]", hexValue(static_cast<unsigned int>(info.set[1])));
 
     // -------------------------------------------------
     // SET decoding
     // -------------------------------------------------
-
-    std::cout << "\n[SET STRUCT]\n";
 
     const auto set = keyEntry->getSETStruct();
     printSetStruct(set);
@@ -1062,13 +844,9 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
     // Versions
     // -------------------------------------------------
 
-    std::cout << "\n[KEY VERSIONS]\n";
-
-    std::cout << " Version A   : 0x" << std::hex << std::uppercase << std::setw(2)
-              << std::setfill('0') << static_cast<unsigned int>(info.vera) << '\n';
-    std::cout << " Version B   : 0x" << std::setw(2) << static_cast<unsigned int>(info.verb) << '\n';
-    std::cout << " Version C   : 0x" << std::setw(2)
-              << static_cast<unsigned int>(info.verc) << std::dec << std::setfill(' ') << '\n';
+    log::taggedField("KEY VERSIONS", "Version A", hexValue(static_cast<unsigned int>(info.vera)));
+    log::taggedField("KEY VERSIONS", "Version B", hexValue(static_cast<unsigned int>(info.verb)));
+    log::taggedField("KEY VERSIONS", "Version C", hexValue(static_cast<unsigned int>(info.verc)));
 
     // -------------------------------------------------
     // Version specific extra metadata
@@ -1080,8 +858,6 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
     // SET encode/decode round-trip on REAL SAM data
     // -------------------------------------------------
 
-    std::cout << "\n[REAL SAM SET ROUND-TRIP]\n";
-
     // Take the SET returned by the real SAM, convert it to the structured representation, and convert it back
     const auto decodedSET = keyEntry->getSETStruct();
     unsigned char encodedSET[2] = {0, 0};
@@ -1090,13 +866,11 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
     requireEqual(encodedSET[0], info.set[0], "Real SAM SET byte 0 changed during encode/decode.");
     requireEqual(encodedSET[1], info.set[1], "Real SAM SET byte 1 changed during encode/decode.");
 
-    std::cout << " Raw SET -> struct -> raw SET : OK\n";
+    log::pass("[REAL SAM SET ROUND-TRIP] raw SET -> struct -> raw SET : OK");
 
     // -------------------------------------------------
     // KST complete serialization
     // -------------------------------------------------
-
-    std::cout << "\n[SERIALIZED KST ENTRY]\n";
 
     /*
      * WARNING : serializeKSTKeyEntry() can contain the actual secret key material.
@@ -1111,30 +885,18 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
 
     const std::size_t metadataLength = serialized.size() - kstKeyLength;
 
-    std::cout << " Size : " << serialized.size() << " bytes\n";
-    std::cout << " Key material : " << kstKeyLength << " bytes [NOT PRINTED]\n";
-    std::cout << " Metadata     : " << metadataLength << " bytes\n";
-    std::cout << " HEX           : [KEY MATERIAL REDACTED] ";
-
-    for (std::size_t i = kstKeyLength; i < serialized.size(); ++i)
-    {
-        std::cout << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
-                  << static_cast<unsigned int>(serialized[i]);
-
-        if (i + 1 < serialized.size())
-            std::cout << ' ';
-    }
-
-    std::cout << std::dec << std::setfill(' ') << '\n';
-    std::cout << " Serialization : OK\n";
+    log::taggedField("SERIALIZED KST ENTRY", "Size", std::to_string(serialized.size()) + " bytes");
+    log::taggedField("SERIALIZED KST ENTRY", "Key material", std::to_string(kstKeyLength) + " bytes [NOT PRINTED]");
+    log::taggedField("SERIALIZED KST ENTRY", "Metadata", std::to_string(metadataLength) + " bytes");
+    log::taggedField("SERIALIZED KST ENTRY", "HEX",
+                     "[KEY MATERIAL REDACTED] " + toHex(serialized.data() + kstKeyLength, metadataLength, " "));
+    log::pass("[SERIALIZED KST ENTRY] serialization : OK");
 
     // Don't print serialized bytes : they may contain secret key material
 
     // -------------------------------------------------
     // Complete deserialization round-trip
     // -------------------------------------------------
-
-    std::cout << "\n[KST DESERIALIZATION ROUND-TRIP]\n";
 
     // getKeyEntry() returns a concrete SAMKeyEntry internally
     using AV2Entry = logicalaccess::SAMKeyEntry<logicalaccess::KeyEntryAV2Information, logicalaccess::SETAV2>;
@@ -1155,20 +917,18 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
     const unsigned char *originalBytes = reinterpret_cast<const unsigned char *>(&set);
 
     if (std::memcmp(restoredBytes, originalBytes, sizeof(restoredSET)) != 0)
-        throw std::runtime_error("Deserialized SET differs from live SAM SET.");
+        throw TestFailure("Deserialized SET differs from live SAM SET.");
 
     // Re-serialize the deserialized object : it must be byte-identical to the original serialization
     const ByteVector reserialized = restored.serializeKSTKeyEntry();
 
     requireEqual(reserialized, serialized, "Live SAM KST serialization is not byte stable.");
 
-    std::cout << " serialize -> deserialize -> serialize : OK\n";
+    log::pass("[KST DESERIALIZATION ROUND-TRIP] serialize -> deserialize -> serialize : OK");
 
     // -------------------------------------------------
     // Metadata-only deserialization
     // -------------------------------------------------
-
-    std::cout << "\n[KST METADATA DESERIALIZATION]\n";
 
     const std::size_t keyLength = keyEntry->getLength();
     require(serialized.size() > keyLength, "Serialized KST entry contains no metadata");
@@ -1183,70 +943,17 @@ void runLiveSAMKeyEntryTest(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands
     require(std::memcmp(&metadataInfo, &info, sizeof(metadataInfo)) == 0,
             "Metadata only deserialization differs from live SAM metadata.");
 
-    std::cout << " Metadata only deserialization : OK\n";
+    log::pass("[KST METADATA DESERIALIZATION] metadata only deserialization : OK");
 
     // -------------------------------------------------
     // Final
     // -------------------------------------------------
-    std::cout << "\n[READ-ONLY SAM TEST] OK.\n";
-    std::cout << "[SAFETY] No SAM key writing command was executed.\n";
+    log::tagged("SAFETY", "No SAM key writing command was executed.");
 }
 
 // =================================================
 // Reader session
 // =================================================
-
-struct ReaderSession
-{
-    std::shared_ptr<logicalaccess::ReaderConfiguration> readerConfig;
-    std::shared_ptr<logicalaccess::ReaderUnit> reader;
-    std::shared_ptr<logicalaccess::Chip> chip;
-
-    ~ReaderSession()
-    {
-        if (reader)
-        {
-            try
-            {
-                reader->disconnect();
-            }
-            catch (...)
-            {
-            }
-        }
-    }
-
-    void connect()
-    {
-        reader = readerConfig->getReaderUnit();
-        if (!reader)
-            throw std::runtime_error("Failed to create reader unit");
-
-        reader->setCardType("SAM_AV3");
-        reader->connectToReader();
-    }
-
-    void waitCard()
-    {
-        if (!reader->waitInsertion(15000))
-            throw std::runtime_error("No SAM inserted within timeout.");
-        if (!reader->connect())
-            throw std::runtime_error("Failed to connect to SAM.");
-
-        std::cout << "Card inserted on reader : " << reader->getConnectedName() << '\n';
-
-        chip = reader->getSingleChip();
-
-        if (!chip)
-            throw std::runtime_error("No chip detected.");
-    }
-
-    void waitRemovalSafe()
-    {
-        if (!reader->waitRemoval(3000))
-            std::cerr << "[WARN] Card removal timeout.\n";
-    }
-};
 
 // =================================================
 // SAM session
@@ -1266,7 +973,7 @@ struct SamSession
         if (!commands)
             throw std::runtime_error("Chip has no commands object.");
 
-        std::cout << "[INFO] Commands type : " << typeid(*commands).name() << '\n';
+        log::info(std::string("Commands type : ") + typeid(*commands).name());
 
         samCmd = std::dynamic_pointer_cast<logicalaccess::SAMAV3ISO7816Commands>(commands);
         if (!samCmd)
@@ -1292,37 +999,29 @@ struct SamSession
 // Live SAM suite
 // =================================================
 
-void runLiveTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd)
+/** \brief Phase 2 : read-only key entry checks against the physical SAM (no key is written). */
+int runLiveTests(const std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> &samCmd,
+                 const std::function<void()> &reauthenticate)
 {
     require(static_cast<bool>(samCmd), "Cannot run live tests: SAM command object is null");
 
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << "== LIVE SAM READ-ONLY TESTS ==\n";
-    std::cout << "== Physical SAM is accessed ==\n";
-    std::cout << "== No key-writing command is permitted ==\n";
-    std::cout << "=================================================\n";
+    log::section("LIVE SAM READ-ONLY TESTS");
+    log::info("Physical SAM is accessed.");
+    log::info("No key-writing command is permitted.");
 
-    for (const std::uint8_t keyNo : LIVE_KEY_SLOTS)
+    TestSuite suite("LIVE SAM READ-ONLY SAMKeyEntry");
+
+    if (REAUTH_AFTER_EACH_TEST)
     {
-        try
-        {
-            runLiveSAMKeyEntryTest(samCmd, keyNo);
-        }
-        catch (const std::exception &e)
-        {
-            std::cerr << "\n[FAIL] Live key slot 0x" << std::hex << std::uppercase
-                      << std::setw(2) << std::setfill('0')
-                      << static_cast<unsigned int>(keyNo) << std::dec << std::setfill(' ')
-                      << " : " << e.what() << '\n';
-            throw;
-        }
+        TestHooks hooks;
+        hooks.afterEach = reauthenticate;
+        suite.setHooks(hooks);
     }
 
-    std::cout << "\n";
-    std::cout << "=================================================\n";
-    std::cout << "== LIVE READ-ONLY TESTS COMPLETED ==\n";
-    std::cout << "=================================================n";
+    for (const std::uint8_t keyNo : LIVE_KEY_SLOTS)
+        suite.add("SAM_GetKeyEntry slot " + hexValue(keyNo), [&samCmd, keyNo]() { runLiveSAMKeyEntryTest(samCmd, keyNo); });
+
+    return suite.run();
 }
 
 } // namespace
@@ -1333,87 +1032,63 @@ void runLiveTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd)
 
 int main(int, char **)
 {
+    log::banner("SAMKeyEntry TEST SUITE");
+
     try
     {
         // Phase 1 : Pure offline tests
         // No reader/SAM/APDU/card required
-        runOfflineTests();
+        if (runOfflineTests() != EXIT_SUCCESS)
+        {
+            log::error("Offline tests failed : live SAM tests are not executed.");
+            return EXIT_FAILURE;
+        }
 
         // Phase 2 : real SAM integration test
-        auto readerConfig = std::make_shared<logicalaccess::ReaderConfiguration>();
+        log::blank();
 
-        const std::string providerName = "PCSC";
-
-        readerConfig->setReaderProvider(logicalaccess::LibraryManager::getInstance()->getReaderProvider(providerName));
-
-        if (!readerConfig->getReaderProvider())
-            throw std::runtime_error("No PCSC reader provider available.");
-
-        auto readers = readerConfig->getReaderProvider()->getReaderList();
-
-        if (readers.empty())
-            throw std::runtime_error("No PCSC readers detected.");
-
-        readerConfig->setReaderUnit(readers.at(0));
-
-        ReaderSession readerSession;
+        // The SAM reader is selected by name (LLA_TEST_SAM_READER overrides the default)
+        CardSession readerSession(samReaderName(), "SAM_AV3");
         SamSession samSession;
 
-        readerSession.readerConfig = readerConfig;
-
         // Wait for SAM insertion
-        std::cout << "\nWaiting 15 seconds for SAM insertion...\n";
-
-        readerSession.connect();
-        readerSession.waitCard();
-
-        std::cout << "[INFO] Card type : " << readerSession.chip->getCardType() << '\n';
-
+        readerSession.waitForCard();
 
         // Attach SAM commands
-        samSession.attach(readerSession.chip);
+        samSession.attach(readerSession.chip());
 
         // Host authentication
-        std::cout << "\n[AUTH] Performing SAM Host Authentication...\n";
+        log::tagged("AUTH", "Performing SAM Host Authentication...");
 
         samSession.authenticate();
 
-        std::cout << "[AUTH] OK\n";
+        log::ok("SAM host authentication completed.");
 
-        // Optional re-authentication hook
-        TestHooks hooks;
-
-        hooks.afterEach = [&]()
+        // Optional re-authentication between live tests (no key writing operation occurs here)
+        const auto reauthenticate = [&samSession]()
         {
-            if (!REAUTH_AFTER_EACH_TEST)
-                return;
-
-            std::cout << "\n[HOOK] Re-authenticating SAM...\n";
-
-            samSession.authenticate(); // No key writing operation occurs here
-
-            std::cout << "[HOOK] SAM authenticated.\n";
+            log::tagged("HOOK", "Re-authenticating SAM...");
+            samSession.authenticate();
+            log::tagged("HOOK", "SAM authenticated.");
         };
 
         // Tests on physical SAM
-        runLiveTests(samSession.samCmd);
+        const int liveResult = runLiveTests(samSession.samCmd, reauthenticate);
 
         // Removal
-        std::cout << "\nWaiting for SAM removal...\n";
+        log::blank();
+        log::info("Waiting for SAM removal...");
 
-        readerSession.waitRemovalSafe();
+        readerSession.waitForRemoval(3000);
 
-        std::cout << "SAM removed.\n";
-        std::cout << "\n=================================================\n";
-        std::cout << "== ALL READ-ONLY SAMKeyEntry TESTS PASSED ==\n";
-        std::cout << "=================================================\n";
+        log::info("SAM removed.");
 
-        return EXIT_SUCCESS;
+        return liveResult;
     }
-    catch (const std::exception &ex)
+    catch (const std::exception &ex) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        std::cerr << "\n[FATAL] " << ex.what() << '\n';
-        std::cerr << "[SAFETY] This test program contains no SAM key-writing command.\n";
+        log::error(std::string("FATAL : ") + ex.what());
+        log::tagged("SAFETY", "This test program contains no SAM key-writing command.");
 
         return EXIT_FAILURE;
     }

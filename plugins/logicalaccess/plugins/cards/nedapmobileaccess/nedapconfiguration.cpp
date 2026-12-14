@@ -3,6 +3,7 @@
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <string>
 
@@ -20,7 +21,7 @@ struct CredentialApplicationRule
     const char *name;
 };
 
-constexpr CredentialApplicationRule credentialApplicationRules[] = {
+constexpr std::array<CredentialApplicationRule, 4> credentialApplicationRules = {{
     {NedapCredentialApplication::CredentialExpress, NedapCredentialUsage::Express, NedapAuthenticationMode::Diversified,
       "CredentialExpress"},
     {NedapCredentialApplication::Credential, NedapCredentialUsage::UserAuthentication, NedapAuthenticationMode::Diversified,
@@ -28,18 +29,11 @@ constexpr CredentialApplicationRule credentialApplicationRules[] = {
     {NedapCredentialApplication::ThirdPartyExpress, NedapCredentialUsage::Express, NedapAuthenticationMode::StaticKey,
       "ThirdPartyExpress"},
     {NedapCredentialApplication::ThirdParty, NedapCredentialUsage::UserAuthentication, NedapAuthenticationMode::StaticKey,
-      "ThirdParty"}};
+      "ThirdParty"}}};
 
 } // namespace
 
-NedapConfiguration::NedapConfiguration()
-    : walletType(NedapWalletType::Unknown)
-    , usage(NedapCredentialUsage::Express)
-    , application(NedapCredentialApplication::CredentialExpress)
-    , outputFormat(NedapCredentialFormat::BCD)
-    , authenticationMode(NedapAuthenticationMode::Diversified)
-{
-}
+NedapConfiguration::NedapConfiguration() = default;
 
 void NedapConfiguration::validate() const
 {
@@ -52,10 +46,10 @@ void NedapConfiguration::validate() const
 
     // Each credential application imposes its own usage and authentication mode
     // which also rejects out-of-range values for both fields
-    const auto rule = std::find_if(std::begin(credentialApplicationRules), std::end(credentialApplicationRules),
+    const auto rule = std::find_if(credentialApplicationRules.begin(), credentialApplicationRules.end(),
         [this](const CredentialApplicationRule &r) { return r.application == application; });
 
-    EXCEPTION_ASSERT_WITH_LOG(rule != std::end(credentialApplicationRules),
+    EXCEPTION_ASSERT_WITH_LOG(rule != credentialApplicationRules.end(),
         LibLogicalAccessException, "NEDAP configuration : invalid credential application.");
 
     EXCEPTION_ASSERT_WITH_LOG(usage == rule->usage, LibLogicalAccessException,

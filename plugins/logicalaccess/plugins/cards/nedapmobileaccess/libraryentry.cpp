@@ -10,7 +10,9 @@ extern "C"
 
     LLA_CARDS_NEDAPMOBILEACCESS_API char *getLibraryName()
     {
-        return const_cast<char *>("NedapMobileAccess");
+        // Writable storage : the plugin ABI returns char * (no const_cast on a string literal)
+        static char libraryName[] = "NedapMobileAccess";
+        return libraryName;
     }
 
     LLA_CARDS_NEDAPMOBILEACCESS_API void getNedapMobileAccessChip(std::shared_ptr<logicalaccess::Chip> *chip)

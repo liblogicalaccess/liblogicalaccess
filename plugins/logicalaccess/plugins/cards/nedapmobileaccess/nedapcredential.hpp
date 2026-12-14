@@ -23,12 +23,12 @@ struct NedapCredential
     /**
      * \brief Wallet platform from which the credential was retrieved.
      */
-    NedapWalletType walletType;
+    NedapWalletType walletType = NedapWalletType::Unknown;
 
     /**
      * \brief NEDAP credential application.
      */
-    NedapCredentialApplication application;
+    NedapCredentialApplication application = NedapCredentialApplication::Unknown;
 
     /**
      * \brief DESFire application identifier associated with the credential.
@@ -36,7 +36,7 @@ struct NedapCredential
      * For Apple this identifies the selected NEDAP application.
      * For Google this identifies the credential application selected after the DF name.
      */
-    NedapConstants::AID::NedapAID applicationId;
+    NedapConstants::AID::NedapAID applicationId{};
 
     /**
      * \brief Virtual card UID. Empty when unavailable.
@@ -45,7 +45,7 @@ struct NedapCredential
     /**
      * \brief Indicates whether the card UID is available.
      */
-    bool hasUID;
+    bool hasUID = false;
 
     // ----------------------------------------
     // Credential data
@@ -61,7 +61,7 @@ struct NedapCredential
     /**
      * \brief Representation of the retrieved credential number.
      */
-    NedapCredentialFormat format;
+    NedapCredentialFormat format = NedapCredentialFormat::BCD;
 
     // ----------------------------------------
     // Credential metadata
@@ -70,27 +70,18 @@ struct NedapCredential
     /**
      * \brief Credential usage selected during the reading process.
      */
-    NedapCredentialUsage usage;
+    NedapCredentialUsage usage = NedapCredentialUsage::Express;
 
     /**
      * \brief Result of the device user-authentication procedure.
      */
-    NedapUserAuthenticationStatus authenticationStatus;
+    NedapUserAuthenticationStatus authenticationStatus = NedapUserAuthenticationStatus::NotRequested;
 
     // ----------------------------------------
     // Construction
     // ----------------------------------------
 
-    NedapCredential()
-        : walletType(NedapWalletType::Unknown)
-        , application(NedapCredentialApplication::Unknown)
-        , hasUID(false)
-        , format(NedapCredentialFormat::BCD)
-        , usage(NedapCredentialUsage::Express)
-        , authenticationStatus(NedapUserAuthenticationStatus::NotRequested)
-    {
-        applicationId.fill(0);
-    }
+    NedapCredential() = default;
 
     /**
      * \brief Checks the structural validity of the credential.

@@ -113,7 +113,7 @@ class LLA_READERS_ISO7816_API NedapMobileAccessISO7816Commands : public NedapMob
      * errorMessage names the NEDAP operation in any card or status error.
      */
     ByteVector receiveAllFrames(unsigned char instruction, const ByteVector &data, std::size_t maximumLength,
-                                const char *errorMessage);
+                                const char *errorMessage) const;
 
     ByteVector readData(std::uint8_t fileNumber, std::size_t length, EncryptionMode communicationMode);
 

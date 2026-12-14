@@ -1,9 +1,24 @@
+/**
+ * \file basic_duox.cpp
+ * \brief Real card DUOX key management integration tests.
+ *
+ * Tests :
+ *  - CommitReaderID input validation and AuthenticateEV2NonFirst key store fallback
+ *  - ECC key pair generation (NIST P-256, BrainpoolP256r1), private key import and metadata update
+ *  - CA Root Key creation and ECC public key export
+ *  - GetKeySettings (application and PICC level) and ECC / CA Root Key metadata
+ *  - ChangeKey, ChangeKeyEV2 and their interoperability
+ *
+ * SAFETY :
+ *  - The PICC is erased only when no protected (pre-provisioned) application is present
+ *  - Only the dedicated test application is created, modified and deleted
+ *  - The PICC Master Key is never changed : ChangeKey tests only target keys of the test application
+ */
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <ctime>
 #include <iomanip>
-#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -17,6 +32,13 @@
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
+
+#include <common/duox_test_card.hpp>
+#include <common/test_reader.hpp>
+#include <common/test_format.hpp>
+#include <common/test_log.hpp>
+#include <common/test_runner.hpp>
+#include <common/test_assert.hpp>
 
 /*
  * This executable serves both as a functional test suite and as a usage example for DUOX commands
@@ -32,37 +54,27 @@
  *   - The test application is automatically removed after the test run
  */
 
+using namespace basic_test;
+
 // ==============================================
 // Configuration
 // ==============================================
 
 namespace
 {
-enum class DUOXCardPreparationMode
-{
-    EraseCard,
-    DeleteTestApplication
-};
+using duoxtest::PICC_LEVEL_AID;
 
-constexpr DUOXCardPreparationMode CARD_PREPARATION_MODE = DUOXCardPreparationMode::EraseCard;
+// EraseCard provides a clean NV-memory baseline for the test suite (refused when a protected application is present)
+// DeleteTestApplications is intended for cases where preserving unrelated card content is required
+constexpr duoxtest::CardPreparationMode CARD_PREPARATION_MODE = duoxtest::CardPreparationMode::EraseCard;
 
-constexpr char READER_PROVIDER[] = "PCSC";
-
-// Select the physical reader by its stable PC/SC name instead of enumeration index
-// This prevents reader ordering changes from selecting the wrong device
-constexpr char DESFIRE_READER_NAME[] = "HID Global OMNIKEY 5422CL Smartcard Reader 0";
-
-constexpr unsigned int CARD_INSERTION_TIMEOUT_MS = 15000;
-
-// PICC / application
-constexpr std::uint32_t PICC_LEVEL_AID = 0x000000;
 // Dedicated test application. This application must never be provisioned for any other
 // purpose
 constexpr std::uint32_t DUOX_TEST_APPLICATION_AID = 0x123456;
 
 // Authentication keys
 // Authenticate using PICC master key number 0
-constexpr std::uint8_t PICC_MASTER_KEY_NO = 0;
+constexpr std::uint8_t PICC_MASTER_KEY_NO = duoxtest::DEFAULT_PICC_MASTER_KEY_NO;
 // Authenticate using key number 0 of DUOX_TEST_APPLICATION_AID
 constexpr std::uint8_t TEST_APPLICATION_AUTH_KEY_NO = 0;
 
@@ -107,13 +119,10 @@ constexpr std::size_t EXPECTED_P256_PUBLIC_KEY_SIZE   = 65U;
 constexpr std::size_t EXPECTED_ECC_METADATA_COUNT     = 4U;
 constexpr std::size_t EXPECTED_CA_ROOT_METADATA_COUNT = 1U;
 
-// GetKeySettings MaxNoOfKeys byte :
-// bits 7..6 = AES key type
-// 10b = AES-128 (0x80)
-// 11b = AES-256 (0xC0)
-// TODO Improve this later (should be placed somewhere else)
-constexpr std::uint8_t KEY_TYPE_AES128 = 0x80;
-constexpr std::uint8_t KEY_TYPE_AES256 = 0xC0;
+// GetKeySettings MaxNoOfKeys byte : bits 7..6 = key type (DESFireKeyType values)
+// DF_KEY_AES = AES-128 (0x80), DF_KEY_AES256 = AES-256 (0xC0)
+constexpr std::uint8_t KEY_TYPE_AES128 = logicalaccess::DF_KEY_AES;
+constexpr std::uint8_t KEY_TYPE_AES256 = logicalaccess::DF_KEY_AES256;
 
 // ChangeKey
 constexpr std::uint8_t SAFE_CHANGE_KEY_NO = 1;
@@ -129,251 +138,52 @@ const ByteVector CHANGE_KEY_VALUE_C{0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x
                                     0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};
 
 // ==============================================
-// Formatting / assertions
-// ==============================================
-
-std::string formatAid(std::uint32_t aid)
-{
-    std::ostringstream stream;
-    stream << "0x" << std::uppercase << std::hex << std::setw(6) << std::setfill('0') << aid;
-    return stream.str();
-}
-
-void require(bool condition, const std::string &message)
-{
-    if (!condition)
-        throw std::runtime_error(message);
-}
-
-template <typename T>
-void requireNonNull(const T &pointer, const std::string &message)
-{
-    if (!pointer)
-        throw std::runtime_error(message);
-}
-
-// ==============================================
 // Keys
 // ==============================================
 
-std::shared_ptr<logicalaccess::DESFireKey> createTestPiccMasterKey()
-{
-    auto key = std::make_shared<logicalaccess::DESFireKey>();
-    key->setKeyType(logicalaccess::DF_KEY_AES);
-    // Test PICC Master Key
-    // This must match the actual AES PICC Master Key provisioned on the test card
-    key->fromString("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
-
-    return key;
-}
-
 std::shared_ptr<logicalaccess::DESFireKey> createTestApplicationAuthKey()
 {
-    auto key = std::make_shared<logicalaccess::DESFireKey>();
-    key->setKeyType(logicalaccess::DF_KEY_AES);
     // Actual key provisioned in the dedicated test application (only 0 by default)
-    key->fromString("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
-    return key;
+    return duoxtest::makeKey(duoxtest::ZERO_AES128_KEY_HEX);
 }
 
 std::shared_ptr<logicalaccess::DESFireKey> makeTestAESKey(const ByteVector &value, std::uint8_t version)
 {
     require(value.size() == 16, "Internal test error : AES test key must be 16 bytes.");
 
-    auto key = std::make_shared<logicalaccess::DESFireKey>();
-    key->setKeyType(logicalaccess::DF_KEY_AES);
-    key->fromString(logicalaccess::BufferHelper::getHex(value));
-    key->setKeyVersion(version);
-
-    return key;
-}
-
-// ==============================================
-// Reader handling
-// ==============================================
-
-std::shared_ptr<logicalaccess::ReaderUnit> findReaderByName(
-    const std::shared_ptr<logicalaccess::ReaderProvider> &provider,
-    const std::string &readerName)
-{
-    requireNonNull(provider, "PCSC reader provider is null.");
-
-    const auto readers = provider->getReaderList();
-
-    require(!readers.empty(), "No PCSC readers detected.");
-
-    for (const auto &reader : readers)
-    {
-        if (reader && reader->getName() == readerName)
-            return reader;
-    }
-
-    std::string availableReaders;
-
-    for (const auto& reader : readers)
-    {
-        if (!reader)
-            continue;
-        if (!availableReaders.empty())
-            availableReaders += "\n";
-        availableReaders += "  - ";
-        availableReaders += reader->getName();
-    }
-
-    throw std::runtime_error("Required PCSC reader was not found :\n  Expected : " +
-                             readerName + "\nAvailable readers :\n" + availableReaders);
-}
-
-std::shared_ptr<logicalaccess::ReaderConfiguration> createReaderConfiguration()
-{
-    auto configuration = std::make_shared<logicalaccess::ReaderConfiguration>();
-    auto *libraryManager = logicalaccess::LibraryManager::getInstance();
-
-    requireNonNull(libraryManager, "LogicalAccess LibraryManager is unavailable.");
-
-    const auto provider = libraryManager->getReaderProvider(READER_PROVIDER);
-
-    requireNonNull(provider, "Unable to load the PCSC reader provider.");
-
-    const auto reader = findReaderByName(provider, DESFIRE_READER_NAME);
-    configuration->setReaderProvider(provider);
-    configuration->setReaderUnit(reader);
-
-    return configuration;
-}
-
-std::shared_ptr<logicalaccess::Chip> waitForCard(const std::shared_ptr<logicalaccess::ReaderConfiguration> &configuration)
-{
-    requireNonNull(configuration, "Reader configuration is null.");
-
-    const auto reader = configuration->getReaderUnit();
-
-    requireNonNull(reader, "Configured reader is null.");
-
-    std::cout << "[INFO] Reader: " << reader->getName() << '\n'
-              << "[INFO] Waiting " << CARD_INSERTION_TIMEOUT_MS / 1000
-              << " seconds for card insertion...\n";
-
-    // The timestamp is not particularly useful by itself but it provides a consistent reference point
-    // when comparing different test executions
-    const auto startTime = std::time(nullptr);
-
-    if (startTime != static_cast<std::time_t>(-1))
-    {
-        char timeBuffer[26] = {};
-
-#if defined(_WIN32)
-        if (ctime_s(timeBuffer, sizeof(timeBuffer), &startTime) == 0)
-#else
-        if (ctime_r(&startTime, timeBuffer) != nullptr)
-#endif
-        {
-            std::cout << "[INFO] Time start : " << timeBuffer;
-        }
-    }
-
-    // Establish the connection with the physical reader
-    reader->connectToReader();
-
-    // LogicalAccess is allowed to identify the inserted card normally
-    if (!reader->waitInsertion(CARD_INSERTION_TIMEOUT_MS))
-    {
-        reader->disconnect();
-        throw std::runtime_error("No card was inserted within the timeout.");
-    }
-    if (!reader->connect())
-    {
-        reader->disconnect();
-        throw std::runtime_error("A card was detected, but communication with the card could not be established.");
-    }
-
-    const auto chip = reader->getSingleChip();
-    if (!chip)
-    {
-        reader->disconnect();
-        throw std::runtime_error("The reader connected successfully, but LogicalAccess could not identify the card.");
-    }
-
-    return chip;
-}
-
-bool isDUOXCard(const std::shared_ptr<logicalaccess::Chip> &chip)
-{
-    return chip && chip->getCardType() == "DUOX";
+    return duoxtest::makeKey(logicalaccess::BufferHelper::getHex(value), logicalaccess::DF_KEY_AES, version);
 }
 
 // ==============================================
 // DUOX test context
 // ==============================================
 
-class DUOXTestContext
+duoxtest::DUOXCardConfiguration createCardConfiguration()
+{
+    duoxtest::DUOXCardConfiguration configuration;
+    configuration.preparationMode  = CARD_PREPARATION_MODE;
+    configuration.testApplications = {{"ManageKeyPair", DUOX_TEST_APPLICATION_AID}};
+    // Test PICC Master Key : must match the actual AES PICC Master Key provisioned on the test card
+    return configuration;
+}
+
+// Shared DUOX card management + the ManageKeyPair safety checks
+class DUOXTestContext : public duoxtest::DUOXTestCard
 {
   public:
     explicit DUOXTestContext(const std::shared_ptr<logicalaccess::Chip> &chip)
-        : chip_(chip)
+        : DUOXTestCard(chip, createCardConfiguration())
     {
-        requireNonNull(chip_, "DUOX chip is null.");
-
-        desfireCommands_ = std::dynamic_pointer_cast<logicalaccess::DESFireCommands>(chip_->getCommands());
-        requireNonNull(desfireCommands_, "DUOX card does not expose DESFireCommands.");
-
-        duoxCommands_ = std::dynamic_pointer_cast<logicalaccess::DUOXCommands>(chip_->getCommands());
-        requireNonNull(duoxCommands_, "DUOX card does not expose DUOXCommands.");
-
-        desfireChip_ = std::dynamic_pointer_cast<logicalaccess::DESFireChip>(chip_);
-        requireNonNull(desfireChip_, "DUOX card is not accessible as DESFireChip.");
-    }
-
-    const std::shared_ptr<logicalaccess::Chip> &chip() const
-    {
-        return chip_;
-    }
-
-    const std::shared_ptr<logicalaccess::DESFireCommands> &desfire() const
-    {
-        return desfireCommands_;
-    }
-
-    const std::shared_ptr<logicalaccess::DUOXCommands> &duox() const
-    {
-        return duoxCommands_;
-    }
-
-    const std::shared_ptr<logicalaccess::DESFireChip> &desfireChip() const
-    {
-        return desfireChip_;
-    }
-
-    auto crypto() const
-    {
-        const auto crypto = desfireChip_->getCrypto();
-        requireNonNull(crypto, "DESFire crypto context is not initialized.");
-        return crypto;
-    }
-
-    void selectPicc()
-    {
-        std::cout << "[INFO] Selecting PICC level...\n";
-        desfireCommands_->selectApplication(PICC_LEVEL_AID);
     }
 
     void selectTestApplication()
     {
-        assertTestAidIsNotPiccLevel();
-        desfireCommands_->selectApplication(DUOX_TEST_APPLICATION_AID);
-    }
-
-    void authenticatePicc()
-    {
-        selectPicc();
-        std::cout << "[INFO] Authenticating PICC Master Key...\n";
-        duoxCommands_->authenticateEV2First(PICC_MASTER_KEY_NO, createTestPiccMasterKey());
+        selectApplication(DUOX_TEST_APPLICATION_AID);
     }
 
     void authenticateTestApplication()
     {
-        selectTestApplication();
-        duoxCommands_->authenticateEV2First(TEST_APPLICATION_AUTH_KEY_NO, createTestApplicationAuthKey());
+        authenticateApplication(DUOX_TEST_APPLICATION_AID, TEST_APPLICATION_AUTH_KEY_NO, createTestApplicationAuthKey());
         assertTestApplicationContext();
     }
 
@@ -409,214 +219,6 @@ class DUOXTestContext
     {
         authenticateTestApplication();
     }
-
-  private:
-    /*
-     * Guardrail against accidentally treating the PICC level as the dedicated test
-     * application This does not verify the currently selected AID : callers must validate
-     * the card context before performing application-level operations
-     */
-    static void assertTestAidIsNotPiccLevel()
-    {
-        if (DUOX_TEST_APPLICATION_AID == PICC_LEVEL_AID)
-            throw std::runtime_error("Safety check failed : DUOX test application AID cannot equal PICC level.");
-    }
-
-    std::shared_ptr<logicalaccess::Chip> chip_;
-    std::shared_ptr<logicalaccess::DESFireCommands> desfireCommands_;
-    std::shared_ptr<logicalaccess::DUOXCommands> duoxCommands_;
-    std::shared_ptr<logicalaccess::DESFireChip> desfireChip_;
-};
-
-// ==============================================
-// Application lifecycle
-// ==============================================
-
-std::vector<unsigned int> listApplications(const std::shared_ptr<logicalaccess::DESFireCommands> &commands)
-{
-    requireNonNull(commands, "DESFire command interface is null.");
-
-    const auto applications = commands->getApplicationIDs();
-
-    std::cout << "\n========================================\n"
-              << " Applications currently on card\n"
-              << "========================================\n";
-
-    if (applications.empty())
-    {
-        std::cout << "[INFO] No applications reported.\n";
-    }
-    else
-    {
-        for (const auto aid : applications)
-            std::cout << "  - AID " << formatAid(aid) << '\n';
-    }
-    std::cout << "========================================\n";
-    return applications;
-}
-
-bool applicationExists(const std::vector<unsigned int> &applications, unsigned int aid)
-{
-    return std::find(applications.begin(), applications.end(), aid) != applications.end();
-}
-
-void deleteTestApplication(DUOXTestContext &context)
-{
-    std::cout << "[INFO] Selecting PICC level for test-application cleanup...\n";
-
-    context.authenticatePicc();
-
-    std::cout << "[INFO] Deleting ONLY test application " << formatAid(DUOX_TEST_APPLICATION_AID) << "...\n";
-
-    context.desfire()->deleteApplication(DUOX_TEST_APPLICATION_AID);
-
-    std::cout << "[PASS] Test application deleted.\n";
-}
-
-// Full erase is used by the default preparation mode because deleting the test application alone does not provide
-// the same clean NV-memory baseline required by these memory lifecycle tests
-void eraseTestCard(DUOXTestContext &context)
-{
-    std::cout << "\n========================================\n"
-              << " DUOX TEST CARD ERASE\n"
-              << "========================================\n"
-              << "[WARNING] This operation will permanently remove ALL applications and files from the card.\n"
-              << "[WARNING] The PICC Master Key will NOT be modified.\n";
-
-    context.authenticatePicc();
-
-    std::cout << "[INFO] Erasing / formatting PICC...\n";
-
-    // IMPORTANT :
-    // Erase is a PICC-level destructive operation !
-    // Do not rely on the previous authentication/session remaining valid after the erase
-    context.desfire()->erase();
-
-    std::cout << "[PASS] PICC erased successfully.\n";
-    std::cout << "[INFO] All applications and files were removed.\n";
-
-    const auto applications = context.desfire()->getApplicationIDs();
-
-    require(applications.empty(), "PICC erase completed but applications are still reported.");
-
-    std::cout << "[PASS] Application list is empty after erase.\n"
-              << "[INFO] NV memory is now available for reuse.\n"
-              << "========================================\n";
-}
-
-void prepareDUOXTestCard(DUOXTestContext &context)
-{
-    std::cout << "\n========================================\n"
-              << " DUOX CARD PREPARATION\n"
-              << "========================================\n";
-
-    // 1 - Show current applications before test preparation
-    const auto applications = listApplications(context.desfire());
-
-    // 2 - Format the card to release all previously allocated NV memory
-    // OR
-    // If dedicated test application already exists, deletes it
-    if (CARD_PREPARATION_MODE == DUOXCardPreparationMode::EraseCard)
-    {
-        std::cout << "[INFO] Preparation mode : FULL PICC ERASE\n";
-        eraseTestCard(context);
-    }
-    else
-    {
-        std::cout << "[INFO] Preparation mode : DELETE TEST APPLICATION ONLY\n";
-
-        if (applicationExists(applications, DUOX_TEST_APPLICATION_AID))
-        {
-            deleteTestApplication(context);
-        }
-        else
-        {
-            std::cout << "[INFO] Test application does not exist.\n";
-        }
-    }
-
-    const auto remaining = listApplications(context.desfire());
-    if (remaining.empty())
-        std::cout << "[PASS] No applications remain after card preparation.\n";
-
-    std::cout << "========================================\n";
-}
-
-// ==============================================
-// Test application RAII cleanup
-// ==============================================
-
-class DUOXTestApplicationGuard
-{
-  public:
-    explicit DUOXTestApplicationGuard(DUOXTestContext &context)
-        : context_(context)
-    {
-        require(DUOX_TEST_APPLICATION_AID != PICC_LEVEL_AID, "DUOX test application guard cannot target PICC level.");
-
-        // The guard is constructed only after CreateApplication succeeds
-        // From this point on cleanup owns responsibility for the test application
-        active_ = true;
-    }
-
-    ~DUOXTestApplicationGuard()
-    {
-        if (!active_)
-            return;
-
-        try
-        {
-            cleanup();
-        }
-        catch (const std::exception &exception)
-        {
-            std::cerr << "[WARNING] Failed to automatically delete DUOX test application "
-                      << formatAid(DUOX_TEST_APPLICATION_AID) << " during automatic cleanup : " << exception.what()
-                      << '\n' << "[WARNING] Manual cleanup may be required.\n";
-        }
-        catch (...)
-        {
-            std::cerr << "[WARNING] Failed to automatically delete DUOX test application "
-                      << formatAid(DUOX_TEST_APPLICATION_AID)
-                      << " during automatic cleanup due to an unknown error.\n"
-                      << "[WARNING] Manual cleanup may be required.\n";
-        }
-    }
-
-    DUOXTestApplicationGuard(const DUOXTestApplicationGuard &)            = delete;
-    DUOXTestApplicationGuard &operator=(const DUOXTestApplicationGuard &) = delete;
-
-    void cleanup()
-    {
-        if (!active_)
-            return;
-
-        context_.authenticatePicc();
-        const auto applications = context_.desfire()->getApplicationIDs();
-
-        if (!applicationExists(applications, DUOX_TEST_APPLICATION_AID))
-        {
-            active_ = false;
-            std::cout << "[CLEANUP] Test application no longer exists.\n";
-            return;
-        }
-
-        std::cout << "[CLEANUP] Deleting ONLY DUOX test application " << formatAid(DUOX_TEST_APPLICATION_AID) << "...\n";
-
-        context_.desfire()->deleteApplication(DUOX_TEST_APPLICATION_AID);
-        const auto remaining = context_.desfire()->getApplicationIDs();
-
-        require(!applicationExists(remaining, DUOX_TEST_APPLICATION_AID),
-                "DUOX test application still exists after deletion.");
-
-        active_ = false;
-
-        std::cout << "[CLEANUP] DUOX test application deleted.\n";
-    }
-
-  private:
-    DUOXTestContext &context_;
-    bool active_ = false;
 };
 
 // ==============================================
@@ -629,20 +231,14 @@ class DUOXTestApplicationGuard
  * No other application and no PICC data are intentionally modified,
  * except the PICC-level authentication required to create/delete the dedicated test application
  */
-void printTestSafetyPolicy()
+void printTestSafetyPolicy(const DUOXTestContext &context)
 {
-    std::cout << "\n================= DUOX TEST SAFETY POLICY =================\n"
-              << "[SAFETY] Test AID                      : " << formatAid(DUOX_TEST_APPLICATION_AID) << '\n'
-              << "[SAFETY] PICC operations               : RESTRICTED TO TEST LIFECYCLE\n"
-              << "[SAFETY] PICC Master Key               : AUTHENTICATION ONLY\n"
-              << "[SAFETY] Application creation/deletion : ONLY " << formatAid(DUOX_TEST_APPLICATION_AID) << "\n"
-              << "[SAFETY] ChangeKey                     : APPLICATION KEY 1 ONLY\n"
-              << "[SAFETY] SetConfiguration              : DISABLED\n"
-              << "[SAFETY] Key-set operations            : DISABLED\n"
-              << "[SAFETY] Other application AIDs        : NEVER TOUCHED\n"
-              << "[SAFETY] ManageKeyPair                 : ALLOWED ONLY after explicit test-AID authentication\n"
-              << "============================================================\n";
+    context.printSafetyPolicy({{"ChangeKey", "APPLICATION KEY 1 ONLY"},
+                               {"SetConfiguration", "DISABLED"},
+                               {"Key-set operations", "DISABLED"},
+                               {"ManageKeyPair", "ONLY after explicit test-AID authentication"}});
 }
+
 
 // ==============================================
 // Test helpers
@@ -679,6 +275,7 @@ void authenticateWithKey(DUOXTestContext &context, std::uint8_t keyNo,
     requireEV2TestAuthentication(context, keyNo);
 }
 
+/** \brief Changes a test application key, authenticates with the new key and restores the original key. */
 void changeAndVerifyKey(DUOXTestContext &context, std::uint8_t keyNo, std::uint8_t keySetNo,
                         const std::shared_ptr<logicalaccess::DESFireKey> &key, bool useEV2Command)
 {
@@ -706,8 +303,6 @@ void testAuthenticateEV2NonFirst(DUOXTestContext &context)
     constexpr std::uint8_t TEST_KEY_SLOT = 0;
     constexpr std::uint8_t TEST_KEY_NO   = TEST_APPLICATION_AUTH_KEY_NO;
 
-    std::cout << "\n[TEST 0] Verify AuthenticateEV2NonFirst key store fallback...\n";
-
     const auto crypto = context.crypto();
 
     const auto storedKey = crypto->getKey(TEST_KEY_SLOT, TEST_KEY_NO);
@@ -718,24 +313,24 @@ void testAuthenticateEV2NonFirst(DUOXTestContext &context)
     require(storedKey->getKeyType() == logicalaccess::DF_KEY_AES,
             "AuthenticateEV2NonFirst test failed : key returned by DESFireCrypto has the wrong key type.");
 
-    std::cout << "[PASS] DESFireCrypto contains the expected authentication key.\n";
+    log::pass("DESFireCrypto contains the expected authentication key.");
 
     // Do NOT pass testAuthKey here : this is specifically testing the fallback path that
     // retrieves the authentication key from DESFireCrypto
     context.duox()->authenticateEV2NonFirst(TEST_KEY_NO);
 
-    std::cout << "[PASS] AuthenticateEV2NonFirst succeeded using the crypto key store fallback.\n";
+    log::pass("AuthenticateEV2NonFirst succeeded using the crypto key store fallback.");
 
     // AuthenticateEV2NonFirst must not change the selected application
     const auto cryptoAfterAuth = context.crypto();
 
     if (!cryptoAfterAuth)
-        throw std::runtime_error("AuthenticateEV2NonFirst test failed : crypto context became null after authentication.");
+        throw TestFailure("AuthenticateEV2NonFirst test failed : crypto context became null after authentication.");
 
     if (cryptoAfterAuth->d_currentAid != DUOX_TEST_APPLICATION_AID)
-        throw std::runtime_error("SAFETY FAILURE : AuthenticateEV2NonFirst changed the current application.");
+        throw TestFailure("SAFETY FAILURE : AuthenticateEV2NonFirst changed the current application.");
 
-    std::cout << "[PASS] Current AID remains the dedicated DUOX test application.\n";
+    log::pass("Current AID remains the dedicated DUOX test application.");
 }
 
 // -------------------------------------------------------------------------
@@ -743,7 +338,6 @@ void testAuthenticateEV2NonFirst(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testGenerateP256(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 1] Generate NIST P-256 key pair...\n";
 
     const auto publicKey = context.duox()->manageKeyPair(
         TEST_ECC_KEY_SLOT_P256, logicalaccess::DUOXManageKeyPairOption::GenerateKeyPair,
@@ -753,8 +347,8 @@ void testGenerateP256(DUOXTestContext &context)
     require(!publicKey.empty(),
             "DUOX NIST P-256 generation returned an empty public key.");
 
-    std::cout << "[PASS] NIST P-256 key pair generated.\n"
-              << "[INFO] Public key size : " << publicKey.size() << " bytes\n";
+    log::pass("NIST P-256 key pair generated.");
+    log::info("Public key size : " + std::to_string(publicKey.size()) + " bytes");
 }
 
 // -------------------------------------------------------------------------
@@ -762,7 +356,6 @@ void testGenerateP256(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testGenerateBrainpool(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 2] Generate Brainpool P-256 R1 key pair...\n";
 
     const auto publicKey = context.duox()->manageKeyPair(
         TEST_ECC_KEY_SLOT_BRAINPOOL,
@@ -772,8 +365,8 @@ void testGenerateBrainpool(DUOXTestContext &context)
 
     require(!publicKey.empty(), "DUOX Brainpool P-256 R1 generation returned an empty public key.");
 
-    std::cout << "[PASS] Brainpool P-256 R1 key pair generated.\n"
-              << "[INFO] Public key size : " << publicKey.size() << " bytes\n";
+    log::pass("Brainpool P-256 R1 key pair generated.");
+    log::info("Public key size : " + std::to_string(publicKey.size()) + " bytes");
 }
 
 // -------------------------------------------------------------------------
@@ -781,7 +374,6 @@ void testGenerateBrainpool(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testImportP256(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 3] Import P-256 private key...\n";
 
     // P-256 private scalar d = 1, encoded as a 32-byte big-endian value
     const ByteVector privateKey{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -800,7 +392,7 @@ void testImportP256(DUOXTestContext &context)
     // ImportPrivateKey is not expected to return a generated public key through this API
     require(result.empty(), "DUOX P-256 private key import returned unexpected response data.");
 
-    std::cout << "[PASS] P-256 private key imported.\n";
+    log::pass("P-256 private key imported.");
 }
 
 
@@ -809,7 +401,6 @@ void testImportP256(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testUpdateMetadata(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 4] Update ECC key metadata...\n";
 
     /*
      * Test 4 is intentionally self-contained :
@@ -818,9 +409,7 @@ void testUpdateMetadata(DUOXTestContext &context)
      * Do not rely on TEST 1/2 having been executed before this test !
      */
 
-    std::cout << "[INFO] Preparing ECC key slot 0x" << std::hex
-              << static_cast<unsigned int>(TEST_ECC_KEY_SLOT_METADATA) << std::dec
-              << " for metadata update...\n";
+    log::info(std::string("Preparing ECC key slot ") + hexValue(TEST_ECC_KEY_SLOT_METADATA) + " for metadata update...");
 
     const auto publicKey = context.duox()->manageKeyPair(
         TEST_ECC_KEY_SLOT_METADATA,
@@ -830,7 +419,7 @@ void testUpdateMetadata(DUOXTestContext &context)
 
     require(!publicKey.empty(), "DUOX metadata test setup failed : ECC key generation returned an empty public key.");
 
-    std::cout << "[INFO] ECC key successfully created in dedicated metadata-test slot.\n";
+    log::info("ECC key successfully created in dedicated metadata-test slot.");
 
     const auto result = context.duox()->manageKeyPair(
         TEST_ECC_KEY_SLOT_METADATA,
@@ -841,7 +430,7 @@ void testUpdateMetadata(DUOXTestContext &context)
     // UpdateMetadata is not expected to return any response data
     require(result.empty(), "ECC metadata update returned unexpected response data.");
 
-    std::cout << "[PASS] ECC key metadata updated.\n";
+    log::pass("ECC key metadata updated.");
 }
 
 // -------------------------------------------------------------------------
@@ -851,7 +440,6 @@ void testCreateCARootKey(DUOXTestContext &context)
 {
     // Exercise the interaction between ManageKeyPair and ManageCARootKey by generating a
     // public key and using it immediately as the CA Root Key input
-    std::cout << "\n[TEST 5] Create CA Root Key...\n";
 
     /*
      * Generate a fresh P-256 key pair and use its public key as the input for ManageCARootKey
@@ -873,7 +461,7 @@ void testCreateCARootKey(DUOXTestContext &context)
         DUOX_TEST_CA_ACCESS_RIGHTS, DUOX_TEST_CA_WRITE_ACCESS, DUOX_TEST_CA_READ_ACCESS,
         DUOX_TEST_CA_CRL_FILE, DUOX_TEST_CA_CRL_FILE_AID, publicKey, DUOX_TEST_CA_ISSUER);
 
-    std::cout << "[PASS] CA Root Key created successfully.\n";
+    log::pass("CA Root Key created successfully.");
 }
 
 // -------------------------------------------------------------------------
@@ -881,7 +469,6 @@ void testCreateCARootKey(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testExportKey(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 6] Export ECC public key...\n";
 
     const auto key = context.duox()->exportKey(TEST_CA_ROOT_KEY_SLOT, DUOX_COMM_MODE);
 
@@ -890,8 +477,8 @@ void testExportKey(DUOXTestContext &context)
     require(key[0] == 0x04,
         "DUOX ExportKey returned a P-256 public key which is not encoded as an uncompressed ECC point.");
 
-    std::cout << "[PASS] DUOX P-256 public key exported successfully.\n"
-              << "[INFO] Exported public key size : " << key.size() << " bytes\n";
+    log::pass("DUOX P-256 public key exported successfully.");
+    log::info("Exported public key size : " + std::to_string(key.size()) + " bytes");
 }
 
 // -------------------------------------------------------------------------
@@ -899,7 +486,6 @@ void testExportKey(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testApplicationKeySettings(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 7] Get DUOX application key settings...\n";
 
     const auto settings = context.duox()->getKeySettings();
 
@@ -914,11 +500,9 @@ void testApplicationKeySettings(DUOXTestContext &context)
     require(settings.caRootKeys.empty(),
             "DUOX base GetKeySettings unexpectedly returned CA Root Key metadata.");
 
-    std::cout << "[PASS] DUOX application key settings retrieved successfully.\n";
-    std::cout << "[INFO] Number of keys : "
-              << static_cast<unsigned int>(settings.numberOfKeys) << '\n';
-    std::cout << "[INFO] Key type       : 0x" << std::hex
-              << static_cast<unsigned int>(settings.keyType) << std::dec << '\n';
+    log::pass("DUOX application key settings retrieved successfully.");
+    log::field("Number of keys", static_cast<unsigned int>(settings.numberOfKeys));
+    log::field("Key type", hexValue(settings.keyType));
 }
 
 // -------------------------------------------------------------------------
@@ -926,7 +510,6 @@ void testApplicationKeySettings(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testDefaultKeySettings(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 8] Verify default GetKeySettings overload...\n";
 
     const auto defaultSettings = context.duox()->getKeySettings();
     const auto explicitSettings = context.duox()->getKeySettings(GET_KEY_SETTINGS_DEFAULT);
@@ -946,8 +529,7 @@ void testDefaultKeySettings(DUOXTestContext &context)
     require(defaultSettings.hasApplicationKeySetSettings == explicitSettings.hasApplicationKeySetSettings,
             "DUOX GetKeySettings() and GetKeySettings(0x00) returned different application key-set state.");
 
-    std::cout
-        << "[PASS] Default GetKeySettings overload behaves identically to option 0x00.\n";
+    log::pass("Default GetKeySettings overload behaves identically to option 0x00.");
 }
 
 // -------------------------------------------------------------------------
@@ -965,7 +547,6 @@ void testECCMetadata(DUOXTestContext &context)
      * Do not rely on the order in which the card returns these entries
      * The semantic identifier is entry.keyNo
      */
-    std::cout << "\n[TEST 9] Get DUOX ECC private key metadata...\n";
 
     const auto settings = context.duox()->getKeySettings(GET_KEY_SETTINGS_ECC_PRIVATE_KEY);
 
@@ -978,7 +559,7 @@ void testECCMetadata(DUOXTestContext &context)
                 std::to_string(EXPECTED_ECC_METADATA_COUNT) + ", received " +
                 std::to_string(settings.eccPrivateKeys.size()) + ".");
 
-    const auto validate = [&](std::size_t index, std::uint8_t keyNo, logicalaccess::CurveID curve)
+    const auto validate = [&settings](std::size_t index, std::uint8_t keyNo, logicalaccess::CurveID curve)
     {
         const auto &entry = settings.eccPrivateKeys[index];
 
@@ -1005,16 +586,14 @@ void testECCMetadata(DUOXTestContext &context)
     // Slot 3 : metadata update test key
     validate(3, TEST_ECC_KEY_SLOT_METADATA, logicalaccess::CurveID::NIST_P256);
 
-    std::cout << "[PASS] DUOX ECC private key metadata retrieved and validated.\n";
+    log::pass("DUOX ECC private key metadata retrieved and validated.");
 
     for (const auto &entry : settings.eccPrivateKeys)
     {
-        std::cout << "[INFO] ECC slot " << static_cast<unsigned int>(entry.keyNo)
-                  << " : CurveID=" << static_cast<unsigned int>(entry.curveId)
-                  << ", KeyPolicy=0x" << std::hex << entry.keyPolicy << ", WriteAccess=0x"
-                  << static_cast<unsigned int>(entry.writeAccess)
-                  << ", KUC limit=" << std::dec << entry.keyUsageCtrLimit
-                  << ", KUC=" << entry.keyUsageCtr << '\n';
+        log::info("ECC slot " + std::to_string(entry.keyNo) + " : CurveID=" +
+                  std::to_string(static_cast<unsigned int>(entry.curveId)) + ", KeyPolicy=" + hexValue(entry.keyPolicy, 4) +
+                  ", WriteAccess=" + hexValue(entry.writeAccess) + ", KUC limit=" +
+                  std::to_string(entry.keyUsageCtrLimit) + ", KUC=" + std::to_string(entry.keyUsageCtr));
     }
 }
 
@@ -1023,7 +602,6 @@ void testECCMetadata(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testCARootMetadata(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 10] Get DUOX CA Root Key metadata...\n";
 
     const auto settings = context.duox()->getKeySettings(GET_KEY_SETTINGS_CA_ROOT_KEY);
 
@@ -1060,15 +638,14 @@ void testCARootMetadata(DUOXTestContext &context)
     require(entry.crlFileAid == 0x000000,
             "DUOX CA Root Key metadata indicates an unexpected CRL file AID.");
 
-    std::cout << "[PASS] DUOX CA Root Key metadata retrieved and validated.\n";
-    std::cout << "[INFO] CA Root Key slot : " << static_cast<unsigned int>(entry.keyNo) << '\n';
-    std::cout << "[INFO] CurveID          : " << static_cast<unsigned int>(entry.curveId) << '\n';
-    std::cout << "[INFO] AccessRights     : 0x" << std::hex << entry.accessRights << '\n';
-    std::cout << "[INFO] WriteAccess      : 0x" << static_cast<unsigned int>(entry.writeAccess) << '\n';
-    std::cout << "[INFO] ReadAccess       : 0x" << static_cast<unsigned int>(entry.readAccess) << '\n';
-    std::cout << "[INFO] CRLFile          : 0x" << static_cast<unsigned int>(entry.crlFile) << '\n';
-    std::cout << "[INFO] CRLFileAID       : 0x" << std::setw(6) << std::setfill('0')
-              << entry.crlFileAid << std::dec << '\n';
+    log::pass("DUOX CA Root Key metadata retrieved and validated.");
+    log::field("CA Root Key slot", static_cast<unsigned int>(entry.keyNo));
+    log::field("CurveID", static_cast<unsigned int>(entry.curveId));
+    log::field("AccessRights", hexValue(entry.accessRights, 4));
+    log::field("WriteAccess", hexValue(entry.writeAccess));
+    log::field("ReadAccess", hexValue(entry.readAccess));
+    log::field("CRLFile", hexValue(entry.crlFile));
+    log::field("CRLFileAID", hexValue(entry.crlFileAid, 6));
 }
 
 // -------------------------------------------------------------------------
@@ -1076,7 +653,6 @@ void testCARootMetadata(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testCARootMetadataExportConsistency(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 11] Cross-check CA Root Key metadata and ExportKey...\n";
 
     const auto metadata = context.duox()->getKeySettings(GET_KEY_SETTINGS_CA_ROOT_KEY);
     const auto exported = context.duox()->exportKey(TEST_CA_ROOT_KEY_SLOT, DUOX_COMM_MODE);
@@ -1093,7 +669,7 @@ void testCARootMetadataExportConsistency(DUOXTestContext &context)
     require(exported[0] == 0x04,
             "ExportKey returned a non-uncompressed P-256 public key.");
 
-    std::cout << "[PASS] CA Root Key metadata is consistent with ExportKey.\n";
+    log::pass("CA Root Key metadata is consistent with ExportKey.");
 }
 
 // -------------------------------------------------------------------------
@@ -1101,7 +677,6 @@ void testCARootMetadataExportConsistency(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testPiccKeySettings(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 12] Get PICC-level DUOX key settings...\n";
 
     // This is a read-only operation
     // Selecting PICC level does not modify the card
@@ -1112,14 +687,14 @@ void testPiccKeySettings(DUOXTestContext &context)
     // DUOX PICC level must contain exactly one AES key
     requireAESKeySettings(settings, 1, true);
 
-    std::cout << "[PASS] PICC-level GetKeySettings validated successfully.\n";
+    log::pass("PICC-level GetKeySettings validated successfully.");
 
     // Return to the dedicated test application immediately
     context.restoreTestAuthentication();
     // Selecting an application does not restore the previous EV2 session.
     // Re-authenticate explicitly before continuing with authenticated tests
 
-    std::cout << "[PASS] Dedicated DUOX application reselected and EV2 authentication restored.\n";
+    log::pass("Dedicated DUOX application reselected and EV2 authentication restored.");
 }
 
 // -------------------------------------------------------------------------
@@ -1127,7 +702,6 @@ void testPiccKeySettings(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testChangeKey(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 13] ChangeKey : replace a non-authenticated application key...\n";
 
     constexpr std::uint8_t KEY_SET_NO = 0;
     constexpr std::uint8_t KEY_NO     = SAFE_CHANGE_KEY_NO;
@@ -1139,21 +713,21 @@ void testChangeKey(DUOXTestContext &context)
     // ---------------------------------------------------------------------
     const auto key = makeTestAESKey(CHANGE_KEY_VALUE_A, 0x01);
 
-    std::cout << "[INFO] Changing ONLY application key " << static_cast<unsigned int>(KEY_NO) << "...\n";
+    log::info("Changing ONLY application key " + std::to_string(static_cast<unsigned int>(KEY_NO)) + "...");
 
     // ---------------------------------------------------------------------
     // Change key 1 while authenticated with key 0
     // ---------------------------------------------------------------------
     context.duox()->changeKey(KEY_NO, key);
 
-    std::cout << "[PASS] Non-authenticated application key changed successfully.\n";
+    log::pass("Non-authenticated application key changed successfully.");
 
     const auto crypto = context.crypto();
 
     // Authentication with key 0 must remain valid
     requireEV2TestAuthentication(context);
 
-    std::cout << "[PASS] Existing EV2 authentication remains valid.\n";
+    log::pass("Existing EV2 authentication remains valid.");
 
     // ---------------------------------------------------------------------
     // Verify host-side key store
@@ -1168,18 +742,18 @@ void testChangeKey(DUOXTestContext &context)
     require(stored->getData() == key->getData(),
         "ChangeKey test : host-side key material does not match the replacement key.");
 
-    std::cout << "[PASS] Host-side crypto key store updated correctly.\n";
+    log::pass("Host-side crypto key store updated correctly.");
 
     // ---------------------------------------------------------------------
     // Verify card-side key by authenticating with key 1
     //
     // This is important : previous checks only prove that LogicalAccess updated its local key store
     // ---------------------------------------------------------------------
-    std::cout << "[INFO] Authenticating with the newly changed key...\n";
+    log::info("Authenticating with the newly changed key...");
 
     authenticateWithKey(context, KEY_NO, key);
 
-    std::cout << "[PASS] Changed application key successfully authenticated.\n";
+    log::pass("Changed application key successfully authenticated.");
 
     // ---------------------------------------------------------------------
     // Restore the normal test authentication context : key 0.
@@ -1187,7 +761,7 @@ void testChangeKey(DUOXTestContext &context)
 
     context.restoreTestAuthentication();
 
-    std::cout << "[PASS] Authentication restored to application key 0.\n";
+    log::pass("Authentication restored to application key 0.");
 }
 
 // -------------------------------------------------------------------------
@@ -1195,7 +769,6 @@ void testChangeKey(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testChangeKeyEV2(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 14] ChangeKeyEV2 end-to-end test...\n";
 
     constexpr std::uint8_t KEY_NO     = SAFE_CHANGE_KEY_NO;
     constexpr std::uint8_t KEY_SET_NO = 0;
@@ -1204,13 +777,11 @@ void testChangeKeyEV2(DUOXTestContext &context)
 
     const auto key = makeTestAESKey(CHANGE_KEY_VALUE_B, 0x02);
 
-    std::cout << "[INFO] Changing ONLY application key "
-              << static_cast<unsigned int>(KEY_NO) << " in test keyset "
-              << static_cast<unsigned int>(KEY_SET_NO) << "...\n";
+    log::info("Changing ONLY application key " + std::to_string(static_cast<unsigned int>(KEY_NO)) + " in test keyset " + std::to_string(static_cast<unsigned int>(KEY_SET_NO)) + "...");
 
     context.duox()->changeKeyEV2(KEY_SET_NO, KEY_NO, key);
 
-    std::cout << "[PASS] ChangeKeyEV2 command completed.\n";
+    log::pass("ChangeKeyEV2 command completed.");
 
     // -------------------------------------------------------------
     // Host-side verification
@@ -1228,11 +799,11 @@ void testChangeKeyEV2(DUOXTestContext &context)
     // CARD-SIDE verification
     // -------------------------------------------------------------
 
-    std::cout << "[INFO] Authenticating with key 1 after ChangeKeyEV2...\n";
+    log::info("Authenticating with key 1 after ChangeKeyEV2...");
 
     authenticateWithKey(context, KEY_NO, key);
 
-    std::cout << "[PASS] ChangeKeyEV2 changed key authenticates successfully.\n";
+    log::pass("ChangeKeyEV2 changed key authenticates successfully.");
 
     // -------------------------------------------------------------
     // Restore key-0 authentication.
@@ -1240,7 +811,7 @@ void testChangeKeyEV2(DUOXTestContext &context)
 
     context.restoreTestAuthentication();
 
-    std::cout << "[PASS] ChangeKeyEV2 test authentication restored.\n";
+    log::pass("ChangeKeyEV2 test authentication restored.");
 }
 
 // -------------------------------------------------------------------------
@@ -1248,7 +819,6 @@ void testChangeKeyEV2(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testChangeKeyInteroperability(DUOXTestContext &context)
 {
-    std::cout << "\n[TEST 15] ChangeKey <-> ChangeKeyEV2 interoperability...\n";
 
     constexpr std::uint8_t KEY_NO     = SAFE_CHANGE_KEY_NO;
     constexpr std::uint8_t KEY_SET_NO = 0;
@@ -1263,12 +833,12 @@ void testChangeKeyInteroperability(DUOXTestContext &context)
     // Step 1: ChangeKey
     // -------------------------------------------------------------
 
-    std::cout << "[STEP 1] ChangeKey -> key A...\n";
+    log::info("Step 1/3 : ChangeKey -> key A...");
 
     context.duox()->changeKey(KEY_NO, keyA);
     authenticateWithKey(context, KEY_NO, keyA);
 
-    std::cout << "[PASS] ChangeKey -> key A.\n";
+    log::pass("ChangeKey -> key A.");
 
     // -------------------------------------------------------------
     // Return to key 0
@@ -1280,12 +850,12 @@ void testChangeKeyInteroperability(DUOXTestContext &context)
     // Step 2: ChangeKeyEV2
     // -------------------------------------------------------------
 
-    std::cout << "[STEP 2] ChangeKeyEV2 -> key B...\n";
+    log::info("Step 2/3 : ChangeKeyEV2 -> key B...");
 
     context.duox()->changeKeyEV2(KEY_SET_NO, KEY_NO, keyB);
     authenticateWithKey(context, KEY_NO, keyB);
 
-    std::cout << "[PASS] ChangeKeyEV2 -> key B.\n";
+    log::pass("ChangeKeyEV2 -> key B.");
 
     // -------------------------------------------------------------
     // Return to key 0
@@ -1297,12 +867,12 @@ void testChangeKeyInteroperability(DUOXTestContext &context)
     // Step 3: ChangeKey again
     // -------------------------------------------------------------
 
-    std::cout << "[STEP 3] ChangeKey -> key C...\n";
+    log::info("Step 3/3 : ChangeKey -> key C...");
 
     context.duox()->changeKey(KEY_NO, keyC);
     authenticateWithKey(context, KEY_NO, keyC);
 
-    std::cout << "[PASS] ChangeKey -> key C.\n";
+    log::pass("ChangeKey -> key C.");
 
     // -------------------------------------------------------------
     // IMPORTANT: restore key-0 authentication before anything else.
@@ -1310,7 +880,7 @@ void testChangeKeyInteroperability(DUOXTestContext &context)
 
     context.restoreTestAuthentication();
 
-    std::cout << "[PASS] ChangeKey / ChangeKeyEV2 interoperability verified.\n";
+    log::pass("ChangeKey / ChangeKeyEV2 interoperability verified.");
 }
 
 // -------------------------------------------------------------------------
@@ -1318,24 +888,15 @@ void testChangeKeyInteroperability(DUOXTestContext &context)
 // -------------------------------------------------------------------------
 void testCommitReaderIDRejectsInvalidLength(DUOXTestContext &context)
 {
-    std::cout << "\n[Transaction Management] Reject invalid Reader ID...\n";
 
     const ByteVector invalidReaderID{0x01, 0x02, 0x03};
 
-    bool rejected = false;
+    // The length is validated locally : nothing is sent to the card
+    expectThrows<logicalaccess::LibLogicalAccessException>(
+        [&context, &invalidReaderID]() { context.duox()->commitReaderID(invalidReaderID); },
+        "CommitReaderID with a 3-byte Reader ID");
 
-    try
-    {
-        context.duox()->commitReaderID(invalidReaderID);
-    }
-    catch (const std::exception &)
-    {
-        rejected = true;
-    }
-
-    require(rejected, "CommitReaderID accepted an invalid Reader ID length.");
-
-    std::cout << "[PASS] Invalid Reader ID rejected.\n";
+    log::pass("Invalid Reader ID rejected.");
 }
 
 // ==============================================
@@ -1349,33 +910,34 @@ void createTestApplication(DUOXTestContext &context)
     // Re-select and re-authenticate after erase before creating the test application
     context.authenticatePicc();
 
-    std::cout << "\n[INFO] Creating dedicated DUOX test application " << formatAid(DUOX_TEST_APPLICATION_AID) << "...\n";
 
-    context.duox()->createApplication(DUOX_TEST_APPLICATION_AID, logicalaccess::KS_DEFAULT, 2, logicalaccess::DF_KEY_AES);
+    context.requireApplicationAbsent(DUOX_TEST_APPLICATION_AID);
 
-    std::cout << "[PASS] Dedicated DUOX test application created.\n";
+    log::traceOperation("Create test application " + formatAid(DUOX_TEST_APPLICATION_AID), [&context]()
+                        { context.duox()->createApplication(DUOX_TEST_APPLICATION_AID, logicalaccess::KS_DEFAULT, 2,
+                                                            logicalaccess::DF_KEY_AES); });
+
+    log::ok("Dedicated DUOX test application created.");
 }
 
 } // namespace
 
-void runDUOXManageKeyPairTests(const std::shared_ptr<logicalaccess::Chip> &chip)
+/** \brief Runs the DUOX key management suite on the connected card : launch cleanup, test application creation, tests, final cleanup. */
+int runDUOXManageKeyPairTests(const std::shared_ptr<logicalaccess::Chip> &chip)
 {
     DUOXTestContext context(chip);
 
-    std::cout << "\n========================================\n";
-    std::cout << " DUOX ManageKeyPair tests\n";
-    std::cout << "========================================\n";
 
     // Safety configuration (must exist for each set of test)
-    printTestSafetyPolicy();
+    printTestSafetyPolicy(context);
 
-    // 1 - Prepare the card
-    prepareDUOXTestCard(context);
+    // 1 - Prepare the card (launch cleanup)
+    context.prepare();
 
     // -------------------------------------------------------------------------
     // TEST 1 - FreeMem immediately after card preparation
     // -------------------------------------------------------------------------
-    std::cout << "\n[TEST 1] Query DUOX free NV memory before test application creation...\n";
+    log::info("Querying DUOX free NV memory before test application creation...");
 
     /*
      * FreeMem is a PICC-level command
@@ -1385,57 +947,39 @@ void runDUOXManageKeyPairTests(const std::shared_ptr<logicalaccess::Chip> &chip)
      */
     const auto freeMemory = context.duox()->freeMem();
 
-    std::cout << "[PASS] FreeMem succeeded.\n"
-              << "[INFO] Free NV memory before test application: " << freeMemory << " bytes\n";
+    log::ok("FreeMem succeeded.");
+    log::field("Free NV memory", std::to_string(freeMemory) + " bytes");
 
     // 2 - Create only the dedicated test application
+    // From this point the test application is owned by this execution : deleted at the end, even on failure
+    duoxtest::TestApplicationCleanup cleanup(context, {DUOX_TEST_APPLICATION_AID}, false);
     createTestApplication(context);
-
-    DUOXTestApplicationGuard cleanup(context);
+    cleanup.arm();
 
     // 3 - Select ONLY the dedicated application
-    std::cout << "[INFO] Selecting test application " << formatAid(DUOX_TEST_APPLICATION_AID) << "...\n";
-
     // 4 - Verify the actual LogicalAccess application context
     context.selectTestApplication();
 
-    const auto desfireChip = std::dynamic_pointer_cast<logicalaccess::DESFireChip>(chip);
-
-    if (!desfireChip)
-        throw std::runtime_error("DUOX card is not accessible as DESFireChip.");
-
     const auto crypto = context.crypto();
 
-    if (!crypto)
-        throw std::runtime_error("DESFire crypto context is not initialized.");
+    log::info("Current AID after selection : " + formatAid(crypto->d_currentAid));
 
-    std::cout << "[INFO] Current AID after selection : "
-              << formatAid(crypto->d_currentAid) << '\n';
-
-    std::cout << "[PASS] Correct DUOX test application selected.\n";
+    log::ok("Correct DUOX test application selected.");
 
     // 5 - Authenticate ONLY to the test application
-    std::cout << "[INFO] Authenticating to the dedicated DUOX application...\n";
-
     context.authenticateTestApplication();
-    testCommitReaderIDRejectsInvalidLength(context);
 
-    std::cout << "[PASS] Application authentication succeeded.\n";
+    log::ok("Application authentication succeeded.");
 
     // 6 - Verify AID again after authentication
-    const auto cryptoAfterAuth = context.crypto();
+    if (context.crypto()->d_currentAid != DUOX_TEST_APPLICATION_AID)
+        throw TestFailure("SAFETY FAILURE : current AID changed after authentication.");
 
-    if (!cryptoAfterAuth)
-        throw std::runtime_error("DESFire crypto context is not initialized after authentication.");
-
-    if (cryptoAfterAuth->d_currentAid != DUOX_TEST_APPLICATION_AID)
-        throw std::runtime_error("SAFETY FAILURE : current AID changed after authentication.");
-
-    std::cout << "[PASS] Authenticated context is still the dedicated DUOX test application.\n";
+    log::ok("Authenticated context is still the dedicated DUOX test application.");
 
     // 7 - Only now run ManageKeyPair tests
-    std::cout << "\n[SAFETY] All preconditions satisfied.\n"
-              << "[SAFETY] ManageKeyPair tests may now modify ECC keys ONLY inside the dedicated application.\n\n";
+    log::tagged("SAFETY", "All preconditions satisfied.");
+    log::tagged("SAFETY", "ManageKeyPair tests may now modify ECC keys ONLY inside the dedicated application.");
 
     /*
      * ManageKeyPair tests intentionally use Full communication mode
@@ -1444,33 +988,47 @@ void runDUOXManageKeyPairTests(const std::shared_ptr<logicalaccess::Chip> &chip)
      * Tests covering Plain and MAC communication modes should be added separately
      * rather than mixing communication-mode coverage into these functional tests
      */
+    TestSuite suite("DUOX ManageKeyPair");
+
+    // A failure may leave the card authentication state inconsistent : do not run the remaining tests
+    suite.setStopOnFirstFailure(true);
+
+    const auto add = [&suite, &context](const std::string &name, void (*test)(DUOXTestContext &))
+    { suite.add(name, [&context, test]() { test(context); }); };
+
+    // Transaction management
+    add("CommitReaderID rejects invalid Reader ID length", testCommitReaderIDRejectsInvalidLength);
+
     // Authentication / ManageKeyPair
-    testAuthenticateEV2NonFirst(context);
-    testGenerateP256(context);
-    testGenerateBrainpool(context);
-    testImportP256(context);
-    testUpdateMetadata(context);
+    add("Verify AuthenticateEV2NonFirst key store fallback", testAuthenticateEV2NonFirst);
+    add("Generate NIST P-256 key pair", testGenerateP256);
+    add("Generate Brainpool P-256 R1 key pair", testGenerateBrainpool);
+    add("Import P-256 private key", testImportP256);
+    add("Update ECC key metadata", testUpdateMetadata);
 
     // CA Root Key
-    testCreateCARootKey(context);
-    testExportKey(context);
+    add("Create CA Root Key", testCreateCARootKey);
+    add("Export ECC public key", testExportKey);
 
     // GetKeySettings
-    testApplicationKeySettings(context);
-    testDefaultKeySettings(context);
-    testECCMetadata(context);
-    testCARootMetadata(context);
-    testCARootMetadataExportConsistency(context);
-    testPiccKeySettings(context);
+    add("Get DUOX application key settings", testApplicationKeySettings);
+    add("Verify default GetKeySettings overload", testDefaultKeySettings);
+    add("Get DUOX ECC private key metadata", testECCMetadata);
+    add("Get DUOX CA Root Key metadata", testCARootMetadata);
+    add("Cross-check CA Root Key metadata and ExportKey", testCARootMetadataExportConsistency);
+    add("Get PICC-level DUOX key settings", testPiccKeySettings);
 
     // ChangeKey
-    testChangeKey(context);
-    testChangeKeyEV2(context);
-    testChangeKeyInteroperability(context);
-    
-    std::cout << "\n========================================\n"
-              << " DUOX ManageKeyPair tests completed\n"
-              << "========================================\n";
+    add("ChangeKey : replace a non-authenticated application key", testChangeKey);
+    add("ChangeKeyEV2 end-to-end test", testChangeKeyEV2);
+    add("ChangeKey <-> ChangeKeyEV2 interoperability", testChangeKeyInteroperability);
+
+    const int result = suite.run();
+
+    // Explicit cleanup so that its log appears before the end of the run (the destructor is the fallback)
+    cleanup.cleanup();
+
+    return result;
 }
 
 // ==============================================
@@ -1495,56 +1053,42 @@ int main()
      * 10 - The dedicated test application is deleted after the tests
      */
 
-    // EraseCard provides a clean NV-memory baseline for the test suite
-    // The DeleteTestApplication mode is intended for cases where preserving unrelated card content is required
+    log::banner("DUOX MANAGEKEYPAIR TEST SUITE");
+
     try
     {
-        if (CARD_PREPARATION_MODE == DUOXCardPreparationMode::EraseCard)
+        if (CARD_PREPARATION_MODE == duoxtest::CardPreparationMode::EraseCard)
         {
-            std::cout << "[WARNING] CARD_PREPARATION_MODE = EraseCard\n"
-                      << "[WARNING] ALL applications and files will be deleted.\n";
+            log::warn("CARD_PREPARATION_MODE = EraseCard");
+            log::warn("ALL applications and files will be deleted (unless a protected application is present).");
         }
         else
         {
-            std::cout << "[INFO] CARD_PREPARATION_MODE = DeleteTestApplication\n"
-                      << "[INFO] Only the dedicated test application may be deleted.\n";
+            log::info("CARD_PREPARATION_MODE = DeleteTestApplications");
+            log::info("Only the dedicated test application may be deleted.");
         }
 
-        const auto readerConfiguration = createReaderConfiguration();
-        const auto chip = waitForCard(readerConfiguration);
-        const auto reader = readerConfiguration->getReaderUnit();
+        CardSession session(cardReaderName());
+        session.waitForCard();
 
-        requireNonNull(reader, "Reader disappeared after card connection.");
-
-        std::cout << "[INFO] Card inserted on reader \"" << reader->getConnectedName() << "\"." << '\n';
-        const auto uid = reader->getNumber(chip);
-
-        std::cout << "[INFO] Card type : " << chip->getCardType() << '\n'
-                  << "[INFO] Card UID  : " << logicalaccess::BufferHelper::getHex(uid) << '\n';
-
-        if (!isDUOXCard(chip))
+        if (!duoxtest::isDUOXCard(session.chip()))
         {
-            std::cout << "[INFO] Card is not a DUOX card. Nothing will be modified.\n";
-            reader->disconnect();
+            log::info("Card is not a DUOX card. Nothing will be modified.");
             return EXIT_SUCCESS;
         }
 
-        std::cout << "[INFO] Card is a DUOX card.\n";
+        log::info("Card is a DUOX card.");
 
-        runDUOXManageKeyPairTests(chip);
-
-        reader->disconnect();
-        std::cout << "[INFO] Tests completed successfully." << std::endl;
-        return EXIT_SUCCESS;
+        return runDUOXManageKeyPairTests(session.chip());
     }
-    catch (const std::exception& exception)
+    catch (const std::exception& exception) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        std::cerr << "[ERROR] " << exception.what() << std::endl;
+        log::error(std::string("FATAL : ") + exception.what());
         return EXIT_FAILURE;
     }
-    catch (...)
+    catch (...) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        std::cerr << "[ERROR] Unknown exception." << std::endl;
+        log::error("FATAL : unknown exception.");
         return EXIT_FAILURE;
     }
 }

@@ -1,6 +1,6 @@
 /**
  * \file basic_authenticate.cpp
- * \brief DUOX certificate + ISOGeneralAuthenticate functional test
+ * \brief Real card DUOX certificate provisioning and ISOGeneralAuthenticate (ECC) integration test.
  *
  * This test intentionally remains an integration/functional test rather than a unit-test abstraction.
  * The goal is to preserve exhaustive hardware-level validation while making ownership, lifecycle, invariants
@@ -9,8 +9,6 @@
 
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/bufferhelper.hpp>
-#include <logicalaccess/dynlibrary/librarymanager.hpp>
-#include <logicalaccess/readerproviders/readerconfiguration.hpp>
 
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
@@ -25,18 +23,26 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <array>
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <ctime>
-#include <iomanip>
-#include <iostream>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <common/duox_test_card.hpp>
+#include <common/test_reader.hpp>
+#include <common/test_format.hpp>
+#include <common/test_openssl.hpp>
+#include <common/test_assert.hpp>
+#include <common/test_log.hpp>
+#include <common/test_runner.hpp>
+
+using namespace basic_test;
 
 namespace
 {
@@ -48,17 +54,11 @@ namespace
 namespace config
 {
 
-constexpr char READER_PROVIDER[] = "PCSC";
-constexpr char DESFIRE_READER_NAME[] = "HID Global OMNIKEY 5422CL Smartcard Reader 0";
-
-constexpr unsigned int CARD_INSERTION_TIMEOUT_MS = 15000;
-
 // Safety invariant : application tests must never operate at PICC level
 constexpr std::uint32_t PICC_AID = 0x000000;
 constexpr std::uint32_t TEST_AID = 0x123456;
 
 // AES keys used exclusively for card/application provisioning
-constexpr std::uint8_t PICC_MASTER_KEY        = 0;
 constexpr std::uint8_t APPLICATION_MASTER_KEY = 0;
 
 // DUOX ECC authentication key
@@ -130,49 +130,7 @@ constexpr ReaderCertificateMode TEST_READER_CERTIFICATE_MODE = ReaderCertificate
 
 [[noreturn]] void fail(const std::string &message)
 {
-    throw logicalaccess::LibLogicalAccessException(message);
-}
-
-template <typename T>
-void require(const T &condition, const std::string &message)
-{
-    if (!static_cast<bool>(condition))
-        fail(message);
-}
-
-template <typename T>
-void requireNotNull(const std::shared_ptr<T> &value, const char *description)
-{
-    if (!value)
-        fail(std::string(description) + " is null.");
-}
-
-std::string byteToHex(std::uint8_t value)
-{
-    std::ostringstream stream;
-    stream << "0x" << std::uppercase << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(value);
-    return stream.str();
-}
-
-std::string hexDump(const ByteVector &data)
-{
-    std::ostringstream stream;
-
-    for (std::size_t i = 0; i < data.size(); ++i)
-    {
-        if (i != 0)
-            stream << ' ';
-        stream << std::uppercase << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned int>(data[i]);
-    }
-
-    return stream.str();
-}
-
-std::string formatAid(std::uint32_t aid)
-{
-    std::ostringstream stream;
-    stream << std::uppercase << std::hex << std::setw(6) << std::setfill('0') << aid;
-    return stream.str();
+    throw TestFailure(message);
 }
 
 const char *readerCertificateModeName(ReaderCertificateMode mode)
@@ -195,51 +153,11 @@ bool certificateExpected(ReaderCertificateMode mode)
     fail("Invalid ReaderCertificateMode.");
 }
 
-// ==============================================
-// Output
-// ==============================================
-
-namespace output
-{
-
-void printSection(const std::string &title)
-{
-    std::cout << "\n========================================\n"
-              << ' ' << title << '\n'
-              << "========================================\n";
-}
-
-void printInfo(const std::string &message)
-{
-    std::cout << "[INFO] " << message << '\n';
-}
-
-void printPass(const std::string &message)
-{
-    std::cout << "[PASS] " << message << '\n';
-}
-
-void printWarning(const std::string &message)
-{
-    std::cout << "[WARNING] " << message << '\n';
-}
-
-void printError(const std::string &message)
-{
-    std::cerr << "[ERROR] " << message << '\n';
-}
-
-void printPlain(const std::string &message)
-{
-    std::cout << message << '\n';
-}
-
-} // namespace output
-
 // ============================================================================
 // Test configuration validation
 // ============================================================================
 
+/** \brief Static configuration checks executed before touching the card. */
 void validateTestConfiguration()
 {
     require(config::TEST_AID != config::PICC_AID, "FATAL safety failure : TEST_AID must never equal PICC_AID.");
@@ -324,27 +242,6 @@ using ParamHandle = OpenSSLHandle<OSSL_PARAM, OSSL_PARAM_free>;
 // OpenSSL error handling
 // ==============================================
 
-std::string opensslErrorString()
-{
-    std::ostringstream stream;
-    bool first = true;
-
-    while (const unsigned long error = ERR_get_error())
-    {
-        char buffer[256] = {};
-
-        ERR_error_string_n(error, buffer, sizeof(buffer));
-
-        if (!first)
-            stream << " | ";
-
-        stream << buffer;
-        first = false;
-    }
-
-    return first ? "No OpenSSL error available" : stream.str();
-}
-
 [[noreturn]] void throwOpenSSL(const std::string &operation)
 {
     fail(operation + " : " + opensslErrorString());
@@ -360,29 +257,11 @@ void checkOpenSSLResult(int result, const char *operation)
 // DESFire / DUOX object acquisition
 // ==============================================
 
-// TODO recreate a DUOXTestContext class later to contain set of commands as std::shared_ptr
-
-std::shared_ptr<logicalaccess::DESFireCommands> getDESFireCommands(const std::shared_ptr<logicalaccess::Chip> &chip)
-{
-    requireNotNull(chip, "Chip");
-    auto commands = std::dynamic_pointer_cast<logicalaccess::DESFireCommands>(chip->getCommands());
-    requireNotNull(commands, "DESFireCommands");
-    return commands;
-}
-
-std::shared_ptr<logicalaccess::DUOXCommands> getDUOXCommands(const std::shared_ptr<logicalaccess::Chip> &chip)
-{
-    requireNotNull(chip, "Chip");
-    auto commands = std::dynamic_pointer_cast<logicalaccess::DUOXCommands>(chip->getCommands());
-    requireNotNull(commands, "DUOXCommands");
-    return commands;
-}
-
 std::shared_ptr<logicalaccess::DESFireChip> getDESFireChip(const std::shared_ptr<logicalaccess::Chip> &chip)
 {
-    requireNotNull(chip, "Chip");
+    requireNonNull(chip, "Chip is null.");
     auto desfireChip = std::dynamic_pointer_cast<logicalaccess::DESFireChip>(chip);
-    requireNotNull(desfireChip, "DESFireChip");
+    requireNonNull(desfireChip, "DESFireChip is null.");
     return desfireChip;
 }
 
@@ -401,8 +280,8 @@ void assertCurrentAid(const std::shared_ptr<logicalaccess::Chip> &chip, std::uin
     if (crypto->d_currentAid != expectedAid)
     {
         std::ostringstream message;
-        message << "Wrong current AID. Expected 0x" << formatAid(expectedAid)
-                << ", actual 0x" << formatAid(crypto->d_currentAid);
+        message << "Wrong current AID. Expected " << formatAid(expectedAid)
+                << ", actual " << formatAid(crypto->d_currentAid);
         fail(message.str());
     }
 }
@@ -413,150 +292,6 @@ void assertTestApplicationSafety()
 }
 
 // ==============================================
-// DESFire key helpers
-// ==============================================
-
-std::shared_ptr<logicalaccess::DESFireKey> createZeroAESKey()
-{
-    auto key = std::make_shared<logicalaccess::DESFireKey>();
-    key->setKeyType(logicalaccess::DF_KEY_AES);
-    key->fromString("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
-    return key;
-}
-
-// ==============================================
-// Card/application helpers
-// ==============================================
-
-void selectPICC(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire)
-{
-    requireNotNull(desfire, "DESFireCommands");
-    desfire->selectApplication(config::PICC_AID);
-}
-
-void selectTestApplication(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
-                           const std::shared_ptr<logicalaccess::Chip> &chip)
-{
-    requireNotNull(desfire, "DESFireCommands");
-    assertTestApplicationSafety();
-    desfire->selectApplication(config::TEST_AID);
-    assertCurrentAid(chip, config::TEST_AID);
-    output::printPass("Dedicated DUOX test application selected.");
-}
-
-void authenticatePICC(const std::shared_ptr<logicalaccess::DUOXCommands> &duox)
-{
-    requireNotNull(duox, "DUOXCommands");
-    assertTestApplicationSafety();
-    output::printInfo("Authenticating PICC Master Key.");
-    duox->authenticateEV2First(config::PICC_MASTER_KEY, createZeroAESKey());
-    output::printPass("PICC Master Key authenticated.");
-}
-
-void authenticateApplication(const std::shared_ptr<logicalaccess::DUOXCommands> &duox,
-                             const std::shared_ptr<logicalaccess::Chip> &chip)
-{
-    requireNotNull(duox, "DUOXCommands");
-    assertTestApplicationSafety();
-    output::printInfo("Authenticating application Master Key.");
-    duox->authenticateEV2First(config::APPLICATION_MASTER_KEY, createZeroAESKey());
-    assertCurrentAid(chip, config::TEST_AID);
-    output::printPass("Application Master Key authenticated.");
-}
-
-std::vector<unsigned int> getApplications(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire)
-{
-    requireNotNull(desfire, "DESFireCommands");
-    return desfire->getApplicationIDs();
-}
-
-bool applicationExists(const std::vector<unsigned int> &applications, std::uint32_t aid)
-{
-    return std::find(applications.begin(), applications.end(), aid) != applications.end();
-}
-
-bool testApplicationExists(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire)
-{
-    return applicationExists(getApplications(desfire), config::TEST_AID);
-}
-
-// ==============================================
-// Card preparation
-// ==============================================
-
-enum class CardPreparationMode
-{
-    EraseCard,
-    DeleteTestApplication
-};
-
-constexpr CardPreparationMode CARD_PREPARATION_MODE = CardPreparationMode::EraseCard;
-
-// Required to release NV-Memory
-void eraseCard(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
-               const std::shared_ptr<logicalaccess::DUOXCommands> &duox)
-{
-    requireNotNull(desfire, "DESFireCommands");
-    requireNotNull(duox, "DUOXCommands");
-
-    assertTestApplicationSafety();
-
-    output::printWarning("FULL PICC ERASE requested.");
-
-    selectPICC(desfire);
-    output::printPass("Authenticating PICC Master Key for test-application lifecycle.");
-    authenticatePICC(duox);
-    desfire->erase();
-    selectPICC(desfire);
-
-    const auto applications = getApplications(desfire);
-    require(applications.empty(), "PICC erase completed but applications are still reported.");
-
-    output::printPass("PICC erased successfully.");
-}
-
-void deleteExistingTestApplication(
-    const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
-    const std::shared_ptr<logicalaccess::DUOXCommands> &duox)
-{
-    requireNotNull(desfire, "DESFireCommands");
-    requireNotNull(duox, "DUOXCommands");
-    assertTestApplicationSafety();
-
-    selectPICC(desfire);
-
-    if (!testApplicationExists(desfire))
-    {
-        output::printInfo("Dedicated test application does not exist.");
-        return;
-    }
-
-    authenticatePICC(duox);
-
-    output::printWarning("Deleting existing test application 0x" + formatAid(config::TEST_AID));
-    desfire->deleteApplication(config::TEST_AID);
-
-    require(!testApplicationExists(desfire), "Dedicated test application still exists after deletion.");
-
-    output::printPass("Existing dedicated test application deleted.");
-}
-
-void prepareCard(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
-                 const std::shared_ptr<logicalaccess::DUOXCommands> &duox)
-{
-    assertTestApplicationSafety();
-    output::printSection("DUOX CARD PREPARATION");
-
-    switch (CARD_PREPARATION_MODE)
-    {
-    case CardPreparationMode::EraseCard: eraseCard(desfire, duox); return;
-
-    case CardPreparationMode::DeleteTestApplication: deleteExistingTestApplication(desfire, duox); return;
-    }
-
-    fail("Unsupported card preparation mode.");
-}
-
 // ==============================================
 // P-256 key helpers
 // ==============================================
@@ -601,13 +336,13 @@ void assertP256EVPKey(EVP_PKEY *key, const char *description)
     require(key != nullptr, std::string(description) + " is null.");
     require(EVP_PKEY_base_id(key) == EVP_PKEY_EC, std::string(description) + " is not an EC key.");
 
-    char group[80]          = {};
+    std::array<char, 80> group{};
     std::size_t groupLength = 0;
 
-    checkOpenSSLResult(EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, group, sizeof(group), &groupLength),
+    checkOpenSSLResult(EVP_PKEY_get_utf8_string_param(key, OSSL_PKEY_PARAM_GROUP_NAME, group.data(), group.size(), &groupLength),
                        "EVP_PKEY_get_utf8_string_param(group)");
 
-    require(std::string(group, groupLength) == "prime256v1", std::string(description) + " is not a P-256 key.");
+    require(std::string(group.data(), groupLength) == "prime256v1", std::string(description) + " is not a P-256 key.");
 }
 
 ByteVector extractP256PublicKey(EVP_PKEY *key)
@@ -728,7 +463,7 @@ void addBasicConstraints(X509 *issuer, X509 *subject, const char *value)
     X509V3_set_ctx_nodb(&context);
     X509V3_set_ctx(&context, issuer, subject, nullptr, nullptr, 0);
 
-    X509_EXTENSION *rawExtension = X509V3_EXT_conf_nid(nullptr, &context, NID_basic_constraints, const_cast<char *>(value));
+    X509_EXTENSION *rawExtension = X509V3_EXT_conf_nid(nullptr, &context, NID_basic_constraints, value);
 
     if (!rawExtension)
         throwOpenSSL("X509V3_EXT_conf_nid");
@@ -929,7 +664,7 @@ void verifyCertificatePublicKey(const ByteVector &certificateDER,
     require(certificate.getPublicKeyCurveNID() == NID_X9_62_prime256v1, name + " public key is not P-256.");
 
     EVPKey certificateKey(certificate.getEVPPublicKey());
-    require(certificateKey, name + " has no public key.");
+    requireNonNull(certificateKey, name + " has no public key.");
 
     const EVPKey expectedKey = makeP256PublicKey(expectedPublicKey);
     require(EVP_PKEY_eq(certificateKey.get(), expectedKey.get()) == 1, name + " public key does not match expected key.");
@@ -959,7 +694,7 @@ void validateCertificate(const ByteVector &certificateDER, const ByteVector &exp
 
     verifyCertificateSignature(certificateDER, ca);
 
-    output::printPass(name + " contains the expected P-256 public key and is signed by Test CA.");
+    log::pass(name + " contains the expected P-256 public key and is signed by Test CA.");
 }
 
 // ==============================================
@@ -989,7 +724,7 @@ ReaderIdentity createReaderIdentity(const TestCA &ca)
     // Generate ONE reader key pair.
     // ------------------------------------------------------------
 
-    output::printInfo("Generating reader P-256 identity.");
+    log::info("Generating reader P-256 identity.");
     identity.key = generateP256Key();
 
     // ------------------------------------------------------------
@@ -1010,14 +745,14 @@ ReaderIdentity createReaderIdentity(const TestCA &ca)
     // ------------------------------------------------------------
 
     validateCertificate(identity.certificate, identity.publicKey, ca, "Reader Cert.A");
-    output::printPass("Reader identity created : Priv.A <-> Pub.A <-> Cert.A.");
+    log::pass("Reader identity created : Priv.A <-> Pub.A <-> Cert.A.");
 
     return identity;
 }
 
 void validateReaderIdentity(const ReaderIdentity &reader)
 {
-    require(reader.key, "Reader EVP key is null.");
+    requireNonNull(reader.key, "Reader EVP key is null.");
     require(reader.privateKey.size() == config::P256_PRIVATE_KEY_SIZE, "Reader private key must be 32 bytes.");
 
     assertP256PublicKey(reader.publicKey, "Reader public key");
@@ -1028,9 +763,9 @@ void validateReaderIdentity(const ReaderIdentity &reader)
     assertPublicKeysEqual(extractedPublicKey, reader.publicKey, "Reader key public component changed.");
 
     const EVPKey reconstructedPublicKey = makeP256PublicKey(reader.publicKey);
-    require(reconstructedPublicKey, "Unable to reconstruct reader public key.");
+    requireNonNull(reconstructedPublicKey, "Unable to reconstruct reader public key.");
 
-    output::printPass("Reader Priv.A / Pub.A / Cert.A are internally consistent.");
+    log::pass("Reader Priv.A / Pub.A / Cert.A are internally consistent.");
 }
 
 // ==============================================
@@ -1039,8 +774,8 @@ void validateReaderIdentity(const ReaderIdentity &reader)
 
 ByteVector generateCardKeyPair(const std::shared_ptr<logicalaccess::DUOXCommands> &duox)
 {
-    requireNotNull(duox, "DUOXCommands");
-    output::printInfo("Generating card ECC P-256 key pair with ManageKeyPair.");
+    requireNonNull(duox, "DUOXCommands is null.");
+    log::info("Generating card ECC P-256 key pair with ManageKeyPair.");
 
     const ByteVector publicKey = duox->manageKeyPair(
         config::CARD_ECC_KEY_NO, logicalaccess::DUOXManageKeyPairOption::GenerateKeyPair,
@@ -1048,8 +783,8 @@ ByteVector generateCardKeyPair(const std::shared_ptr<logicalaccess::DUOXCommands
         config::ECC_WRITE_ACCESS, config::KUC_LIMIT, {}, config::COMM_MODE);
 
     assertP256PublicKey(publicKey, "Card public key");
-    output::printInfo("Card Pub.B = " + hexDump(publicKey));
-    output::printPass("Card P-256 key pair generated.");
+    log::info("Card Pub.B = " + toHex(publicKey, " "));
+    log::pass("Card P-256 key pair generated.");
 
     return publicKey;
 }
@@ -1060,13 +795,13 @@ ByteVector generateCardKeyPair(const std::shared_ptr<logicalaccess::DUOXCommands
 
 void installCARootKey(const std::shared_ptr<logicalaccess::DUOXCommands> &duox, const TestCA &ca)
 {
-    requireNotNull(duox, "DUOXCommands");
+    requireNonNull(duox, "DUOXCommands is null.");
 
     const ByteVector publicKey = ca.publicKey();
     assertP256PublicKey(publicKey, "CA public key");
 
-    output::printInfo("Installing Test CA as DUOX CA Root Key.");
-    output::printInfo("CA public key = " + hexDump(publicKey));
+    log::info("Installing Test CA as DUOX CA Root Key.");
+    log::info("CA public key = " + toHex(publicKey, " "));
 
     // One of the most important pieces of the test :
     // CA public key installed in DUOX MUST be the public key corresponding to the private key that signed Cert.A/Cert.B
@@ -1076,7 +811,7 @@ void installCARootKey(const std::shared_ptr<logicalaccess::DUOXCommands> &duox, 
                           config::CA_CRL_FILE_AID, publicKey, config::CA_ISSUER,
                           config::COMM_MODE);
 
-    output::printPass("DUOX CA Root Key installed.");
+    log::pass("DUOX CA Root Key installed.");
 }
 
 // ==============================================
@@ -1091,48 +826,48 @@ void validateCertificateFileSize(std::size_t size)
 
 void createCertificateFile(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire, std::size_t size)
 {
-    requireNotNull(desfire, "DESFireCommands");
+    requireNonNull(desfire, "DESFireCommands is null.");
     validateCertificateFileSize(size);
 
-    output::printInfo("Creating StandardData certificate file.");
+    log::info("Creating StandardData certificate file.");
 
     desfire->createStdDataFile(config::CERTIFICATE_FILE_NO, logicalaccess::CM_PLAIN,
                                config::DUOX_TEST_CERTIFICATE_FILE_ACCESS_RIGHTS,
                                static_cast<unsigned int>(size));
 
-    output::printPass("Certificate file created.");
+    log::pass("Certificate file created.");
 }
 
 
 void writeCertificate(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire, const ByteVector &certificate)
 {
-    requireNotNull(desfire, "DESFireCommands");
+    requireNonNull(desfire, "DESFireCommands is null.");
     require(!certificate.empty(), "Certificate cannot be empty.");
     validateCertificateFileSize(certificate.size());
 
-    output::printInfo("Writing certificate to StandardData file.");
+    log::info("Writing certificate to StandardData file.");
     desfire->writeData(config::CERTIFICATE_FILE_NO, 0, certificate, logicalaccess::CM_PLAIN);
-    output::printPass("Certificate written to card.");
+    log::pass("Certificate written to card.");
 }
 
 ByteVector readCertificateFile(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
                     std::uint8_t fileNo, std::size_t size, logicalaccess::EncryptionMode communicationMode)
 {
-    requireNotNull(desfire, "DESFireCommands");
+    requireNonNull(desfire, "DESFireCommands is null.");
 
     require(size > 0, "Certificate read size must be greater than zero.");
-    output::printInfo("Reading certificate from StandardData file.");
+    log::info("Reading certificate from StandardData file.");
 
     const ByteVector certificate = desfire->readData(fileNo, 0, static_cast<unsigned int>(size), communicationMode);
     require(certificate.size() == size, "Certificate file returned an unexpected number of bytes.");
-    output::printPass("Certificate read from StandardData file.");
+    log::pass("Certificate read from StandardData file.");
 
     return certificate;
 }
 
 void storeCardCertificate(const std::shared_ptr<logicalaccess::DESFireCommands> &desfire, const ByteVector &certificate)
 {
-    requireNotNull(desfire, "DESFireCommands");
+    requireNonNull(desfire, "DESFireCommands is null.");
     require(!certificate.empty(), "Card certificate cannot be empty.");
 
     validateCertificateFileSize(certificate.size());
@@ -1144,13 +879,10 @@ void storeCardCertificate(const std::shared_ptr<logicalaccess::DESFireCommands> 
         certificate.size(), logicalaccess::CM_PLAIN);
     require(readBack == certificate, "Certificate read-back differs from certificate written to card.");
 
-    output::printPass("Card Cert.B read-back matches exactly.");
-    output::printPlain("=============== CERTIFICATE FILE ===============");
-    output::printPlain("File :");
-    output::printPlain(" FileNo = " + byteToHex(config::CERTIFICATE_FILE_NO));
-    output::printPlain(" Size   = " + std::to_string(readBack.size()));
-    output::printPlain(" Data   = " + hexDump(readBack));
-    output::printPlain("================================================");
+    log::pass("Card Cert.B read-back matches exactly.");
+    log::taggedField("CERTIFICATE FILE", "FileNo", hexValue(config::CERTIFICATE_FILE_NO));
+    log::taggedField("CERTIFICATE FILE", "Size", std::to_string(readBack.size()) + " bytes");
+    log::taggedField("CERTIFICATE FILE", "Data", toHex(readBack, " "));
 }
 
 // ==============================================
@@ -1159,138 +891,27 @@ void storeCardCertificate(const std::shared_ptr<logicalaccess::DESFireCommands> 
 
 ByteVector createCardCertificate(const TestCA &ca, const ByteVector &cardPublicKey)
 {
-    output::printInfo("Creating Cert.B.");
+    log::info("Creating Cert.B.");
     assertP256PublicKey(cardPublicKey, "Card public key");
 
     const ByteVector certificate = ca.issueCertificate(cardPublicKey);
     validateCertificate(certificate, cardPublicKey, ca, "Card Cert.B");
-    output::printPass("Card Cert.B created.");
+    log::pass("Card Cert.B created.");
 
     return certificate;
 }
 
 // ============================================================================
-// Test application lifecycle
-// ============================================================================
-
-class DUOXTestApplicationSession
-{
-  public:
-    DUOXTestApplicationSession(std::shared_ptr<logicalaccess::DESFireCommands> desfire,
-                               std::shared_ptr<logicalaccess::DUOXCommands> duox,
-                               std::shared_ptr<logicalaccess::Chip> chip)
-        : desfire_(std::move(desfire))
-        , duox_(std::move(duox))
-        , chip_(std::move(chip))
-    {
-        validateDependencies();
-        prepare();
-    }
-
-    ~DUOXTestApplicationSession()
-    {
-        cleanupNoThrow();
-    }
-
-    DUOXTestApplicationSession(const DUOXTestApplicationSession &)            = delete;
-    DUOXTestApplicationSession &operator=(const DUOXTestApplicationSession &) = delete;
-    DUOXTestApplicationSession(DUOXTestApplicationSession &&)                 = delete;
-    DUOXTestApplicationSession &operator=(DUOXTestApplicationSession &&)      = delete;
-
-    const std::shared_ptr<logicalaccess::DESFireCommands> &desfire() const noexcept
-    {
-        return desfire_;
-    }
-
-    const std::shared_ptr<logicalaccess::DUOXCommands> &duox() const noexcept
-    {
-        return duox_;
-    }
-
-    const std::shared_ptr<logicalaccess::Chip> &chip() const noexcept
-    {
-        return chip_;
-    }
-
-  private:
-    void validateDependencies() const
-    {
-        requireNotNull(desfire_, "DESFireCommands");
-        requireNotNull(duox_, "DUOXCommands");
-        requireNotNull(chip_, "Chip");
-        assertTestApplicationSafety();
-    }
-
-    void prepare()
-    {
-        // The caller has already erased/prepared the PICC. This class owns only the dedicated application lifecycle
-        selectPICC(desfire_);
-        authenticatePICC(duox_);
-        output::printInfo("Creating test application 0x" + formatAid(config::TEST_AID));
-        duox_->createApplication(config::TEST_AID, logicalaccess::KS_DEFAULT, 2, logicalaccess::DF_KEY_AES);
-        applicationCreated_ = true;
-        output::printPass("Test application created.");
-        selectTestApplication(desfire_, chip_);
-        authenticateApplication(duox_, chip_);
-    }
-
-    void cleanupNoThrow() noexcept
-    {
-        if (!applicationCreated_)
-            return;
-
-        try
-        {
-            cleanup();
-        }
-        catch (const std::exception &exception)
-        {
-            output::printWarning(std::string("Test application cleanup failed : ") + exception.what());
-        }
-        catch (...)
-        {
-            output::printWarning("Test application cleanup failed with an unknown exception.");
-        }
-    }
-
-    void cleanup()
-    {
-        assertTestApplicationSafety();
-        output::printInfo("Cleaning up dedicated DUOX test application.");
-
-        selectPICC(desfire_);
-        authenticatePICC(duox_);
-
-        if (!testApplicationExists(desfire_))
-        {
-            applicationCreated_ = false;
-            output::printWarning("Dedicated test application was already absent.");
-            return;
-        }
-        output::printInfo("Deleting ONLY dedicated DUOX test application.");
-
-        desfire_->deleteApplication(config::TEST_AID);
-        require(!testApplicationExists(desfire_), "Dedicated DUOX test application still exists after deletion.");
-        applicationCreated_ = false;
-        output::printPass("Dedicated DUOX test application deleted.");
-    }
-
-    std::shared_ptr<logicalaccess::DESFireCommands> desfire_;
-    std::shared_ptr<logicalaccess::DUOXCommands> duox_;
-    std::shared_ptr<logicalaccess::Chip> chip_;
-    bool applicationCreated_ = false;
-};
-
 // ==============================================
 // ISOGeneralAuthenticate
 // ==============================================
 
 void authenticateECCPart1(const std::shared_ptr<logicalaccess::DUOXCommands> &duox, ReaderCertificateMode mode)
 {
-    requireNotNull(duox, "DUOXCommands");
+    requireNonNull(duox, "DUOXCommands is null.");
 
-    output::printInfo("ISOGeneralAuthenticate Part 1.");
-    output::printInfo(std::string("Reader certificate mode : ") + readerCertificateModeName(mode));
+    log::info("ISOGeneralAuthenticate Part 1.");
+    log::info(std::string("Reader certificate mode : ") + readerCertificateModeName(mode));
 
     // Card side : CA Root Key + Card ECC key + Card certificate file.
     // Mutual authentication is requested.
@@ -1298,14 +919,14 @@ void authenticateECCPart1(const std::shared_ptr<logicalaccess::DUOXCommands> &du
     duox->isoGeneralAuthenticatePart1(config::CA_ROOT_KEY_NO, 0, logicalaccess::CurveID::NIST_P256, true,
         certificateExpected(mode), config::CERTIFICATE_FILE_NO, config::CARD_ECC_KEY_NO);
 
-    output::printPass("ISOGeneralAuthenticate Part 1 completed.");
+    log::pass("ISOGeneralAuthenticate Part 1 completed.");
 }
 
 void authenticateECCPart2(const std::shared_ptr<logicalaccess::DUOXCommands> &duox,
                           const ReaderIdentity &reader, ReaderCertificateMode mode)
 {
-    requireNotNull(duox, "DUOXCommands");
-    output::printInfo("ISOGeneralAuthenticate Part 2.");
+    requireNonNull(duox, "DUOXCommands is null.");
+    log::info("ISOGeneralAuthenticate Part 2.");
     validateReaderIdentity(reader);
 
     switch (mode)
@@ -1313,21 +934,21 @@ void authenticateECCPart2(const std::shared_ptr<logicalaccess::DUOXCommands> &du
     case ReaderCertificateMode::WithCertA:
     {
         require(!reader.certificate.empty(), "WITH Cert.A selected, but reader certificate is empty.");
-        output::printInfo("Part 2 mode : sending Priv.A + Cert.A.");
-        output::printInfo("Cert.A size = " + std::to_string(reader.certificate.size()));
+        log::info("Part 2 mode : sending Priv.A + Cert.A.");
+        log::info("Cert.A size = " + std::to_string(reader.certificate.size()));
         duox->isoGeneralAuthenticatePart2(reader.privateKey, reader.certificate);
-        output::printPass("ISOGeneralAuthenticate Part 2 completed WITH Cert.A.");
+        log::pass("ISOGeneralAuthenticate Part 2 completed WITH Cert.A.");
 
         return;
     }
     case ReaderCertificateMode::WithoutCertA:
     {
-        output::printInfo("Part 2 mode : sending Priv.A WITHOUT Cert.A.");
+        log::info("Part 2 mode : sending Priv.A WITHOUT Cert.A.");
 
         // The current DUOX API represents an absent station certificate with an empty ByteVector
         const ByteVector noCertificate;
         duox->isoGeneralAuthenticatePart2(reader.privateKey, noCertificate);
-        output::printPass("ISOGeneralAuthenticate Part 2 completed WITHOUT Cert.A.");
+        log::pass("ISOGeneralAuthenticate Part 2 completed WITHOUT Cert.A.");
         return;
     }
     }
@@ -1338,286 +959,149 @@ void authenticateECCPart2(const std::shared_ptr<logicalaccess::DUOXCommands> &du
 // Full ISOGeneralAuthenticate test
 // ==============================================
 
+/**
+ * \brief 9-step scenario : software CA, on-card key pair and certificate (Cert.B), CA Root Key installation,
+ * then ISOGeneralAuthenticate Part 1 / Part 2 with or without the reader certificate (Cert.A).
+ */
 void runISOGeneralAuthenticateTest(
     const std::shared_ptr<logicalaccess::DESFireCommands> &desfire,
     const std::shared_ptr<logicalaccess::DUOXCommands> &duox,
     const std::shared_ptr<logicalaccess::Chip> &chip, ReaderCertificateMode mode)
 {
-    output::printSection(std::string("DUOX ISO GENERAL AUTHENTICATE - ") + readerCertificateModeName(mode));
+    log::section(std::string("DUOX ISO GENERAL AUTHENTICATE - ") + readerCertificateModeName(mode));
     assertCurrentAid(chip, config::TEST_AID);
 
-    // ------------------------------------------------------------
-    // 1 - Create software CA
-    // ------------------------------------------------------------
+    log::step(1, 9, "Create software CA");
 
-    output::printInfo("Creating software Test CA.");
+    log::info("Creating software Test CA.");
 
     const TestCA ca = TestCA::create();
 
-    output::printInfo("CA Pub = " + hexDump(ca.publicKey()));
-    output::printPass("Software Test CA created.");
+    log::info("CA Pub = " + toHex(ca.publicKey(), " "));
+    log::pass("Software Test CA created.");
 
-    // ------------------------------------------------------------
-    // 2 - Generate card Priv.B / Pub.B
-    // ------------------------------------------------------------
+    log::step(2, 9, "Generate card Priv.B / Pub.B");
 
     const ByteVector cardPublicKey = generateCardKeyPair(duox);
 
-    // ------------------------------------------------------------
-    // 3 - Create and locally validate Cert.B
-    // ------------------------------------------------------------
+    log::step(3, 9, "Create and locally validate Cert.B");
 
     const ByteVector cardCertificate = createCardCertificate(ca, cardPublicKey);
 
-    // ------------------------------------------------------------
-    // 4 - Install same CA public key into card
-    // ------------------------------------------------------------
+    log::step(4, 9, "Install same CA public key into card");
 
     installCARootKey(duox, ca);
 
-    // ------------------------------------------------------------
-    // 5 - Store and read back Cert.B
-    // ------------------------------------------------------------
+    log::step(5, 9, "Store and read back Cert.B");
 
     storeCardCertificate(desfire, cardCertificate);
 
-    // ------------------------------------------------------------
-    // 6 - Create local reader Priv.A / Pub.A / Cert.A
-    // ------------------------------------------------------------
+    log::step(6, 9, "Create local reader Priv.A / Pub.A / Cert.A");
 
     const ReaderIdentity reader = createReaderIdentity(ca);
 
     validateReaderIdentity(reader);
-    output::printInfo("Cert.A size = " + std::to_string(reader.certificate.size()));
-    output::printInfo("Pub.A = " + hexDump(reader.publicKey));
+    log::info("Cert.A size = " + std::to_string(reader.certificate.size()));
+    log::info("Pub.A = " + toHex(reader.publicKey, " "));
 
-    // ------------------------------------------------------------
-    // 7 - Start ECC authentication
-    // ------------------------------------------------------------
+    log::step(7, 9, "Start ECC authentication");
 
     authenticateECCPart1(duox, mode);
 
-    // ------------------------------------------------------------
-    // 8 - Authenticate reader using local certificate
-    // ------------------------------------------------------------
+    log::step(8, 9, "Authenticate reader using local certificate");
 
     authenticateECCPart2(duox, reader, mode);
 
-    // ------------------------------------------------------------
-    // 9 - Make sure authentication didn't move us to another AID
-    // ------------------------------------------------------------
+    log::step(9, 9, "Make sure authentication didn't move us to another AID");
 
     assertCurrentAid(chip, config::TEST_AID);
 
     if (certificateExpected(mode))
     {
-        output::printPass("DUOX certificate-based mutual authentication succeeded WITH Cert.A.");
+        log::pass("DUOX certificate-based mutual authentication succeeded WITH Cert.A.");
     }
     else
     {
-        output::printPass("DUOX authentication succeeded WITHOUT Cert.A.");
+        log::pass("DUOX authentication succeeded WITHOUT Cert.A.");
     }
 }
 
-// ==============================================
-// Reader
-// ==============================================
 
-std::shared_ptr<logicalaccess::ReaderUnit> findReader(const std::shared_ptr<logicalaccess::ReaderProvider> &provider)
+// ============================================================================
+// Test application lifecycle
+// ============================================================================
+
+constexpr duoxtest::CardPreparationMode CARD_PREPARATION_MODE = duoxtest::CardPreparationMode::EraseCard;
+
+duoxtest::DUOXCardConfiguration createCardConfiguration()
 {
-    requireNotNull(provider, "ReaderProvider");
-
-    const auto readers = provider->getReaderList();
-    for (const auto &reader : readers)
-    {
-        if (reader && reader->getName() == config::DESFIRE_READER_NAME)
-            return reader;
-    }
-
-    std::ostringstream error;
-    error << "Reader not found : " << config::DESFIRE_READER_NAME << "\nAvailable readers :";
-    for (const auto &reader : readers)
-    {
-        if (reader)
-            error << "\n  - " << reader->getName();
-    }
-
-    fail(error.str());
-}
-
-std::shared_ptr<logicalaccess::ReaderConfiguration> createReaderConfiguration()
-{
-    auto configuration = std::make_shared<logicalaccess::ReaderConfiguration>();
-    auto *libraryManager = logicalaccess::LibraryManager::getInstance();
-
-    require(libraryManager != nullptr, "LibraryManager unavailable.");
-
-    const auto provider = libraryManager->getReaderProvider(config::READER_PROVIDER);
-    requireNotNull(provider, "ReaderProvider");
-
-    configuration->setReaderProvider(provider);
-    configuration->setReaderUnit(findReader(provider));
-
+    duoxtest::DUOXCardConfiguration configuration;
+    configuration.preparationMode  = CARD_PREPARATION_MODE;
+    configuration.testApplications = {{"ISOGeneralAuthenticate", config::TEST_AID}};
     return configuration;
 }
 
-// ============================================================================
-// Reader connection RAII
-// ============================================================================
-
-class ReaderConnection
+// The caller has already prepared the PICC. Creates the dedicated application, then selects and authenticates it.
+void createAndAuthenticateTestApplication(duoxtest::DUOXTestCard &card)
 {
-  public:
-    static ReaderConnection
-    connect(const std::shared_ptr<logicalaccess::ReaderConfiguration> &configuration)
-    {
-        requireNotNull(configuration, "ReaderConfiguration");
+    assertTestApplicationSafety();
 
-        const auto reader = configuration->getReaderUnit();
-        requireNotNull(reader, "ReaderUnit");
+    card.authenticatePicc();
+    card.requireApplicationAbsent(config::TEST_AID);
 
-        output::printInfo("Reader : " + reader->getName());
-        std::cout << "[INFO] Waiting " << config::CARD_INSERTION_TIMEOUT_MS / 1000 << " seconds for card insertion...\n";
+    log::traceOperation("Create test application " + formatAid(config::TEST_AID),
+                        [&card]()
+                        {
+                            card.duox()->createApplication(config::TEST_AID, logicalaccess::KS_DEFAULT, 2,
+                                                           logicalaccess::DF_KEY_AES);
+                        });
 
-        // The timestamp is not particularly useful by itself but it provides a consistent
-        // reference point when comparing different test executions
-        const auto startTime = std::time(nullptr);
-        if (startTime != static_cast<std::time_t>(-1))
-            std::cout << "[INFO] Time start : " << std::ctime(&startTime);
+    require(card.applicationExists(config::TEST_AID), "Test application creation could not be verified.");
 
-        reader->connectToReader();
+    card.authenticateApplication(config::TEST_AID, config::APPLICATION_MASTER_KEY, duoxtest::makeKey(duoxtest::ZERO_AES128_KEY_HEX));
 
-        ReaderConnection connection(reader);
-        if (!reader->waitInsertion(config::CARD_INSERTION_TIMEOUT_MS))
-            fail("Card insertion timeout.");
+    // Current AID is now TEST_AID and the application master key is authenticated
+    assertCurrentAid(card.chip(), config::TEST_AID);
 
-        if (!reader->connect())
-            fail("Unable to connect to card.");
-
-        connection.cardConnected_ = true;
-
-        const auto chip = reader->getSingleChip();
-        if (!chip)
-            fail("Unable to identify card.");
-
-        connection.chip_ = chip;
-
-        return connection;
-    }
-
-    ReaderConnection() = default;
-
-    explicit ReaderConnection(std::shared_ptr<logicalaccess::ReaderUnit> reader)
-        : reader_(std::move(reader))
-    {
-    }
-
-    ~ReaderConnection()
-    {
-        disconnectNoThrow();
-    }
-
-    ReaderConnection(const ReaderConnection &)            = delete;
-    ReaderConnection &operator=(const ReaderConnection &) = delete;
-
-    ReaderConnection(ReaderConnection &&other) noexcept
-        : reader_(std::move(other.reader_))
-        , chip_(std::move(other.chip_))
-        , cardConnected_(other.cardConnected_)
-    {
-        other.cardConnected_ = false;
-    }
-
-    ReaderConnection &operator=(ReaderConnection &&other) noexcept
-    {
-        if (this == &other)
-            return *this;
-
-        disconnectNoThrow();
-
-        reader_        = std::move(other.reader_);
-        chip_          = std::move(other.chip_);
-        cardConnected_ = other.cardConnected_;
-
-        other.cardConnected_ = false;
-
-        return *this;
-    }
-
-    const std::shared_ptr<logicalaccess::ReaderUnit> &reader() const noexcept
-    {
-        return reader_;
-    }
-
-    const std::shared_ptr<logicalaccess::Chip> &chip() const noexcept
-    {
-        return chip_;
-    }
-
-    void disconnect()
-    {
-        if (!reader_)
-            return;
-
-        reader_->disconnect();
-        cardConnected_ = false;
-    }
-
-  private:
-    void disconnectNoThrow() noexcept
-    {
-        if (!reader_)
-            return;
-
-        try
-        {
-            reader_->disconnect();
-        }
-        catch (const std::exception &exception)
-        {
-            output::printWarning(std::string("Reader disconnect failed : ") + exception.what());
-        }
-        catch (...)
-        {
-            output::printWarning("Reader disconnect failed with an unknown exception.");
-        }
-
-        cardConnected_ = false;
-    }
-
-    std::shared_ptr<logicalaccess::ReaderUnit> reader_;
-    std::shared_ptr<logicalaccess::Chip> chip_;
-    bool cardConnected_ = false;
-};
+    log::pass("Dedicated DUOX test application created and authenticated.");
+}
 
 // ==============================================
 // Test execution
 // ==============================================
 
-void runTest(const std::shared_ptr<logicalaccess::Chip> &chip)
+/** \brief Runs the certificate provisioning and ISOGeneralAuthenticate suite (launch cleanup, tests, final cleanup). */
+int runTests(duoxtest::DUOXTestCard &card)
 {
-    requireNotNull(chip, "Chip");
-    if (chip->getCardType() != "DUOX")
-    {
-        output::printInfo("Inserted card is not DUOX. Nothing will be modified.");
-        return;
-    }
+    card.printSafetyPolicy({{"Reader certificate", readerCertificateModeName(TEST_READER_CERTIFICATE_MODE)},
+                            {"ECC keys", "GENERATED IN TEST APPLICATION ONLY"}});
 
-    output::printPass("DUOX card detected.");
+    // Establish deterministic PICC state (launch cleanup)
+    card.prepare();
 
-    const auto desfire = getDESFireCommands(chip);
-    const auto duox = getDUOXCommands(chip);
+    // Owns the dedicated application from its creation : deleted at the end, even on failure
+    duoxtest::TestApplicationCleanup cleanup(card, {config::TEST_AID}, false);
 
-    // Establish deterministic PICC state
-    prepareCard(desfire, duox);
+    TestSuite suite("DUOX ISO GENERAL AUTHENTICATE");
+    suite.setStopOnFirstFailure(true);
 
-    // The session owns the dedicated application and guarantees cleanup
-    DUOXTestApplicationSession session(desfire, duox, chip);
+    TestHooks hooks;
+    hooks.afterAll = [&cleanup]() { cleanup.cleanup(); };
+    suite.setHooks(hooks);
 
-    // current AID is now TEST_AID and application master key authenticated
-    assertCurrentAid(chip, config::TEST_AID);
+    suite.add("Create and authenticate test application",
+              [&card, &cleanup]()
+              {
+                  log::section("TEST : APPLICATION SETUP");
+                  cleanup.arm();
+                  createAndAuthenticateTestApplication(card);
+              });
 
-    runISOGeneralAuthenticateTest(session.desfire(), session.duox(), session.chip(), TEST_READER_CERTIFICATE_MODE);
+    suite.add(std::string("ISOGeneralAuthenticate ") + readerCertificateModeName(TEST_READER_CERTIFICATE_MODE),
+              [&card]()
+              { runISOGeneralAuthenticateTest(card.desfire(), card.duox(), card.chip(), TEST_READER_CERTIFICATE_MODE); });
+
+    return suite.run();
 }
 
 } // namespace
@@ -1628,49 +1112,42 @@ void runTest(const std::shared_ptr<logicalaccess::Chip> &chip)
 
 int main()
 {
+    log::banner("LLA DUOX FUNCTIONAL TEST SUITE");
+
     try
     {
         validateTestConfiguration();
-        output::printSection("LLA DUOX FUNCTIONAL TEST SUITE");
-        output::printPlain("Certificate / X.509 + ISOGeneralAuthenticate");
-        output::printInfo("OpenSSL : " + std::string(OpenSSL_version(OPENSSL_VERSION)));
-        output::printInfo("Test AID = 0x" + formatAid(config::TEST_AID));
-        output::printInfo(std::string("Reader certificate mode = ") + readerCertificateModeName(TEST_READER_CERTIFICATE_MODE));
 
-        output::printSection("CARD CONNECTION");
+        log::plain("Certificate / X.509 + ISOGeneralAuthenticate");
+        log::field("OpenSSL", std::string(OpenSSL_version(OPENSSL_VERSION)));
+        log::field("Test AID", formatAid(config::TEST_AID));
+        log::field("Reader certificate", readerCertificateModeName(TEST_READER_CERTIFICATE_MODE));
 
-        const auto configuration = createReaderConfiguration();
-        ReaderConnection connection = ReaderConnection::connect(configuration);
-        const auto reader = connection.reader();
-        const auto chip = connection.chip();
+        log::section("CARD CONNECTION");
 
-        requireNotNull(reader, "ReaderUnit after connection");
-        requireNotNull(chip, "Chip after connection");
+        CardSession session(cardReaderName());
+        session.waitForCard();
 
-        const auto uid = reader->getNumber(chip);
+        if (!duoxtest::isDUOXCard(session.chip()))
+        {
+            log::info("Inserted card is not DUOX. Nothing will be modified.");
+            return EXIT_SUCCESS;
+        }
 
-        output::printInfo("Card type : " + chip->getCardType());
-        output::printInfo("Card UID : " + logicalaccess::BufferHelper::getHex(uid));
+        log::ok("DUOX card detected.");
 
-        runTest(chip);
+        duoxtest::DUOXTestCard card(session.chip(), createCardConfiguration());
 
-        // Explicit disconnect for the successful path even if ReaderConnection provides exception-safe fallback cleanup
-        reader->disconnect();
-
-        output::printPass("DUOX functional test suite completed.");
-
-        return EXIT_SUCCESS;
+        return runTests(card);
     }
-    catch (const std::exception &exception)
+    catch (const std::exception &exception) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        output::printError(exception.what());
-
+        log::error(std::string("FATAL : ") + exception.what());
         return EXIT_FAILURE;
     }
-    catch (...)
+    catch (...) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        output::printError("Unknown exception.");
-
+        log::error("FATAL : unknown exception.");
         return EXIT_FAILURE;
     }
 }

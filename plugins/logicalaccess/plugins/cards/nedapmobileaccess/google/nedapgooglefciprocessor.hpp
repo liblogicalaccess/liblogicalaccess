@@ -32,7 +32,7 @@ enum class NedapGoogleFCIProcessingStatus : std::uint8_t
  */
 struct LLA_CARDS_NEDAPMOBILEACCESS_API NedapGoogleFCIProcessingResult
 {
-    NedapGoogleFCIProcessingStatus status;
+    NedapGoogleFCIProcessingStatus status = NedapGoogleFCIProcessingStatus::InvalidConfiguration;
 
     std::string message;
 

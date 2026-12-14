@@ -1,6 +1,29 @@
+/**
+ * \file basic_desfire_sam.cpp
+ * \brief Interactive DESFire EV1 integration test with SAM-based authentication.
+ *
+ * Sequence :
+ *  1 - Prepare the card (erase it or delete the test application)
+ *  2 - Create an AES application
+ *  3 - Select the application
+ *  4 - Authenticate through the SAM (AuthenticateHost or Lock/Unlock mode)
+ *  5 - Create an encrypted data file
+ *  6 - Write encrypted data
+ *  7 - Change the application key
+ *
+ * Requires a configured SAM in the SAM reader and a DESFire EV1 card on the card reader
+ * (see LLA_TEST_SAM_READER / LLA_TEST_CARD_READER). After each run, the test can be repeated.
+ *
+ * WARNING : by default the card is erased (PREPARATION_MODE), unless a protected application is present
+ * (only the test application is then deleted). Use a dedicated test card.
+ *
+ * The card is left modified after each run : the test application remains with its changed key (step 7).
+ * The next run's preparation erases or deletes it.
+ */
+
 #include <algorithm>
-#include <ctime>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <iostream>
 #include <memory>
@@ -14,6 +37,13 @@
 #include <logicalaccess/plugins/cards/desfire/desfirekey.hpp>
 
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816commands.hpp>
+
+#include <common/test_card_safety.hpp>
+#include <common/test_format.hpp>
+#include <common/test_log.hpp>
+#include <common/test_reader.hpp>
+
+using namespace basic_test;
 
 namespace
 {
@@ -32,97 +62,68 @@ struct DESFireContext
 };
 
 // Configuration
-constexpr char READER_PROVIDER[] = "PCSC";
-constexpr char SAM_READER_NAME[] = "HID Global OMNIKEY 5422 Smartcard Reader 0";
 constexpr char SAM_TYPE[] = "SAM_AUTO";
-
-constexpr std::size_t CONTACTLESS_READER_INDEX = 1;
 
 constexpr std::size_t TOTAL_TEST_STEPS = 7;
 
 constexpr std::uint32_t TEST_APPLICATION_ID = 1U;
 constexpr std::uint8_t PICC_MASTER_KEY      = 0;
+constexpr std::uint8_t SAM_AUTH_KEY         = 1;
 constexpr std::uint8_t SAM_KEY_SLOT         = 2;
 
 constexpr unsigned int DESFIRE_TIMEOUT_MS = 15000;
 
-constexpr unsigned int DESFIRE_TIMEOUT_SECONDS = DESFIRE_TIMEOUT_MS / 1000;
-
-constexpr SAMAuthenticationMode SAM_AUTHENTICATION_MODE = SAMAuthenticationMode::LockUnlock;
-//constexpr SAMAuthenticationMode SAM_AUTHENTICATION_MODE = SAMAuthenticationMode::AuthenticateHost;
+//constexpr SAMAuthenticationMode SAM_AUTHENTICATION_MODE = SAMAuthenticationMode::LockUnlock;
+constexpr SAMAuthenticationMode SAM_AUTHENTICATION_MODE = SAMAuthenticationMode::AuthenticateHost;
 
 constexpr const char *SAM_AUTHENTICATION_MODE_NAME =
     SAM_AUTHENTICATION_MODE == SAMAuthenticationMode::AuthenticateHost ? "AuthenticateHost" : "LockUnlock";
 
 // Logging
-void printSeparator()
-{
-    std::cout << "------------------------------------------------------------\n";
-}
-
 void printBanner()
 {
-    printSeparator();
-    std::cout << "DESFire EV1 + SAM Integration Test\n";
-    printSeparator();
-    std::cout << "\n"
-              << "This test validates the complete authentication flow between\n"
-              << "a DESFire EV1 card and a Secure Access Module (SAM)\n"
-              << "\n"
-              << "Hardware setup\n"
-              << "==============\n"
-              << "  PC/SC reader #0\n"
-              << "      HID Global OMNIKEY 5422 Smartcard Reader 0\n"
-              << "      -> Must contain a configured SAM\n"
-              << "\n"
-              << "  PC/SC reader #1\n"
-              << "      HID Global OMNIKEY 5422CL Smartcard Reader 0\n"
-              << "      -> Must contain a DESFire EV1 card\n"
-              << "\n"
-              << "Hardware initialization\n"
-              << "=======================\n"
-              << "  - Initialize PC/SC reader\n"
-              << "  - Initialize and validate SAM\n"
-              << "  - Wait for DESFire EV1 card\n"
-              << "\n"
-              << "DESFire test sequence\n"
-              << "=======================\n"
-              << "  1 - Prepare card (erase content / remove test application)\n"
-              << "  2 - Create an AES application\n"
-              << "  3 - Select the application\n"
-              << "  4 - Authenticate through the SAM\n"
-              << "  5 - Create an encrypted data file\n"
-              << "  6 - Write encrypted data\n"
-              << "  7 - Change the application key\n"
-              << "\n"
-              << "Requirements\n"
-              << "============\n"
-              << "  - A configured SAM must already be inserted in reader #0\n"
-              << "  - A DESFire EV1 card must be presented on reader #1\n"
-              << "\n"
-              << "SAM configuration\n"
-              << "=================\n"
-              << "  Reader : " << SAM_READER_NAME << '\n'
-              << "  Mode   : " << SAM_AUTHENTICATION_MODE_NAME << '\n'
-              << '\n';
-    printSeparator();
-    std::cout << std::endl;
-}
-
-void logStep(unsigned int current, unsigned int total, const std::string &message)
-{
-    std::cout << std::endl;
-    std::cout << "[" << current << "/" << total << "] " << message << "..." << std::endl;
-}
-
-void logInfo(const std::string &message)
-{
-    std::cout << "[INFO] " << message << std::endl;
-}
-
-void logSuccess(const std::string &message)
-{
-    std::cout << "[ OK ] " << message << std::endl;
+    log::banner("DESFire EV1 + SAM Integration Test");
+    log::plain("");
+    log::plain("This test validates the complete authentication flow between");
+    log::plain("a DESFire EV1 card and a Secure Access Module (SAM)");
+    log::plain("");
+    log::plain("Hardware setup");
+    log::plain("==============");
+    log::plain("  SAM reader (LLA_TEST_SAM_READER)");
+    log::plain("      " + samReaderName());
+    log::plain("      -> Must contain a configured SAM");
+    log::plain("");
+    log::plain("  Card reader (LLA_TEST_CARD_READER)");
+    log::plain("      " + cardReaderName());
+    log::plain("      -> Must contain a DESFire EV1 card");
+    log::plain("");
+    log::plain("Hardware initialization");
+    log::plain("=======================");
+    log::plain("  - Initialize PC/SC reader");
+    log::plain("  - Initialize and validate SAM");
+    log::plain("  - Wait for DESFire EV1 card");
+    log::plain("");
+    log::plain("DESFire test sequence");
+    log::plain("=====================");
+    log::plain("  1 - Prepare card (erase content / remove test application)");
+    log::plain("  2 - Create an AES application");
+    log::plain("  3 - Select the application");
+    log::plain("  4 - Authenticate through the SAM");
+    log::plain("  5 - Create an encrypted data file");
+    log::plain("  6 - Write encrypted data");
+    log::plain("  7 - Change the application key");
+    log::plain("");
+    log::plain("Requirements");
+    log::plain("============");
+    log::plain("  - A configured SAM must already be inserted in the SAM reader");
+    log::plain("  - A DESFire EV1 card must be presented on the card reader");
+    log::plain("");
+    log::plain("SAM configuration");
+    log::plain("=================");
+    log::plain("  Reader : " + samReaderName());
+    log::plain("  Mode   : " + std::string(SAM_AUTHENTICATION_MODE_NAME));
+    log::plain("");
+    log::rule();
 }
 
 // DESFire
@@ -169,30 +170,6 @@ void resetCard(const std::shared_ptr<logicalaccess::DESFireCommands> &commands)
     commands->erase();
 }
 
-// Reader configuration
-std::shared_ptr<logicalaccess::ReaderConfiguration> createReaderConfiguration()
-{
-    auto configuration = std::make_shared<logicalaccess::ReaderConfiguration>();
-    auto provider = logicalaccess::LibraryManager::getInstance()->getReaderProvider(READER_PROVIDER);
-
-    if (!provider)
-        throw std::runtime_error("Unable to load the PC/SC reader provider.");
-
-    configuration->setReaderProvider(provider);
-    const auto readers = provider->getReaderList();
-
-    if (readers.empty())
-        throw std::runtime_error("No PC/SC reader is available on this system.");
-    if (CONTACTLESS_READER_INDEX >= readers.size())
-        throw std::runtime_error("The expected contactless reader (index 1) is not available.");
-
-    configuration->setReaderUnit(readers.at(CONTACTLESS_READER_INDEX));
-    logInfo("Reader provider : " + provider->getRPType());
-    logInfo("Contactless reader : " + readers.at(CONTACTLESS_READER_INDEX)->getName());
-
-    return configuration;
-}
-
 enum class CardPreparationMode
 {
     EraseCard,
@@ -200,40 +177,6 @@ enum class CardPreparationMode
 };
 
 constexpr CardPreparationMode PREPARATION_MODE = CardPreparationMode::EraseCard;
-
-class ReaderConnectionGuard
-{
-  public:
-    explicit ReaderConnectionGuard(const std::shared_ptr<logicalaccess::ReaderUnit> &reader) : reader_(reader)
-    {
-        if (!reader_)
-            throw std::runtime_error("Reader connection initialization failed : the selected reader instance is null.");
-        reader_->connectToReader();
-    }
-
-    ~ReaderConnectionGuard()
-    {
-        try
-        {
-            if (reader_)
-                reader_->disconnect();
-        }
-        catch (const std::exception &exception)
-        {
-            std::cerr << "Reader disconnect failed during cleanup : " << exception.what() << std::endl;
-        }
-        catch (...)
-        {
-            std::cerr << "Reader disconnect failed during cleanup with unknown error." << std::endl;
-        }
-    }
-
-    ReaderConnectionGuard(const ReaderConnectionGuard &)            = delete;
-    ReaderConnectionGuard &operator=(const ReaderConnectionGuard &) = delete;
-
-  private:
-    std::shared_ptr<logicalaccess::ReaderUnit> reader_;
-};
 
 // SAM configuration
 void configureSAM(const std::shared_ptr<logicalaccess::ReaderConfiguration> &configuration)
@@ -249,9 +192,11 @@ void configureSAM(const std::shared_ptr<logicalaccess::ReaderConfiguration> &con
     if (!isoConfiguration)
         throw std::runtime_error("Unable to retrieve the ISO7816 reader configuration.");
 
-    isoConfiguration->setSAMReaderName(SAM_READER_NAME);
+    const std::string samReader = samReaderName();
+
+    isoConfiguration->setSAMReaderName(samReader);
     isoConfiguration->setSAMType(SAM_TYPE);
-    isoConfiguration->setSAMUnlockKey(createSAMUnlockKey(), PICC_MASTER_KEY);
+    isoConfiguration->setSAMUnlockKey(createSAMUnlockKey(), SAM_AUTH_KEY);
 
     // The SAM performs the authentication while remaining unlocked.
     isoConfiguration->setUseSAMAuthenticateHost(SAM_AUTHENTICATION_MODE == SAMAuthenticationMode::AuthenticateHost);
@@ -259,34 +204,9 @@ void configureSAM(const std::shared_ptr<logicalaccess::ReaderConfiguration> &con
     // Automatically connect to the SAM reader.
     isoConfiguration->setAutoConnectToSAMReader(true);
 
-    logInfo("SAM reader : " + std::string(SAM_READER_NAME));
-    logInfo("SAM mode : " + std::string(SAM_AUTHENTICATION_MODE_NAME));
-    logSuccess("SAM configuration completed.");
-}
-
-// Card detection
-std::shared_ptr<logicalaccess::Chip> waitForCard(const std::shared_ptr<logicalaccess::ReaderConfiguration> &configuration)
-{
-    auto reader = configuration->getReaderUnit();
-    reader->setCardType("DESFireEV1");
-
-    logInfo("Waiting for DESFire EV1 card insertion (timeout : " + std::to_string(DESFIRE_TIMEOUT_SECONDS) + " seconds)...");
-
-    if (!reader->waitInsertion(DESFIRE_TIMEOUT_MS))
-        throw std::runtime_error("No DESFire EV1 card was detected within the timeout.");
-    if (!reader->connect())
-        throw std::runtime_error("Failed to establish communication with the card.");
-
-    auto chip = reader->getSingleChip();
-
-    if (!chip)
-        throw std::runtime_error("The reader did not return a valid chip instance.");
-
-    logSuccess("Connected to \"" + reader->getConnectedName() + "\"");
-    logInfo("Card type : " + chip->getCardType());
-    const auto uid = reader->getNumber(chip);
-    logInfo("Card UID  : " + logicalaccess::BufferHelper::getHex(uid));
-    return chip;
+    log::info("SAM reader : " + samReader);
+    log::info("SAM mode : " + std::string(SAM_AUTHENTICATION_MODE_NAME));
+    log::ok("SAM configuration completed.");
 }
 
 DESFireContext createDESFireContext(const std::shared_ptr<logicalaccess::Chip> &chip)
@@ -306,82 +226,114 @@ DESFireContext createDESFireContext(const std::shared_ptr<logicalaccess::Chip> &
 // Card preparation
 void deleteExistingApplication(const DESFireContext &context)
 {
-    logStep(1, TOTAL_TEST_STEPS, "Removing previous test application if present");
+    log::info("Removing previous test application if present...");
     context.commands->selectApplication(0);
     const auto applications = context.commands->getApplicationIDs();
 
     if (std::find(applications.begin(), applications.end(), TEST_APPLICATION_ID) == applications.end())
     {
-        logInfo("No previous test application found.");
+        log::info("No previous test application found.");
         return;
     }
 
-    logInfo("A previous test application was found.");
+    log::info("A previous test application was found.");
     context.commands->authenticate(PICC_MASTER_KEY, createDefaultDESKey());
     context.commands->deleteApplication(TEST_APPLICATION_ID);
-    logSuccess("Existing test application removed.");
+    log::ok("Existing test application removed.");
 }
 
+/**
+ * \brief Returns true (with a warning per application) when a protected application is present on the card.
+ *
+ * The full erase is then refused : only the test application is deleted.
+ */
+bool hasProtectedApplication(const DESFireContext &context)
+{
+    context.commands->selectApplication(0);
+    const auto applications = context.commands->getApplicationIDs();
+
+    bool found = false;
+
+    for (const auto &application : protectedApplications())
+    {
+        if (std::find(applications.begin(), applications.end(), application.aid) != applications.end())
+        {
+            log::warn("Protected application present : " + application.name + " (" + formatAid(application.aid) +
+                      "). Full erase refused, only the test application will be deleted.");
+            found = true;
+        }
+    }
+
+    return found;
+}
+
+/**
+ * \brief Erases the card or deletes the test application, according to PREPARATION_MODE.
+ *
+ * The full erase is refused when a protected application is present (see test_card_safety.hpp).
+ */
 void prepareCard(const DESFireContext &context)
 {
-    logStep(1, TOTAL_TEST_STEPS, "Preparing card.");
-    if (PREPARATION_MODE == CardPreparationMode::EraseCard)
+    log::step(1, TOTAL_TEST_STEPS, "Preparing card");
+    if (PREPARATION_MODE == CardPreparationMode::EraseCard && !hasProtectedApplication(context))
     {
-        logInfo("Card preparation mode : full erase.");
+        log::info("Card preparation mode : full erase.");
         resetCard(context.commands);
     }
     else
     {
-        logInfo("Card preparation mode : removing test application only.");
+        log::info("Card preparation mode : removing test application only.");
         deleteExistingApplication(context);
     }
-    logSuccess("Card preparation completed.");
+    log::ok("Card preparation completed.");
 }
 
 // DESFire integration test steps
 void createApplication(const DESFireContext &context)
 {
-    logStep(2, TOTAL_TEST_STEPS, "Creating AES application");
+    log::step(2, TOTAL_TEST_STEPS, "Creating AES application");
     context.ev1->createApplication(TEST_APPLICATION_ID, logicalaccess::KS_DEFAULT, 2, logicalaccess::DF_KEY_AES);
-    logStep(3, TOTAL_TEST_STEPS, "Selecting application");
+    log::pass("AES application created.");
+    log::step(3, TOTAL_TEST_STEPS, "Selecting application");
     context.commands->selectApplication(TEST_APPLICATION_ID);
+    log::pass("Application selected.");
 }
 
 std::shared_ptr<logicalaccess::DESFireKey> authenticate(const DESFireContext &context)
 {
-    logStep(4, TOTAL_TEST_STEPS, "Authenticating through the SAM");
+    log::step(4, TOTAL_TEST_STEPS, "Authenticating through the SAM");
     //auto key = createDefaultAESKey();
     auto key = createSAMAESKey();
     context.commands->authenticate(PICC_MASTER_KEY, key);
-    logSuccess("Authentication successful.");
+    log::pass("Authentication successful.");
     return key;
 }
 
 void createEncryptedFile(const DESFireContext &context)
 {
-    logStep(5, TOTAL_TEST_STEPS, "Creating encrypted standard data file");
+    log::step(5, TOTAL_TEST_STEPS, "Creating encrypted standard data file");
     logicalaccess::DESFireAccessRights rights;
     rights.readAccess         = logicalaccess::AR_KEY0;
     rights.writeAccess        = logicalaccess::AR_KEY0;
     rights.readAndWriteAccess = logicalaccess::AR_KEY0;
     rights.changeAccess       = logicalaccess::AR_KEY0;
     context.commands->createStdDataFile(0, logicalaccess::CM_ENCRYPT, rights, 8);
-    logSuccess("Encrypted file created.");
+    log::pass("Encrypted file created.");
 }
 
 void writeEncryptedData(const DESFireContext &context)
 {
-    logStep(6, TOTAL_TEST_STEPS, "Writing encrypted data");
+    log::step(6, TOTAL_TEST_STEPS, "Writing encrypted data");
     const ByteVector payload = {0x01, 0x02, 0x03};
     context.commands->writeData(0, 0, payload, logicalaccess::CM_ENCRYPT);
-    logSuccess("Encrypted write completed.");
+    log::pass("Encrypted write completed.");
 }
 
 void changeApplicationKey(const DESFireContext &context, const std::shared_ptr<logicalaccess::DESFireKey> &key)
 {
-    logStep(7, TOTAL_TEST_STEPS, "Changing application key");
+    log::step(7, TOTAL_TEST_STEPS, "Changing application key");
     context.commands->changeKey(PICC_MASTER_KEY, key);
-    logSuccess("Application key updated.");
+    log::pass("Application key updated.");
 }
 
 // Complete integration test
@@ -396,20 +348,22 @@ void executeIntegrationTest(const std::shared_ptr<logicalaccess::Chip> &chip)
     writeEncryptedData(context);
     changeApplicationKey(context, key);
 
-    std::cout << std::endl;
-    printSeparator();
-    logSuccess("DESFire EV1 + SAM integration test completed successfully.");
-    printSeparator();
+    log::blank();
+    log::rule();
+    log::pass("DESFire EV1 + SAM integration test completed successfully.");
+    log::rule();
 }
 
+/** \brief Asks whether the integration test must be run again. */
 bool askRetry(const std::string &message)
 {
-    std::cout << '\n' << message << " (Y/N) : ";
+    log::blank();
+    log::prompt(message + " (Y/N) : ");
     char answer{};
     std::cin >> answer;
     return answer == 'y' || answer == 'Y';
 }
-}
+} // namespace
 
 int main()
 {
@@ -422,45 +376,31 @@ int main()
         try
         {
             if (!firstRun)
-                printSeparator();
-            const auto now = std::time(nullptr);
+                log::rule();
 
-            if (now != static_cast<std::time_t>(-1))
-            {
-                char timeBuffer[26] = {};
+            // Both readers are selected by name (see LLA_TEST_CARD_READER / LLA_TEST_SAM_READER)
+            CardSession session(cardReaderName(), "DESFireEV1");
+            configureSAM(session.configuration());
 
-#if defined(_WIN32)
-                if (ctime_s(timeBuffer, sizeof(timeBuffer), &now) == 0)
-#else
-                if (ctime_r(&now, timeBuffer) != nullptr)
-#endif
-                {
-                    logInfo(std::string("Time start : ") + timeBuffer);
-                }
-            }
-            auto readerConfiguration = createReaderConfiguration();
-            configureSAM(readerConfiguration);
-
-            ReaderConnectionGuard connection(readerConfiguration->getReaderUnit());
-            auto chip = waitForCard(readerConfiguration);
-            executeIntegrationTest(chip);
+            session.waitForCard(DESFIRE_TIMEOUT_MS);
+            executeIntegrationTest(session.chip());
 
             if (!askRetry("Run another test ?"))
                 return EXIT_SUCCESS;
         }
-        catch (const std::exception &exception)
+        catch (const std::exception &exception) // NOSONAR - interactive loop : any error must lead to the retry prompt
         {
-            printSeparator();
-            std::cerr << "[FAIL] Integration test failed\n\n" << "Reason :\n" << exception.what() << '\n';
-            printSeparator();
+            log::rule();
+            log::fail("Integration test failed", exception.what());
+            log::rule();
             if (!askRetry("Retry ?"))
                 return EXIT_FAILURE;
         }
-        catch (...)
+        catch (...) // NOSONAR - interactive loop : any error must lead to the retry prompt
         {
-            printSeparator();
-            std::cerr << "[FAIL] Integration test failed due to an unknown error.\n";
-            printSeparator();
+            log::rule();
+            log::fail("Integration test failed", "unknown error");
+            log::rule();
             if (!askRetry("Retry ?"))
                 return EXIT_FAILURE;
         }

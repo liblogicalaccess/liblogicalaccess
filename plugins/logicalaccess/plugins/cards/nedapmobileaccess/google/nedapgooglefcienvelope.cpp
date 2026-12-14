@@ -9,11 +9,7 @@
 namespace logicalaccess
 {
 
-NedapGoogleFCIEnvelope::NedapGoogleFCIEnvelope()
-    : initializationVector_{}
-    , mac_{}
-{
-}
+NedapGoogleFCIEnvelope::NedapGoogleFCIEnvelope() = default;
 
 const NedapGoogleFCIEnvelope::InitializationVector &NedapGoogleFCIEnvelope::getInitializationVector() const noexcept
 {
