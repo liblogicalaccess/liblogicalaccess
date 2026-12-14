@@ -3,13 +3,7 @@
 namespace logicalaccess
 {
 
-NedapTimestampValidationResult::NedapTimestampValidationResult()
-    : status(NedapTimestampValidationStatus::InvalidConfiguration)
-    , issuanceTimestamp(0)
-    , expirationTimestamp(0)
-    , referenceTimestamp(0)
-{
-}
+NedapTimestampValidationResult::NedapTimestampValidationResult() = default;
 
 bool NedapTimestampValidationResult::isValid() const
 {

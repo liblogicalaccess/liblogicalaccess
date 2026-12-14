@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/nedapmobileaccess/nedapconstants.hpp>
 
 namespace logicalaccess
@@ -45,10 +46,7 @@ NedapGoogleFCIProcessingStatus toProcessingStatus(NedapFCIDecryptionStatus statu
 
 } // namespace
 
-NedapGoogleFCIProcessingResult::NedapGoogleFCIProcessingResult()
-    : status(NedapGoogleFCIProcessingStatus::InvalidConfiguration)
-{
-}
+NedapGoogleFCIProcessingResult::NedapGoogleFCIProcessingResult() = default;
 
 bool NedapGoogleFCIProcessingResult::success() const
 {
@@ -72,7 +70,7 @@ NedapGoogleFCIProcessingResult NedapGoogleFCIProcessor::process(const ByteVector
     {
         configuration.validate();
     }
-    catch (const std::exception &e)
+    catch (const LibLogicalAccessException &e)
     {
         return failure(NedapGoogleFCIProcessingStatus::InvalidConfiguration, e.what());
     }

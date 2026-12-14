@@ -138,7 +138,7 @@ ByteVector NedapMobileAccessISO7816Commands::selectISOApplication(const ByteVect
 
     const char *errorMessage = "NEDAP ISO7816 application selection failed.";
 
-    const ISO7816Response response = exchange(errorMessage, [&] {
+    const ISO7816Response response = exchange(errorMessage, [this, &dfName] {
         return getISO7816ReaderCardAdapter()->sendAPDUCommand(ISO7816_CLA_ISO_COMPATIBLE, ISO7816_INS_SELECT_FILE,
             P1_SELECT_BY_DFNAME, P2_RETURN_FCI, static_cast<unsigned char>(dfName.size()), dfName, 0x00);
     });
@@ -164,9 +164,9 @@ ISO7816Response NedapMobileAccessISO7816Commands::sendNativeCommand(unsigned cha
 }
 
 ByteVector NedapMobileAccessISO7816Commands::receiveAllFrames(unsigned char instruction, const ByteVector &data,
-                                                              std::size_t maximumLength, const char *errorMessage)
+                                                              std::size_t maximumLength, const char *errorMessage) const
 {
-    ISO7816Response response = exchange(errorMessage, [&] { return sendNativeCommand(instruction, data); });
+    ISO7816Response response = exchange(errorMessage, [this, instruction, &data] { return sendNativeCommand(instruction, data); });
     ByteVector result        = response.getData();
 
     while (getStatusWord(response) == NedapConstants::StatusWord::SW_ADDITIONAL_FRAME)
@@ -174,7 +174,7 @@ ByteVector NedapMobileAccessISO7816Commands::receiveAllFrames(unsigned char inst
         EXCEPTION_ASSERT_WITH_LOG(result.size() <= maximumLength,
             LibLogicalAccessException, "DESFire returned more data than expected.");
 
-        response = exchange(errorMessage, [&] {
+        response = exchange(errorMessage, [this] {
             return sendNativeCommand(NedapConstants::APDU::INS_ADDITIONAL_FRAME, ByteVector());
         });
         result.insert(result.end(), response.getData().begin(), response.getData().end());
@@ -211,7 +211,7 @@ void NedapMobileAccessISO7816Commands::selectNativeApplication(const ByteVector 
 
     setTransactionState(NedapTransactionState::Selecting);
 
-    const ISO7816Response response = exchange(errorMessage, [&] {
+    const ISO7816Response response = exchange(errorMessage, [this, &wireAid] {
         return sendNativeCommand(NedapConstants::APDU::INS_SELECT_APPLICATION, wireAid);
     });
 
@@ -271,7 +271,7 @@ void NedapMobileAccessISO7816Commands::authenticateAES(std::uint8_t keyNumber, c
 
     const char *errorMessage = "NEDAP AES authentication failed.";
 
-    ISO7816Response response = exchange(errorMessage, [&] {
+    ISO7816Response response = exchange(errorMessage, [this, keyNumber] {
         return sendNativeCommand(NedapConstants::APDU::INS_AUTHENTICATE, ByteVector(1, keyNumber));
     });
 
@@ -301,7 +301,7 @@ void NedapMobileAccessISO7816Commands::authenticateAES(std::uint8_t keyNumber, c
 
     const ByteVector encryptedChallenge = AESHelper::AESEncrypt(challenge, key, encryptedRndB);
 
-    response = exchange(errorMessage, [&] {
+    response = exchange(errorMessage, [this, &encryptedChallenge] {
         return sendNativeCommand(NedapConstants::APDU::INS_ADDITIONAL_FRAME, encryptedChallenge);
     });
 
@@ -319,11 +319,14 @@ void NedapMobileAccessISO7816Commands::authenticateAES(std::uint8_t keyNumber, c
         LibLogicalAccessException, "NEDAP AES mutual authentication verification failed.");
 
     // EV1 AES session key : RndA[0..3] || RndB[0..3] || RndA[12..15] || RndB[12..15]
-    sessionKey_.assign(rndA.begin(), rndA.begin() + 4);
-    sessionKey_.insert(sessionKey_.end(), rndB.begin(), rndB.begin() + 4);
-    sessionKey_.insert(sessionKey_.end(), rndA.begin() + 12, rndA.end());
-    sessionKey_.insert(sessionKey_.end(), rndB.begin() + 12, rndB.end());
-    sessionIV_.assign(AES_BLOCK_SIZE, 0x00);
+    ByteVector sessionKey(rndA.begin(), rndA.begin() + 4);
+    const security::SecureZeroGuard sessionKeyGuard({&sessionKey});
+
+    sessionKey.insert(sessionKey.end(), rndB.begin(), rndB.begin() + 4);
+    sessionKey.insert(sessionKey.end(), rndA.begin() + 12, rndA.end());
+    sessionKey.insert(sessionKey.end(), rndB.begin() + 12, rndB.end());
+
+    setSessionKeys(sessionKey, ByteVector(AES_BLOCK_SIZE, 0x00));
 
     setAuthenticated(true);
 }
@@ -335,11 +338,11 @@ NedapUserAuthenticationStatus NedapMobileAccessISO7816Commands::requestUserAuthe
     // As every DESFire EV1 command after authentication, EA advances the session IV with its CMAC.
     const ByteVector commandIV = calculateCommandIV(command);
 
-    const ISO7816Response response = exchange("NEDAP user authentication request failed.", [&] {
+    const ISO7816Response response = exchange("NEDAP user authentication request failed.", [this] {
         return sendNativeCommand(NedapConstants::APDU::INS_USER_AUTHENTICATION, ByteVector());
     });
 
-    sessionIV_ = commandIV;
+    setSessionIV(commandIV);
 
     EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == SW1_DESFIRE,
         LibLogicalAccessException, "Invalid NEDAP user authentication response.");
@@ -352,13 +355,13 @@ NedapUserAuthenticationStatus NedapMobileAccessISO7816Commands::requestUserAuthe
         ByteVector macInput(data.begin(), data.end() - AES_CMAC_TRUNCATED_SIZE);
         macInput.push_back(response.getSW2());
 
-        const ByteVector mac = openssl::CMACCrypto::cmac(sessionKey_, "aes", macInput, commandIV, AES_BLOCK_SIZE);
+        const ByteVector mac = openssl::CMACCrypto::cmac(getSessionKey(), "aes", macInput, commandIV, AES_BLOCK_SIZE);
 
         EXCEPTION_ASSERT_WITH_LOG(mac.size() == AES_BLOCK_SIZE &&
             CRYPTO_memcmp(data.data() + data.size() - AES_CMAC_TRUNCATED_SIZE, mac.data(), AES_CMAC_TRUNCATED_SIZE) == 0,
             LibLogicalAccessException, "NEDAP user authentication response MAC verification failed.");
 
-        sessionIV_ = mac;
+        setSessionIV(mac);
     }
 
     switch (response.getSW2())
@@ -380,7 +383,7 @@ ByteVector NedapMobileAccessISO7816Commands::calculateCommandIV(const ByteVector
     EXCEPTION_ASSERT_WITH_LOG(isAuthenticated(),
         LibLogicalAccessException, "DESFire secure messaging requires an authenticated session.");
 
-    const ByteVector iv = openssl::CMACCrypto::cmac(sessionKey_, "aes", command, sessionIV_, AES_BLOCK_SIZE);
+    const ByteVector iv = openssl::CMACCrypto::cmac(getSessionKey(), "aes", command, getSessionIV(), AES_BLOCK_SIZE);
 
     EXCEPTION_ASSERT_WITH_LOG(iv.size() == AES_BLOCK_SIZE, LibLogicalAccessException, "Invalid DESFire command CMAC.");
 
@@ -399,13 +402,13 @@ ByteVector NedapMobileAccessISO7816Commands::verifyMacResponse(const ByteVector 
     ByteVector macInput(data);
     macInput.push_back(DESFIRE_OPERATION_OK);
 
-    const ByteVector mac = openssl::CMACCrypto::cmac(sessionKey_, "aes", macInput, commandIV, AES_BLOCK_SIZE);
+    const ByteVector mac = openssl::CMACCrypto::cmac(getSessionKey(), "aes", macInput, commandIV, AES_BLOCK_SIZE);
 
     EXCEPTION_ASSERT_WITH_LOG(mac.size() == AES_BLOCK_SIZE &&
         CRYPTO_memcmp(response.data() + length, mac.data(), AES_CMAC_TRUNCATED_SIZE) == 0,
         LibLogicalAccessException, "NEDAP response MAC verification failed.");
 
-    sessionIV_ = mac;
+    setSessionIV(mac);
     return data;
 }
 
@@ -418,7 +421,7 @@ ByteVector NedapMobileAccessISO7816Commands::decryptResponse(const ByteVector &c
     EXCEPTION_ASSERT_WITH_LOG(response.size() == expectedSize,
         LibLogicalAccessException, "Invalid encrypted NEDAP response length.");
 
-    ByteVector plaintext = AESHelper::AESDecrypt(response, sessionKey_, calculateCommandIV(command));
+    ByteVector plaintext = AESHelper::AESDecrypt(response, getSessionKey(), calculateCommandIV(command));
     const security::SecureZeroGuard guard({&plaintext});
 
     EXCEPTION_ASSERT_WITH_LOG(plaintext.size() == expectedSize,
@@ -434,7 +437,7 @@ ByteVector NedapMobileAccessISO7816Commands::decryptResponse(const ByteVector &c
         LibLogicalAccessException, "Invalid encrypted NEDAP response padding.");
 
     // Commit the next IV only after successful verification.
-    sessionIV_.assign(response.end() - AES_BLOCK_SIZE, response.end());
+    setSessionIV(ByteVector(response.end() - AES_BLOCK_SIZE, response.end()));
     return data;
 }
 
@@ -498,7 +501,7 @@ ByteVector NedapMobileAccessISO7816Commands::readCardUID()
 
 NedapCredential NedapMobileAccessISO7816Commands::readCredential()
 {
-    return readCredential(NedapConfiguration(configuration_));
+    return readCredential(NedapConfiguration(getConfiguration()));
 }
 
 NedapCredential NedapMobileAccessISO7816Commands::readCredential(const NedapConfiguration &configuration)
@@ -542,11 +545,11 @@ NedapCredential NedapMobileAccessISO7816Commands::readCredential(const NedapConf
 
 bool NedapMobileAccessISO7816Commands::authenticateGoogleCredential(NedapCredential &credential)
 {
-    const NedapGoogleConfiguration &google = configuration_.google;
+    const NedapGoogleConfiguration &google = getConfiguration().google;
 
     const ByteVector fciData = selectISOApplication(google.dfName);
 
-    const NedapGoogleFCIProcessingResult fciResult = NedapGoogleFCIProcessor::process(fciData, configuration_);
+    const NedapGoogleFCIProcessingResult fciResult = NedapGoogleFCIProcessor::process(fciData, getConfiguration());
 
     EXCEPTION_ASSERT_WITH_LOG(fciResult.success() || fciResult.requiresAuthentication(),
         LibLogicalAccessException, "Unable to process Google Wallet FCI : " + fciResult.message);
@@ -565,7 +568,7 @@ bool NedapMobileAccessISO7816Commands::authenticateGoogleCredential(NedapCredent
     ByteVector key;
     const security::SecureZeroGuard guard({&key});
 
-    if (configuration_.authenticationMode == NedapAuthenticationMode::StaticKey)
+    if (getConfiguration().authenticationMode == NedapAuthenticationMode::StaticKey)
     {
         key = NedapUtils::toByteVector(google.authenticationKeyReference);
     }
@@ -582,7 +585,7 @@ bool NedapMobileAccessISO7816Commands::authenticateGoogleCredential(NedapCredent
 
     authenticateAES(NedapConstants::Authentication::DEFAULT_KEY_NUMBER, key);
 
-    if (configuration_.usage != NedapCredentialUsage::UserAuthentication)
+    if (getConfiguration().usage != NedapCredentialUsage::UserAuthentication)
         return true;
 
     credential.authenticationStatus = requestUserAuthentication();
@@ -599,8 +602,8 @@ bool NedapMobileAccessISO7816Commands::authenticateGoogleCredential(NedapCredent
 
 bool NedapMobileAccessISO7816Commands::authenticateAppleCredential(NedapCredential &credential)
 {
-    const NedapAppleConfiguration &apple = configuration_.apple;
-    const bool diversified               = configuration_.authenticationMode == NedapAuthenticationMode::Diversified;
+    const NedapAppleConfiguration &apple = getConfiguration().apple;
+    const bool diversified               = getConfiguration().authenticationMode == NedapAuthenticationMode::Diversified;
 
     // The wallet credential is selected by ECP, which the reader sends with the TCI in its RF polling loop
     // before the device is activated : there is no APDU selection step. The device then behaves as a DESFire card.
@@ -653,7 +656,7 @@ bool NedapMobileAccessISO7816Commands::authenticateAppleCredential(NedapCredenti
     credential.hasUID = true;
 
     // Apple Wallet authenticates the device user before presenting a non-express credential.
-    if (configuration_.usage == NedapCredentialUsage::UserAuthentication)
+    if (getConfiguration().usage == NedapCredentialUsage::UserAuthentication)
         credential.authenticationStatus = NedapUserAuthenticationStatus::Accepted;
 
     return true;
@@ -672,8 +675,8 @@ ByteVector NedapMobileAccessISO7816Commands::assignCredentialApplicationId(Nedap
 
 EncryptionMode NedapMobileAccessISO7816Commands::getCredentialCommunicationMode() const
 {
-    return configuration_.walletType == NedapWalletType::Apple ? configuration_.apple.communicationMode
-                                                               : configuration_.google.communicationMode;
+    return getConfiguration().walletType == NedapWalletType::Apple ? getConfiguration().apple.communicationMode
+                                                               : getConfiguration().google.communicationMode;
 }
 
 ByteVector NedapMobileAccessISO7816Commands::calculateDiversifiedKey(const NedapAes128Key &diversificationKey,

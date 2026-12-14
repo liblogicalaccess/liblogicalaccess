@@ -1,10 +1,10 @@
 /**
  * \file basic_nedap.cpp
- * \brief PC/SC Nedap Mobile Access card reader application.
+ * \brief Interactive NEDAP Mobile Access credential reading test (Apple Wallet / Google Wallet).
  *
  * Always uses :
  *  - Reader provider : PCSC
- *  - Reader index :    1
+ *  - Reader :          card reader selected by name (LLA_TEST_CARD_READER overrides the default)
  *  - Card type :       NedapMobileAccess
  *
  * Keys, Apple TCI and Google DF name are loaded from the file named by the NEDAP_CONFIG_FILE environment variable.
@@ -26,12 +26,15 @@
 #include <logicalaccess/plugins/cards/nedapmobileaccess/nedaptypes.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirelocation.hpp>
 
+#include <common/test_format.hpp>
+#include <common/test_log.hpp>
+#include <common/test_reader.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <ctime>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -44,6 +47,8 @@
 #include <unordered_map>
 #include <vector>
 
+using namespace basic_test;
+
 namespace
 {
 
@@ -51,9 +56,7 @@ namespace
 // Reader configuration
 // ----------------------------------------
 
-const std::string READER_PROVIDER      = "PCSC";
-const std::size_t READER_INDEX         = 1;
-const std::string EXPECTED_READER_NAME = "HID Global OMNIKEY 5422CL Smartcard Reader 0";
+// The card reader is selected by name : LLA_TEST_CARD_READER overrides the default (common/test_reader.hpp)
 
 const std::string FORCED_CARD_TYPE = "NedapMobileAccess";
 
@@ -65,54 +68,8 @@ constexpr std::uint64_t DEFAULT_REFERENCE_TIMESTAMP = 1782864000; // Fixed refer
 constexpr bool SHOW_ALL = false; // Print complete logs (with test keys)
 
 // ----------------------------------------
-// Logging
+// Formatting
 // ----------------------------------------
-
-std::string getTimestamp()
-{
-    const std::time_t now = std::time(nullptr);
-
-    std::tm timeInfo;
-
-#ifdef _WIN32
-    localtime_s(&timeInfo, &now);
-#else
-    localtime_r(&now, &timeInfo);
-#endif
-
-    std::ostringstream stream;
-
-    stream << std::put_time(&timeInfo, "%Y-%m-%d %H:%M:%S");
-
-    return stream.str();
-}
-
-void logInfo(const std::string &message)
-{
-    std::cout << "[INFO] " << message << std::endl;
-}
-
-void logWarning(const std::string &message)
-{
-    std::cout << "[WARN] " << message << std::endl;
-}
-
-void logError(const std::string &message)
-{
-    std::cerr << "[ERROR] " << message << std::endl;
-}
-
-template <typename Container>
-std::string toHex(const Container &data)
-{
-    std::ostringstream stream;
-    stream << std::hex << std::uppercase << std::setfill('0');
-
-    for (const auto byte : data)
-        stream << std::setw(2) << static_cast<unsigned int>(byte);
-
-    return stream.str();
-}
 
 template <typename Container>
 std::string displaySensitiveValue(const Container &value)
@@ -219,7 +176,7 @@ TestConfiguration loadTestConfiguration(const std::string &filename)
             throw std::runtime_error("Duplicate configuration entry : " + name);
     }
 
-    auto getRequired = [&](const std::string &name) -> const std::string &
+    auto getRequired = [&values](const std::string &name) -> const std::string &
     {
         const auto it = values.find(name);
 
@@ -337,14 +294,14 @@ struct Choice
 template <typename T>
 T choose(const std::string &title, const std::vector<Choice<T>> &choices)
 {
-    std::cout << title << " (press Enter for the default) :" << std::endl;
+    log::plain(title + " (press Enter for the default) :");
 
     for (std::size_t i = 0; i < choices.size(); ++i)
-        std::cout << "  [" << i + 1 << "] " << choices[i].label << (i == 0 ? " (default)" : "") << std::endl;
+        log::plain("  [" + std::to_string(i + 1) + "] " + choices[i].label + (i == 0 ? " (default)" : ""));
 
     for (;;)
     {
-        std::cout << "> ";
+        log::prompt("> ");
         const std::string input = readLine();
 
         if (input.empty())
@@ -353,7 +310,7 @@ T choose(const std::string &title, const std::vector<Choice<T>> &choices)
         if (input.size() == 1 && input[0] >= '1' && static_cast<std::size_t>(input[0] - '0') <= choices.size())
             return choices[static_cast<std::size_t>(input[0] - '1')].value;
 
-        std::cout << "Invalid choice, please enter 1 to " << choices.size() << " or press Enter." << std::endl;
+        log::warn("Invalid choice, please enter 1 to " + std::to_string(choices.size()) + " or press Enter.");
     }
 }
 
@@ -457,6 +414,7 @@ logicalaccess::NedapConfiguration makeCustomConfiguration(const TestConfiguratio
     return configuration;
 }
 
+/** \brief Interactive choice of a Google / Apple Express preset or of a custom configuration. */
 logicalaccess::NedapConfiguration selectConfiguration(const TestConfiguration &testConfig)
 {
     enum class Preset
@@ -466,7 +424,7 @@ logicalaccess::NedapConfiguration selectConfiguration(const TestConfiguration &t
         Custom
     };
 
-    std::cout << std::endl;
+    log::blank();
 
     switch (choose<Preset>("Test configuration", {{"Google Wallet - Express", Preset::GoogleExpress},
                                                   {"Apple Wallet - Express", Preset::AppleExpress},
@@ -483,27 +441,26 @@ void logConfiguration(const logicalaccess::NedapConfiguration &configuration)
 {
     const bool apple = configuration.walletType == logicalaccess::NedapWalletType::Apple;
 
-    logInfo("Configuration : " + toString(configuration.walletType));
-    logInfo("  Usage : " + std::string(configuration.usage == logicalaccess::NedapCredentialUsage::Express
-        ? "Express" : "User authentication"));
-    logInfo("  Application : " + toString(configuration.application));
-    logInfo("  Authentication : " +
-        std::string(configuration.authenticationMode == logicalaccess::NedapAuthenticationMode::Diversified
-            ? "Diversified key" : "Static key"));
-    logInfo("  Output format : " + toString(configuration.outputFormat));
-    logInfo("  Communication mode : " +
-        toString(apple ? configuration.apple.communicationMode : configuration.google.communicationMode));
+    log::section("CONFIGURATION : " + toString(configuration.walletType));
+    log::field("Usage", configuration.usage == logicalaccess::NedapCredentialUsage::Express ? "Express"
+                                                                                            : "User authentication");
+    log::field("Application", toString(configuration.application));
+    log::field("Authentication",
+               configuration.authenticationMode == logicalaccess::NedapAuthenticationMode::Diversified ? "Diversified key"
+                                                                                                       : "Static key");
+    log::field("Output format", toString(configuration.outputFormat));
+    log::field("Communication mode",
+               toString(apple ? configuration.apple.communicationMode : configuration.google.communicationMode));
 
     if (apple)
         return;
 
-    logInfo("  FCI protection : " + toString(configuration.google.fciProtectionMode));
-    logInfo("  Timestamp policy : " +
-        std::string(configuration.google.timestampPolicy == logicalaccess::NedapTimestampPolicy::ReferenceDate
-            ? "Reference date (" + std::to_string(configuration.google.referenceTimestamp) + ")"
-            : "Real-time clock"));
-    logInfo("  Allow zero expiration timestamp : " +
-        std::string(configuration.google.allowZeroExpirationTimestamp ? "Yes" : "No"));
+    log::field("FCI protection", toString(configuration.google.fciProtectionMode));
+    log::field("Timestamp policy",
+               configuration.google.timestampPolicy == logicalaccess::NedapTimestampPolicy::ReferenceDate
+                   ? "Reference date (" + std::to_string(configuration.google.referenceTimestamp) + ")"
+                   : std::string("Real-time clock"));
+    log::field("Allow zero expiration", configuration.google.allowZeroExpirationTimestamp ? "Yes" : "No");
 }
 
 // ----------------------------------------
@@ -512,67 +469,22 @@ void logConfiguration(const logicalaccess::NedapConfiguration &configuration)
 
 std::shared_ptr<logicalaccess::ReaderConfiguration> initializeReader()
 {
-    logInfo("Initializing liblogicalaccess...");
+    log::info("Initializing liblogicalaccess...");
 
-    auto libraryManager = logicalaccess::LibraryManager::getInstance();
+    const auto readerConfig = createReaderConfiguration(cardReaderName());
 
-    if (!libraryManager)
-        throw std::runtime_error("Cannot initialize LibraryManager.");
-
-    // Create reader configuration
-    auto readerConfig = std::make_shared<logicalaccess::ReaderConfiguration>();
-
-    // Always use PC/SC
-    logInfo("Using reader provider: " + READER_PROVIDER);
-
-    auto readerProvider = libraryManager->getReaderProvider(READER_PROVIDER);
-
-    if (!readerProvider)
-        throw std::runtime_error("PCSC reader provider is unavailable.");
-
-    readerConfig->setReaderProvider(readerProvider);
-
-    // Retrieve available PC/SC readers.
-    const logicalaccess::ReaderList readers = readerProvider->getReaderList();
-
-    logInfo("Detected " + std::to_string(readers.size()) + " PC/SC reader(s).");
-
-    // Validate reader index.
-    if (readers.size() <= READER_INDEX)
-    {
-        throw std::runtime_error("Reader index " + std::to_string(READER_INDEX) + " is unavailable. Detected " +
-                                 std::to_string(readers.size()) + " reader(s).");
-    }
-
-    // Select reader index 1
-    const auto selectedReader = readers.at(READER_INDEX);
-
-    if (!selectedReader)
-        throw std::runtime_error("Selected reader is null.");
-
-    const std::string readerName = selectedReader->getName();
-
-    logInfo("Selected reader [" + std::to_string(READER_INDEX) + "] : " + readerName);
-
-    // Protect against PC/SC reader enumeration changes
-    if (readerName != EXPECTED_READER_NAME)
-    {
-        throw std::runtime_error("Unexpected reader at index " + std::to_string(READER_INDEX) + ". Expected : '" +
-            EXPECTED_READER_NAME + "', got : '" + readerName + "'.");
-    }
-
-    readerConfig->setReaderUnit(selectedReader);
+    log::info("Selected reader : " + readerConfig->getReaderUnit()->getName());
 
     // Force card type.
     readerConfig->getReaderUnit()->setCardType(FORCED_CARD_TYPE);
 
-    logInfo("Forced card type: " + FORCED_CARD_TYPE);
+    log::info("Forced card type: " + FORCED_CARD_TYPE);
 
     // Connect to reader.
     if (!readerConfig->getReaderUnit()->connectToReader())
         throw std::runtime_error("Cannot establish connection to the PC/SC reader.");
 
-    logInfo("Reader successfully initialized.");
+    log::ok("Reader successfully initialized.");
 
     return readerConfig;
 }
@@ -585,24 +497,24 @@ void logCredential(const logicalaccess::NedapCredential &credential)
 {
     const std::string wallet = toString(credential.walletType);
 
-    logInfo("Credential UID : " + toHex(credential.uid));
-    logInfo("Application ID : " + toHex(credential.applicationId));
-    logInfo("Card number : " + toHex(credential.cardNumber));
-    logInfo("User authentication status : " + toString(credential.authenticationStatus));
+    log::taggedField("CREDENTIAL", "Credential UID", toHex(credential.uid));
+    log::taggedField("CREDENTIAL", "Application ID", toHex(credential.applicationId));
+    log::taggedField("CREDENTIAL", "Card number", toHex(credential.cardNumber));
+    log::taggedField("CREDENTIAL", "User authentication", toString(credential.authenticationStatus));
 
     switch (credential.authenticationStatus)
     {
     case logicalaccess::NedapUserAuthenticationStatus::NotRequested: break;
 
     case logicalaccess::NedapUserAuthenticationStatus::Accepted:
-        logInfo(wallet + " user authentication ACCEPTED.");
+        log::info(wallet + " user authentication ACCEPTED.");
         break;
 
     case logicalaccess::NedapUserAuthenticationStatus::Pending:
-        logWarning(wallet + " user authentication PENDING.");
+        log::warn(wallet + " user authentication PENDING.");
         break;
 
-    default: logWarning(wallet + " authentication status UNKNOWN."); break;
+    default: log::warn(wallet + " authentication status UNKNOWN."); break;
     }
 }
 
@@ -615,11 +527,11 @@ bool processCard(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::Ned
 {
     if (!readerUnit.connect())
     {
-        logError("Cannot connect to the inserted card.");
+        log::error("Cannot connect to the inserted card.");
         return false;
     }
 
-    logInfo("Card inserted on reader : " + readerUnit.getConnectedName());
+    log::info("Card inserted on reader : " + readerUnit.getConnectedName());
 
     bool success = false;
 
@@ -630,10 +542,10 @@ bool processCard(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::Ned
         if (!chip)
             throw std::runtime_error("No chip detected.");
 
-        logInfo("Detected card type : " + chip->getCardType());
+        log::info("Detected card type : " + chip->getCardType());
 
         // Read card serial number
-        logInfo("Card Serial Number : " + logicalaccess::BufferHelper::getHex(readerUnit.getNumber(chip)));
+        log::info("Card Serial Number : " + logicalaccess::BufferHelper::getHex(readerUnit.getNumber(chip)));
 
         // Retrieve NEDAP command implementation
         auto commands = std::dynamic_pointer_cast<logicalaccess::NedapMobileAccessISO7816Commands>(chip->getCommands());
@@ -641,30 +553,30 @@ bool processCard(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::Ned
         if (!commands)
             throw std::runtime_error("NedapMobileAccessISO7816Commands unavailable.");
 
-        logInfo("NEDAP ISO7816 commands initialized.");
-        logInfo("Starting NEDAP credential authentication (" + toString(configuration.walletType) + ")...");
+        log::ok("NEDAP ISO7816 commands initialized.");
+        log::info("Starting NEDAP credential authentication (" + toString(configuration.walletType) + ")...");
 
         // Authenticate and read credential
         const logicalaccess::NedapCredential credential = commands->readCredential(configuration);
 
-        logInfo("NEDAP credential processing completed.");
+        log::info("NEDAP credential processing completed.");
 
         logCredential(credential);
 
         success = true;
     }
-    catch (const std::exception &ex)
+    catch (const std::exception &ex) // NOSONAR - any card/reader error must be reported and the reader disconnected
     {
-        logError(std::string("NEDAP authentication failed : ") + ex.what());
+        log::fail("NEDAP authentication", ex.what());
     }
-    catch (...)
+    catch (...) // NOSONAR - any card/reader error must be reported and the reader disconnected
     {
-        logError("Unknown NEDAP authentication error.");
+        log::fail("NEDAP authentication", "unknown error");
     }
 
     readerUnit.disconnect();
 
-    logInfo("Card disconnected.");
+    log::info("Card disconnected.");
 
     return success;
 }
@@ -672,56 +584,63 @@ bool processCard(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::Ned
 /**
  * \brief Waits for a device, reads it and waits for its removal.
  */
-void runTest(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::NedapConfiguration &configuration)
+void runTest(logicalaccess::ReaderUnit &readerUnit, const logicalaccess::NedapConfiguration &configuration,
+             const std::string &label)
 {
-    // The timestamp provides a consistent reference point when comparing different test executions.
-    logInfo("Time start : " + getTimestamp());
-    logInfo("Waiting for card insertion...");
+    log::run(label);
+    log::info("Waiting for card insertion...");
 
     while (!readerUnit.waitInsertion(INSERTION_TIMEOUT_MS))
-        logInfo("No card detected.");
+        log::info("No card detected.");
 
-    logInfo("Card insertion detected.");
+    log::info("Card insertion detected.");
 
     const bool success = processCard(readerUnit, configuration);
 
-    logInfo("Waiting for card removal...");
+    log::info("Waiting for card removal...");
 
     if (readerUnit.waitRemoval(REMOVAL_TIMEOUT_MS))
-        logInfo("Card removed.");
+        log::info("Card removed.");
     else
-        logWarning("Card removal timeout. Continuing monitoring.");
+        log::warn("Card removal timeout. Continuing monitoring.");
 
-    logInfo(std::string("Test ") + (success ? "SUCCEEDED" : "FAILED") + ".");
-    logInfo("Time end : " + getTimestamp());
+    if (success)
+        log::pass(label);
+    else
+        log::fail(label, "credential could not be read");
 }
 
 // ----------------------------------------
 // Main application loop
 // ----------------------------------------
 
+/** \brief Reads the credential with the selected configuration and logs it. */
 void run(logicalaccess::ReaderUnit &readerUnit, const TestConfiguration &testConfig)
 {
     logicalaccess::NedapConfiguration configuration = selectConfiguration(testConfig);
+    std::size_t testNumber = 0;
 
     for (;;)
     {
-        std::cout << std::endl;
         logConfiguration(configuration);
+
+        const std::string label = "[TEST " + std::to_string(++testNumber) + "] " + toString(configuration.walletType);
 
         try
         {
-            runTest(readerUnit, configuration);
+            runTest(readerUnit, configuration, label);
         }
-        catch (const std::exception &ex)
+        catch (const std::exception &ex) // NOSONAR - interactive loop : any error must lead to the retry prompt
         {
-            logError(std::string("Card processing error: ") + ex.what());
+            log::error(std::string("Card processing error: ") + ex.what());
 
             // Let the reader settle after an error
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
 
-        std::cout << std::endl << "[Enter] Test again   [c] Change configuration   [q] Quit" << std::endl << "> ";
+        log::blank();
+        log::plain("[Enter] Test again   [c] Change configuration   [q] Quit");
+        log::prompt("> ");
 
         const std::string action = readLine();
 
@@ -741,6 +660,8 @@ void run(logicalaccess::ReaderUnit &readerUnit, const TestConfiguration &testCon
 
 int main()
 {
+    log::banner("NEDAP MOBILE ACCESS TEST");
+
     try
     {
         const char *configPath = std::getenv("NEDAP_CONFIG_FILE");
@@ -750,31 +671,31 @@ int main()
 
         const TestConfiguration testConfig = loadTestConfiguration(configPath);
 
-        logInfo("Authentication Key : " + displaySensitiveValue(testConfig.authenticationKey));
-        logInfo("Diversification Key : " + displaySensitiveValue(testConfig.diversificationKey));
-        logInfo("Diversification Input Data Key : " + displaySensitiveValue(testConfig.diversificationInputDataKey));
-        logInfo("Apple TCI : " + displaySensitiveValue(testConfig.appleTCI));
-        logInfo("Google DF Name : " + displaySensitiveValue(testConfig.googleDFName));
+        log::field("Authentication Key", displaySensitiveValue(testConfig.authenticationKey));
+        log::field("Diversification Key", displaySensitiveValue(testConfig.diversificationKey));
+        log::field("Div. Input Data Key", displaySensitiveValue(testConfig.diversificationInputDataKey));
+        log::field("Apple TCI", displaySensitiveValue(testConfig.appleTCI));
+        log::field("Google DF Name", displaySensitiveValue(testConfig.googleDFName));
 
-        logInfo("NEDAP configuration loaded successfully.");
+        log::ok("NEDAP configuration loaded successfully.");
 
         const auto readerConfig = initializeReader();
 
         run(*readerConfig->getReaderUnit(), testConfig);
 
-        logInfo("Application stopped successfully.");
+        log::info("Application stopped successfully.");
 
         return EXIT_SUCCESS;
     }
-    catch (const std::exception &ex)
+    catch (const std::exception &ex) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        logError(std::string("Fatal application error: ") + ex.what());
+        log::error(std::string("FATAL : ") + ex.what());
 
         return EXIT_FAILURE;
     }
-    catch (...)
+    catch (...) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        logError("Unknown fatal application error.");
+        log::error("FATAL : unknown error.");
 
         return EXIT_FAILURE;
     }

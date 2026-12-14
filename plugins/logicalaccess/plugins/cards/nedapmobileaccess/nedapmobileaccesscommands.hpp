@@ -206,6 +206,26 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapMobileAccessCommands : public Command
     void resetSessionState();
 
     // ----------------------------------------
+    // Secure messaging session
+    // ----------------------------------------
+
+    /**
+     * \brief Installs the session key and IV of a successful authentication.
+     * The previous values are wiped. Both are wiped again by clearAuthenticationState().
+     */
+    void setSessionKeys(const ByteVector &sessionKey, const ByteVector &sessionIV);
+
+    /**
+     * \brief Advances the secure messaging IV (previous value wiped).
+     */
+    void setSessionIV(const ByteVector &sessionIV);
+
+    const ByteVector &getSessionKey() const;
+
+    const ByteVector &getSessionIV() const;
+
+  private:
+    // ----------------------------------------
     // Internal members
     // ----------------------------------------
 

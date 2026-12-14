@@ -31,28 +31,28 @@ class LLA_CARDS_NEDAPMOBILEACCESS_API NedapGoogleConfiguration
     ByteVector dfName;
 
     // Static AES-128 authentication key used when diversification is disabled
-    NedapAes128Key authenticationKeyReference;
+    NedapAes128Key authenticationKeyReference{};
 
     // AES-128 diversification key (AN10922)
-    NedapAes128Key diversificationKeyReference;
+    NedapAes128Key diversificationKeyReference{};
     // AES-128 key used to verify and decrypt encrypted (C0) FCI envelopes
-    NedapAes128Key fciProtectionKeyReference;
+    NedapAes128Key fciProtectionKeyReference{};
 
     // Expected FCI format : plaintext (6F), encrypted (C0) or auto-detected (default)
-    NedapFCIProtectionMode fciProtectionMode;
+    NedapFCIProtectionMode fciProtectionMode = NedapFCIProtectionMode::Unknown;
 
     // DESFire secure-communication mode used for the credential read
-    EncryptionMode communicationMode;
+    EncryptionMode communicationMode = EncryptionMode::CM_UNKNOWN;
     
     // Timestamp validation
-    NedapTimestampPolicy timestampPolicy;
+    NedapTimestampPolicy timestampPolicy = NedapTimestampPolicy::RealTimeClock;
 
     // Timestamp used as the validation reference when ReferenceDate is selected.
     // Independent of the issuance and expiration timestamps contained in the FCI. Unix timestamp in seconds (UTC).
-    std::uint64_t referenceTimestamp;
+    std::uint64_t referenceTimestamp = 0;
 
     // Allow MIFARE 2GO SE zero-expiration profile. Disabled by default
-    bool allowZeroExpirationTimestamp;
+    bool allowZeroExpirationTimestamp = false;
 };
 
 } // namespace logicalaccess

@@ -24,7 +24,7 @@ enum class NedapFCIDecryptionStatus : std::uint8_t
 
 struct LLA_CARDS_NEDAPMOBILEACCESS_API NedapFCIDecryptionResult
 {
-    NedapFCIDecryptionStatus status;
+    NedapFCIDecryptionStatus status = NedapFCIDecryptionStatus::InvalidArgument;
     ByteVector plaintext;
     std::string message;
 

@@ -6,17 +6,7 @@
 namespace logicalaccess
 {
 
-NedapGoogleConfiguration::NedapGoogleConfiguration()
-    : authenticationKeyReference{}
-    , diversificationKeyReference{}
-    , fciProtectionKeyReference{}
-    , fciProtectionMode(NedapFCIProtectionMode::Unknown)
-    , communicationMode(EncryptionMode::CM_UNKNOWN)
-    , timestampPolicy(NedapTimestampPolicy::RealTimeClock)
-    , referenceTimestamp(0)
-    , allowZeroExpirationTimestamp(false)
-{
-}
+NedapGoogleConfiguration::NedapGoogleConfiguration() = default;
 
 void NedapGoogleConfiguration::validate(NedapAuthenticationMode authenticationMode) const
 {

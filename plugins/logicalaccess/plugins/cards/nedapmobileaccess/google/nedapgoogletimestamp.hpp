@@ -37,11 +37,11 @@ enum class NedapTimestampValidationStatus : std::uint8_t
  */
 struct LLA_CARDS_NEDAPMOBILEACCESS_API NedapTimestampValidationResult
 {
-    NedapTimestampValidationStatus status;
+    NedapTimestampValidationStatus status = NedapTimestampValidationStatus::InvalidConfiguration;
 
-    std::uint64_t issuanceTimestamp;
-    std::uint64_t expirationTimestamp;
-    std::uint64_t referenceTimestamp;
+    std::uint64_t issuanceTimestamp = 0;
+    std::uint64_t expirationTimestamp = 0;
+    std::uint64_t referenceTimestamp = 0;
 
     NedapTimestampValidationResult();
 

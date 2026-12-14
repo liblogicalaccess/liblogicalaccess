@@ -1,10 +1,32 @@
+/**
+ * \file basic_sam_pki.cpp
+ * \brief Real SAM AV3 PKI (RSA / ECC) integration tests.
+ *
+ * Tests :
+ *  - RSA : key generation, import, private / public key export, hashing (SHA-1 / SHA-224 / SHA-256),
+ *    signature generation, sending and verification, encipher / decipher and round trips
+ *  - ECC : key import, public key export and signature verification
+ *
+ * The SAM is selected in the SAM reader (LLA_TEST_SAM_READER) and authenticated as host before the tests.
+ * With REAUTH_AFTER_EACH_TEST, the SAM session is reset and re-authenticated after every test.
+ *
+ * Test groups are enabled in main() by uncommenting their track(...) line : some of them need a specific
+ * PKI_SET configuration and Host Mode, so enable only the groups matching the SAM configuration.
+ *
+ * WARNING : these tests write PKI keys into the SAM key slots. Their previous content cannot be restored
+ * after the test (SAM key management limitation, not a test defect). Use a dedicated test SAM.
+ */
+
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <logicalaccess/readerproviders/readerconfiguration.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav3iso7816commands.hpp>
 
-#include <ctime>
+#include <common/test_log.hpp>
+#include <common/test_reader.hpp>
+#include <common/test_runner.hpp>
 
 using namespace logicalaccess;
+using namespace basic_test;
 
 constexpr bool RUN_NEGATIVE_TESTS     = false;
 constexpr bool REAUTH_AFTER_EACH_TEST = true;
@@ -66,6 +88,7 @@ constexpr sam::pki::PKISet makeTestKey()
     return config;
 }
 
+/** \brief Test key whose PKI_SET forbids private key export (expected to be rejected by export tests). */
 constexpr sam::pki::PKISet makeTestKeySafe()
 {
     sam::pki::PKISet config{};
@@ -828,117 +851,53 @@ std::vector<PKISendSignatureTestCase> sendSignatureTests = {
     {false, false, "No signature available"} //Test cannot fail if signature present (generated with previous runPKI tests)
 };
 
-struct TestStats
+/**
+ * \brief Adapts a PKI test-case table to the shared runner.
+ *
+ * Positive cases must succeed, negative cases must be rejected by the SAM
+ * (and are only executed when RUN_NEGATIVE_TESTS is enabled).
+ */
+template <typename TestCase, typename Runner>
+int runTestSuite(const std::string &suiteName, const std::vector<TestCase> &tests, Runner &&runner,
+                 const TestHooks &hooks)
 {
-    int passed = 0;
-    int failed = 0;
-};
+    log::section(suiteName + " TESTS");
 
-struct TestHooks
-{
-    std::function<void()> beforeEach;
-    std::function<void()> afterEach;
-};
+    TestSuite suite(suiteName);
+    suite.setHooks(hooks);
 
-template <typename TestCase, typename Runner, typename Reporter>
-void runTestSuite(const std::string &suiteName, const std::vector<TestCase> &tests,
-                  Runner &&runner, Reporter &&reporter, const TestHooks &hooks = {})
-{
-    TestStats stats;
-    for (const auto &tc : tests)
+    for (const TestCase &tc : tests)
     {
-        std::cout << "\n========================================";
-        std::cout << "\n[RUN " << suiteName << " TEST]";
-        std::cout << "\n========================================\n";
-        if (!RUN_NEGATIVE_TESTS && !tc.expectSuccess)
-        {
-            std::cout << "[SKIP] " << tc.description << " (negative test disabled)\n";
-            continue;
-        }
-        std::cout << "[CASE] " << tc.description << "\n";
+        const auto function = [&runner, &tc]() { runner(tc); };
 
-        if (hooks.beforeEach)
-            hooks.beforeEach();
-
-        bool success = false;
-
-        try
-        {
-            auto start = std::chrono::steady_clock::now();
-            runner(tc);
-            auto end = std::chrono::steady_clock::now();
-            success  = true;
-            std::cout << "[TIME] "
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count()
-                      << " ms\n";
-        }
-        catch (const std::exception &e)
-        {
-            std::cout << "[EXCEPTION] " << e.what() << "\n";
-        }
-
-        if (success == tc.expectSuccess)
-        {
-            std::cout << "[OK] Result as expected\n";
-            stats.passed++;
-        }
+        if (tc.expectSuccess)
+            suite.add(tc.description, function);
+        else if (RUN_NEGATIVE_TESTS)
+            suite.addExpectingFailure(tc.description, function);
         else
-        {
-            std::cout << "[FAIL] Unexpected result\n";
-            stats.failed++;
-        }
-
-        reporter(tc, success);
-
-        if (hooks.afterEach)
-            hooks.afterEach();
+            suite.addSkipped(tc.description, "negative test disabled");
     }
 
-    std::cout << "\n========================================\n";
-    std::cout << "[" << suiteName << " SUMMARY]\n";
-    std::cout << "  Passed : " << stats.passed << "\n";
-    std::cout << "  Failed : " << stats.failed << "\n";
-    std::cout << "========================================\n";
+    return suite.run();
 }
 
-template <typename TestCase, typename Runner>
-void runTestSuite(const std::string &suiteName, const std::vector<TestCase> &tests, Runner &&runner)
+int runPKIGenerateTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite(suiteName, tests, std::forward<Runner>(runner),
-                 [](const TestCase &, bool)
-                 { });
-}
-
-template <typename TestCase, typename Runner>
-void runTestSuite(const std::string &suiteName, const std::vector<TestCase> &tests, Runner &&runner, const TestHooks &hooks)
-{
-    runTestSuite(suiteName, tests, std::forward<Runner>(runner),
-        [](const TestCase &, bool) {},
-        hooks);
-}
-
-void runPKIGenerateTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
-{
-    runTestSuite("GENERATE KEYPAIR", generateKeyPairTests,
-        [&](const PKIGenerateTestCase &tc)
+    return runTestSuite("GENERATE KEYPAIR", generateKeyPairTests,
+        [&samCmd](const PKIGenerateTestCase &tc)
         {
             samCmd->PKI_GenerateKeyPair(tc.keyNo, tc.config, tc.keyNoCEK, tc.keyNoVCEK,
                                         tc.keyNoRef, tc.accessKeys, tc.nLen, tc.eLen, tc.pki_e,
                                         tc.includeAccess);
-        },
-        [&](const PKIGenerateTestCase &tc, bool success)
-        {
-            if (!success)
-                return;
-            std::cout << "[INFO] Expected : " << (tc.expectDisabled ? "key DISABLED" : "key ENABLED") << '\n';
+            log::info(std::string("Expected : ") + (tc.expectDisabled ? "key DISABLED" : "key ENABLED"));
         },
         hooks);
 }
 
-void runPKIImportTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIImportTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("IMPORT", importTests,
-        [&](const PKIImportTestCase &tc)
+    return runTestSuite("IMPORT", importTests,
+        [&samCmd](const PKIImportTestCase &tc)
         {
             sam::AEKVAEK access(tc.provideAEK ? tc.keyNoAEK : 0,
                                 tc.provideAEK ? tc.keyVAEK : 0);
@@ -949,87 +908,87 @@ void runPKIImportTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const Test
         hooks);
 }
 
-void runPKIExportPrivateTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIExportPrivateTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite(
+    return runTestSuite(
         "EXPORT PRIVATE", exportPrivateKeyTests,
-        [&](const PKIExportPrivateTestCase &tc)
+        [&samCmd](const PKIExportPrivateTestCase &tc)
         {
             const sam::pki::ExportedPrivateKey exported = samCmd->PKI_ExportPrivateKey(tc.keyNo, tc.requestAEK);
 
             // Must always return a complete RSA key
             if (exported.n.empty())
-                throw std::runtime_error("Exported RSA modulus is empty.");
+                throw TestFailure("Exported RSA modulus is empty.");
             if (exported.e.empty())
-                throw std::runtime_error("Exported RSA public exponent is empty.");
+                throw TestFailure("Exported RSA public exponent is empty.");
             // This command specifically exports a private key
             if (!exported.config.privateKeyIncluded())
-                throw std::runtime_error("Exported key entry does not contain a private key.");
+                throw TestFailure("Exported key entry does not contain a private key.");
             // Check the returned lengths
             if (exported.n.size() != exported.nLen)
-                throw std::runtime_error("Exported modulus length does not match PKI_NLen.");
+                throw TestFailure("Exported modulus length does not match PKI_NLen.");
             if (exported.e.size() != exported.eLen)
-                throw std::runtime_error("Exported exponent length does not match PKI_eLen.");
+                throw TestFailure("Exported exponent length does not match PKI_eLen.");
             if (exported.p.size() != exported.pLen)
-                throw std::runtime_error("Exported prime p length does not match PKI_pLen.");
+                throw TestFailure("Exported prime p length does not match PKI_pLen.");
             if (exported.q.size() != exported.qLen)
-                throw std::runtime_error("Exported prime q length does not match PKI_qLen.");
+                throw TestFailure("Exported prime q length does not match PKI_qLen.");
             if (exported.dP.size() != exported.pLen)
-                throw std::runtime_error("Exported dP length does not match PKI_pLen.");
+                throw TestFailure("Exported dP length does not match PKI_pLen.");
             if (exported.dQ.size() != exported.qLen)
-                throw std::runtime_error("Exported dQ length does not match PKI_qLen.");
+                throw TestFailure("Exported dQ length does not match PKI_qLen.");
             if (exported.ipq.size() != exported.qLen)
-                throw std::runtime_error("Exported ipq length does not match PKI_qLen.");
+                throw TestFailure("Exported ipq length does not match PKI_qLen.");
             if (tc.expectPrivatePartPresent)
             {
                 if (exported.p.empty() || exported.q.empty() || exported.dP.empty() ||
                     exported.dQ.empty() || exported.ipq.empty())
                 {
-                    throw std::runtime_error("Private CRT components are missing from export.");
+                    throw TestFailure("Private CRT components are missing from export.");
                 }
             }
             if (tc.requestAEK)
             {
                 if (!exported.hasAccessKey)
-                    throw std::runtime_error("AEK metadata was requested but not returned.");
+                    throw TestFailure("AEK metadata was requested but not returned.");
             }
             else
             {
                 if (exported.hasAccessKey)
-                    throw std::runtime_error("AEK metadata was returned although it was not requested.");
+                    throw TestFailure("AEK metadata was returned although it was not requested.");
             }
         },
         hooks);
 }
 
-void runPKIExportPublicTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIExportPublicTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("EXPORT PUBLIC", exportPublicKeyTests,
-        [&](const PKIExportPublicTestCase &tc)
+    return runTestSuite("EXPORT PUBLIC", exportPublicKeyTests,
+        [&samCmd](const PKIExportPublicTestCase &tc)
         {
             const sam::pki::ExportedPublicKey exported = samCmd->PKI_ExportPublicKey(tc.keyNo, tc.returnAEK);
 
             if (!exported.hasPublicKey())
-                throw std::runtime_error("Exported public key is empty.");
+                throw TestFailure("Exported public key is empty.");
 
             if (!exported.hasValidLengths())
-                throw std::runtime_error("Exported public key component lengths are inconsistent.");
+                throw TestFailure("Exported public key component lengths are inconsistent.");
 
             if (exported.n.empty())
-                throw std::runtime_error("Exported RSA modulus is empty.");
+                throw TestFailure("Exported RSA modulus is empty.");
 
             if (exported.e.empty())
-                throw std::runtime_error("Exported RSA public exponent is empty.");
+                throw TestFailure("Exported RSA public exponent is empty.");
 
             if (exported.n.size() != exported.nLen)
-                throw std::runtime_error("PKI_NLen does not match exported modulus length.");
+                throw TestFailure("PKI_NLen does not match exported modulus length.");
 
             if (exported.e.size() != exported.eLen)
-                throw std::runtime_error("PKI_eLen does not match exported exponent length.");
+                throw TestFailure("PKI_eLen does not match exported exponent length.");
 
             if (exported.hasAccessKey != tc.returnAEK)
             {
-                throw std::runtime_error(tc.returnAEK
+                throw TestFailure(tc.returnAEK
                         ? "AEK metadata was requested but not returned."
                         : "AEK metadata was returned although it was not requested.");
             }
@@ -1037,39 +996,39 @@ void runPKIExportPublicTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, cons
             if (tc.returnAEK)
             {
                 if (!exported.hasAccessKey)
-                    throw std::runtime_error("Exported key incorrectly reports no AEK metadata.");
+                    throw TestFailure("Exported key incorrectly reports no AEK metadata.");
             }
         },
         hooks);
 }
 
-void runPKIGenerateHashTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIGenerateHashTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("GENERATE HASH", generateHashTests,
-        [&](const PKIGenerateHashTestCase &tc)
+    return runTestSuite("GENERATE HASH", generateHashTests,
+        [&samCmd](const PKIGenerateHashTestCase &tc)
         {
             ByteVector hash = samCmd->PKI_GenerateHash(tc.hashAlgo, tc.data);
             if (hash.empty())
-                throw std::runtime_error("Empty hash");
+                throw TestFailure("Empty hash");
         },
         hooks);
 }
 
-void runPKIGenerateSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIGenerateSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite(
+    return runTestSuite(
         "GENERATE SIGNATURE", generateSignatureTests,
-        [&](const PKIGenerateSignatureTestCase &tc)
+        [&samCmd](const PKIGenerateSignatureTestCase &tc)
         {
             samCmd->PKI_GenerateSignature(tc.hashAlgo, tc.keyNo, tc.data);
         },
         hooks);
 }
 
-void runPKISendSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKISendSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("SEND SIGNATURE", sendSignatureTests,
-        [&](const PKISendSignatureTestCase &tc)
+    return runTestSuite("SEND SIGNATURE", sendSignatureTests,
+        [&samCmd](const PKISendSignatureTestCase &tc)
         {
             if (tc.generateBeforeSend)
             {
@@ -1078,12 +1037,8 @@ void runPKISendSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, con
             }
             ByteVector signature = samCmd->PKI_SendSignature();
             if (signature.empty())
-                throw std::runtime_error("Empty signature");
-        },
-        [&](const PKISendSignatureTestCase &, bool success)
-        {
-            if (success)
-                std::cout << "[INFO] Signature successfully retrieved\n";
+                throw TestFailure("Empty signature");
+            log::pass("Signature successfully retrieved");
         },
         hooks);
 }
@@ -1172,17 +1127,17 @@ std::vector<PKIVerifySignatureTestCase> verifySignatureTests = {
     {0x03, 0x01, ByteVector(32, 0xAA), false, true, false, false, false, "SHA256 modified signature"}
 };
 
-void runPKIVerifySignatureTests(
+int runPKIVerifySignatureTests(
     std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks &hooks)
 {
-    runTestSuite("VERIFY SIGNATURE", verifySignatureTests,
-        [&](const PKIVerifySignatureTestCase &tc)
+    return runTestSuite("VERIFY SIGNATURE", verifySignatureTests,
+        [&samCmd](const PKIVerifySignatureTestCase &tc)
         {
             samCmd->PKI_GenerateSignature(tc.hashAlgo, tc.keyNo, tc.hash);
             ByteVector hash = tc.hash;
             ByteVector sig  = samCmd->PKI_SendSignature();
             if (sig.empty())
-                throw std::runtime_error("Empty signature from SAM (state broken)");
+                throw TestFailure("Empty signature from SAM (state broken)");
             if (tc.tamperHash && !hash.empty())
                 hash[0] ^= 0xFF;
             if (tc.tamperSignature && !sig.empty())
@@ -1258,15 +1213,15 @@ std::vector<PKIEncipherDataTestCase> encipherDataTests = {
     {0x03, 0x00, ByteVector(16, 0x77), true, "Repeatability #2"}
 };
 
-void runPKIEncipherDataTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIEncipherDataTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("ENCIPHER DATA", encipherDataTests,
-        [&](const PKIEncipherDataTestCase &tc)
+    return runTestSuite("ENCIPHER DATA", encipherDataTests,
+        [&samCmd](const PKIEncipherDataTestCase &tc)
         {
             ByteVector encrypted = samCmd->PKI_EncipherData(tc.hashAlgo, tc.keyNoEnc, tc.plainData);
             if (encrypted.empty())
-                throw std::runtime_error("Empty encrypted data");
-            std::cout << "[ENC SIZE] " << encrypted.size() << " bytes\n";
+                throw TestFailure("Empty encrypted data");
+            log::tagged("ENC SIZE", std::to_string(encrypted.size()) + " bytes");
         },
         hooks);
 }
@@ -1327,15 +1282,15 @@ std::vector<PKIDecipherDataTestCase> decipherDataTests = {
     {0x03, 0x00, ByteVector(128, 0x77), true, "Repeatability #2"}
 };
 
-void runPKIDecipherDataTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIDecipherDataTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("DECIPHER DATA", decipherDataTests,
-        [&](const PKIDecipherDataTestCase &tc)
+    return runTestSuite("DECIPHER DATA", decipherDataTests,
+        [&samCmd](const PKIDecipherDataTestCase &tc)
         {
             ByteVector plain = samCmd->PKI_DecipherData(tc.hashAlgo, tc.keyNoDec, tc.encData);
             if (plain.empty())
-                throw std::runtime_error("Empty plaintext");
-            std::cout << "[PLAIN SIZE] " << plain.size() << " bytes\n";
+                throw TestFailure("Empty plaintext");
+            log::tagged("PLAIN SIZE", std::to_string(plain.size()) + " bytes");
         },
         hooks);
 }
@@ -1374,27 +1329,28 @@ std::vector<PKIRoundTripTestCase> roundTripTests = {
     {0x03, 0x00, ByteVector(16, 0x55), true, "Repeatability #2"}
 };
 
-void runPKIRoundTripTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+/** \brief Import, export and encipher / decipher round trips on the same key slot. */
+int runPKIRoundTripTests(std::shared_ptr<logicalaccess::SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("PKI ROUNDTRIP", roundTripTests,
-        [&](const PKIRoundTripTestCase &tc)
+    return runTestSuite("PKI ROUNDTRIP", roundTripTests,
+        [&samCmd](const PKIRoundTripTestCase &tc)
         {
-            std::cout << "[ENCIPHER]";
+            log::tagged("ENCIPHER", std::to_string(tc.plainData.size()) + " bytes, then decipher");
             ByteVector encrypted = samCmd->PKI_EncipherData(tc.hashAlgo, tc.keyNo, tc.plainData);
             
             // Test OAEP randomness
             // ByteVector encrypted2 = samCmd->PKI_EncipherData(tc.hashAlgo, tc.keyNo, tc.plainData);
             // if (encrypted == encrypted2)
-            //     throw std::runtime_error("OAEP randomness failure");
+            //     throw TestFailure("OAEP randomness failure");
             if (encrypted.empty())
-                throw std::runtime_error("Empty ciphertext");
+                throw TestFailure("Empty ciphertext");
 
             // ByteVector decrypted2 = samCmd->PKI_DecipherData(tc.hashAlgo,
             // tc.keyNo, encrypted); if (decrypted != tc.plainData || decrypted2 != tc.plainData)
-            //      throw std::runtime_error("Roundtrip mismatch");
+            //      throw TestFailure("Roundtrip mismatch");
             ByteVector decrypted = samCmd->PKI_DecipherData(tc.hashAlgo, tc.keyNo, encrypted);
             if (decrypted != tc.plainData)
-                throw std::runtime_error("Recovered plaintext differs from original");
+                throw TestFailure("Recovered plaintext differs from original");
         },
         hooks);
 }
@@ -1449,22 +1405,14 @@ std::vector<PKIImportEccTestCase> importEccKeyTests = {
      false, true, "Minimal ECC curve configuration"}
 };
 
-void runPKIImportEccTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIImportEccTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("IMPORT ECC KEY", importEccKeyTests,
-        [&](const PKIImportEccTestCase &tc)
+    return runTestSuite("IMPORT ECC KEY", importEccKeyTests,
+        [&samCmd](const PKIImportEccTestCase &tc)
         {
             samCmd->PKI_ImportEccKey(tc.keyNo, tc.eccSet, tc.keyNoCEK, tc.keyNoVCEK, tc.keyNoKUC,
                 tc.keyNoAEK, tc.keyNoVAEK, tc.eccPublicKey, tc.settingsOnly
             );
-        },
-        [&](const PKIImportEccTestCase &tc, bool success)
-        {
-            std::cout << "[INFO] " << tc.description << " -> " << (success ? "OK" : "FAIL") << '\n';
-            if (!success && tc.expectSuccess)
-                throw std::runtime_error("Unexpected ECC import failure : " + tc.description);
-            if (success && !tc.expectSuccess)
-                throw std::runtime_error("Unexpected ECC import success : " + tc.description);
         },
         hooks);
 }
@@ -1491,7 +1439,7 @@ struct ECCCurveBuilder
         v.reserve(HEADER_SIZE + FIELD_COUNT * static_cast<std::size_t>(eccN) + static_cast<std::size_t>(eccM));
         v.push_back(eccN);
         v.push_back(eccM);
-        auto appendN = [&](uint8_t val) { v.insert(v.end(), eccN, val); };
+        auto appendN = [&eccN, &v](uint8_t val) { v.insert(v.end(), eccN, val); };
         appendN(fillPrime);
         appendN(fillA);
         appendN(fillB);
@@ -1507,10 +1455,10 @@ std::vector<PKIImportEccCurveTestCase> ImportEccCurveTests = {
      false, true, "Valid ECC curve (minimal safe size)"}};
 
 
-void runPKIImportEccCurve(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
+int runPKIImportEccCurve(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks& hooks)
 {
-    runTestSuite("IMPORT ECC CURVE", ImportEccCurveTests,
-        [&](const PKIImportEccCurveTestCase &tc)
+    return runTestSuite("IMPORT ECC CURVE", ImportEccCurveTests,
+        [&samCmd](const PKIImportEccCurveTestCase &tc)
         {
             samCmd->PKI_ImportEccCurve(tc.curveNo, tc.keyNoCCK, tc.keyNoVCCK, tc.curve, tc.settingsOnly);
         },
@@ -1530,14 +1478,14 @@ static std::vector<PKIExportEccKeyTestCase> exportEccKeyTests = {
     {0x02, true, "Export ECC key 2 (safe baseline)"}
 };
 
-void runPKIExportEccPublicKey(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks &hooks)
+int runPKIExportEccPublicKey(std::shared_ptr<SAMAV3ISO7816Commands> samCmd, const TestHooks &hooks)
 {
-    runTestSuite("EXPORT ECC PUBLIC KEY", exportEccKeyTests,
-        [&](const PKIExportEccKeyTestCase &tc)
+    return runTestSuite("EXPORT ECC PUBLIC KEY", exportEccKeyTests,
+        [&samCmd](const PKIExportEccKeyTestCase &tc)
         {
             ByteVector exported = samCmd->PKI_ExportEccPublicKey(tc.keyNo);
             if (exported.empty())
-                throw std::runtime_error("[FAIL] Empty export result\n");
+                throw TestFailure("Empty export result");
         },
         hooks);
 }
@@ -1563,62 +1511,16 @@ std::vector<PKIVerifyEccSignatureTestCase> verifyEccSignatureTests = {
     {0x00, 0x00, ByteVector{0x01}, {}, false, "Empty signature"}
 };
 
-void runPKIVerifyEccSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd,
+int runPKIVerifyEccSignatureTests(std::shared_ptr<SAMAV3ISO7816Commands> samCmd,
                                    const TestHooks &hooks)
 {
-    runTestSuite("VERIFY ECC SIGNATURE", verifyEccSignatureTests,
-        [&](const PKIVerifyEccSignatureTestCase &tc)
+    return runTestSuite("VERIFY ECC SIGNATURE", verifyEccSignatureTests,
+        [&samCmd](const PKIVerifyEccSignatureTestCase &tc)
         {
             samCmd->PKI_VerifyEccSignature(tc.keyNo, tc.curveNo, tc.message, tc.signature);
         },
-        [&](const PKIVerifyEccSignatureTestCase &, bool) {}, hooks);
+        hooks);
 }
-
-struct ReaderSession
-{
-    std::shared_ptr<logicalaccess::ReaderConfiguration> readerConfig;
-    std::shared_ptr<logicalaccess::ReaderUnit> reader;
-    std::shared_ptr<logicalaccess::Chip> chip;
-
-    ~ReaderSession()
-    {
-        if (reader)
-        {
-            try
-            {
-                reader->disconnect();
-            }
-            catch (...)
-            {
-            }
-        }
-    }
-
-    void connect()
-    {
-        reader = readerConfig->getReaderUnit();
-        reader->setCardType("SAM_AV3");
-        reader->connectToReader();
-    }
-
-    void waitCard()
-    {
-        if (!reader->waitInsertion(15000))
-            throw std::runtime_error("[INFO] No card inserted (timeout)");
-        if (!reader->connect())
-            throw std::runtime_error("[ERROR] Failed to connect to card");
-        std::cout << "Card inserted on reader : " << reader->getConnectedName() << std::endl;
-        chip = reader->getSingleChip();
-        if (!chip)
-            throw std::runtime_error("[ERROR] No chip detected");
-    }
-
-    void waitRemovalSafe()
-    {
-        if (!reader->waitRemoval(3000))
-            std::cerr << "[WARN] Card removal forced" << std::endl;
-    }
-};
 
 struct SamSession
 {
@@ -1628,7 +1530,7 @@ struct SamSession
     void attach(const std::shared_ptr<logicalaccess::Chip> &chip)
     {
         samCmd = std::dynamic_pointer_cast<logicalaccess::SAMAV3ISO7816Commands>(chip->getCommands());
-        std::cout << "[INFO] Commands type : " << typeid(*chip->getCommands()).name() << std::endl;
+        log::info(std::string("Commands type : ") + typeid(*chip->getCommands()).name());
         if (!samCmd)
             throw std::runtime_error("SAMAV3Commands not available");
     }
@@ -1650,85 +1552,71 @@ struct SamSession
 
 int main(int, char **)
 {
+    log::banner("SAM AV3 PKI TEST SUITE");
+
     try
     {
-        auto readerConfig = std::make_shared<logicalaccess::ReaderConfiguration>();
-        const std::string providerName = "PCSC";
-        readerConfig->setReaderProvider(logicalaccess::LibraryManager::getInstance()->getReaderProvider(providerName));
-        if (!readerConfig->getReaderProvider())
-            throw std::runtime_error("No PCSC reader provider available");
-        auto readers = readerConfig->getReaderProvider()->getReaderList();
-        if (readers.empty())
-            throw std::runtime_error("No PCSC readers detected");
-        readerConfig->setReaderUnit(readers.at(0));
-        ReaderSession readerSession;
+        // The SAM reader is selected by name (LLA_TEST_SAM_READER overrides the default)
+        CardSession readerSession(samReaderName(), "SAM_AV3");
         SamSession samSession;
-        readerSession.readerConfig = readerConfig;
-        std::cout << "Waiting 15 seconds for card insertion..." << std::endl;
-        readerSession.connect();
-        const auto now = std::time(nullptr);
-        if (now != static_cast<std::time_t>(-1))
-        {
-            char timeBuffer[26] = {};
-#if defined(_WIN32)
-            if (ctime_s(timeBuffer, sizeof(timeBuffer), &now) == 0)
-#else
-            if (ctime_r(&now, timeBuffer) != nullptr)
-#endif
-            {
-                std::cout << "[INFO] Time start : " << timeBuffer;
-            }
-        }
-        readerSession.waitCard();
-        std::cout << "[INFO] Card type : " << readerSession.chip->getCardType() << std::endl;
-        samSession.attach(readerSession.chip);
-        std::cout << "[AUTH] Performing SAM Host Authentication..." << std::endl;
+        readerSession.waitForCard();
+        samSession.attach(readerSession.chip());
+        log::tagged("AUTH", "Performing SAM Host Authentication...");
         samSession.authenticate();
-        std::cout << "[AUTH] OK" << std::endl;
+        log::ok("SAM host authentication completed.");
         TestHooks samHooks;
-        samHooks.afterEach = [&]()
+        samHooks.afterEach = [&readerSession, &samSession]()
         {
             if (!REAUTH_AFTER_EACH_TEST)
                 return;
-            std::cout << "\n[HOOK] Resetting SAM session..." << std::endl;
+            log::tagged("HOOK", "Resetting SAM session...");
             try
             {
-                readerSession.reader->disconnect();
-                std::cout << "[HOOK] Reader disconnected" << std::endl;
+                readerSession.reader()->disconnect();
+                log::tagged("HOOK", "Reader disconnected");
             }
-            catch (const std::exception &e)
+            catch (const std::exception &e) // NOSONAR - best-effort disconnect before reconnecting
             {
-                std::cout << "[HOOK] Disconnect failed : " << e.what() << std::endl;
+                log::warn(std::string("[HOOK] Disconnect failed : ") + e.what());
             }
-            catch (...)
+            catch (...) // NOSONAR - best-effort disconnect before reconnecting
             {
-                std::cout << "[HOOK] Disconnect failed : unknown error" << std::endl;
+                log::warn("[HOOK] Disconnect failed : unknown error");
             }
-            readerSession.reader->connect();
-            std::cout << "[HOOK] Reader connected" << std::endl;
-            samSession.attach(readerSession.reader->getSingleChip());
-            std::cout << "[HOOK] Re-authenticating SAM..." << std::endl;
+            readerSession.reader()->connect();
+            log::tagged("HOOK", "Reader connected");
+            samSession.attach(readerSession.reader()->getSingleChip());
+            log::tagged("HOOK", "Re-authenticating SAM...");
             samSession.authenticate();
-            std::cout << "[HOOK] SAM authenticated" << std::endl;
+            log::tagged("HOOK", "SAM authenticated");
         };
+        int result = EXIT_SUCCESS;
+        const auto track = [&result](int suiteResult)
+        {
+            if (suiteResult != EXIT_SUCCESS)
+                result = EXIT_FAILURE;
+        };
+
         for (int session = 0; session < 1; ++session) // Will be improved later
         {
-            std::cout << "\n=== TEST SESSION " << session << " ===\n";
+            log::section("TEST SESSION " + std::to_string(session));
 
             // Some tests require a specific PKI_SET configuration and scenario setup
             // and cannot be executed in a purely isolated function context.
 
-            //runPKIGenerateTests(samSession.samCmd, samHooks);
-            //runPKIExportPrivateTests(samSession.samCmd, samHooks);
+            //track(runPKIGenerateTests(samSession.samCmd, samHooks));
+            //track(runPKIExportPrivateTests(samSession.samCmd, samHooks));
         }
-        std::cout << "\nLogical automatic card removal in 3 seconds...\n";
-        readerSession.waitRemovalSafe();
-        std::cout << "Card removed." << std::endl;
+        log::blank();
+        log::info("Logical automatic card removal in 3 seconds...");
+        readerSession.waitForRemoval(3000);
+        log::info("Card removed.");
+
+        return result;
     }
-    catch (const std::exception &ex)
+    catch (const std::exception &ex) // NOSONAR - top-level handler : report any failure and exit cleanly
     {
-        std::cerr << "[FATAL] " << ex.what() << "\n";
+        log::error(std::string("FATAL : ") + ex.what());
         return EXIT_FAILURE;
     }
-    return EXIT_SUCCESS;
 }

@@ -198,6 +198,30 @@ void NedapMobileAccessCommands::setAuthenticated(bool authenticated)
     }
 }
 
+void NedapMobileAccessCommands::setSessionKeys(const ByteVector &sessionKey, const ByteVector &sessionIV)
+{
+    security::secureZeroBuffer(sessionKey_);
+    sessionKey_ = sessionKey;
+
+    setSessionIV(sessionIV);
+}
+
+void NedapMobileAccessCommands::setSessionIV(const ByteVector &sessionIV)
+{
+    security::secureZeroBuffer(sessionIV_);
+    sessionIV_ = sessionIV;
+}
+
+const ByteVector &NedapMobileAccessCommands::getSessionKey() const
+{
+    return sessionKey_;
+}
+
+const ByteVector &NedapMobileAccessCommands::getSessionIV() const
+{
+    return sessionIV_;
+}
+
 void NedapMobileAccessCommands::clearAuthenticationState()
 {
     authenticated_ = false;
