@@ -58,6 +58,11 @@ add_gtest_test(test_duoxauthentication.cpp)
 add_gtest_test(test_transactionmaccrypto.cpp)
 add_gtest_test(test_transactionmacinput.cpp)
 add_gtest_test(test_librarymanager.cpp)
+# Logs and copied plugins go to the build tree, never to a publicly writable temp directory
+# (the test loads libraries from there).
+set(LIBRARYMANAGER_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/librarymanager_work")
+file(MAKE_DIRECTORY "${LIBRARYMANAGER_WORK_DIR}")
+target_compile_definitions(test_librarymanager PRIVATE LLA_LIBRARYMANAGER_WORK_DIR="${LIBRARYMANAGER_WORK_DIR}")
 add_gtest_test(test_pcscreaderunit.cpp)
 # Reports go to the build tree (ignored by git), whatever the directory the test is run from.
 set(PCSCREADERUNIT_REPORT_DIR "${CMAKE_CURRENT_BINARY_DIR}/pcscreaderunit_reports")

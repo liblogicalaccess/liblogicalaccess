@@ -57,6 +57,15 @@ bool hasDuplicates(std::vector<std::string> values)
 const char *const kUnknown = "LLA_NoSuchPluginObject";
 
 /**
+ * Private working folder in the build tree (set by CMake). Never the system temp folder: it is writable by
+ * every user, and these tests load plugin libraries from the folders they create.
+ */
+boost::filesystem::path workDir()
+{
+    return boost::filesystem::path(LLA_LIBRARYMANAGER_WORK_DIR);
+}
+
+/**
  * Set LLA_TEST_PLUGIN_LOG=1 to print plugin loading logs on stderr while diagnosing a failure.
  */
 class PluginLogEnvironment : public ::testing::Environment
@@ -77,8 +86,7 @@ class PluginLogEnvironment : public ::testing::Environment
         Logs::logToStderr = true;
         if (!Logs::logfile.is_open())
         {
-            const boost::filesystem::path logPath =
-                boost::filesystem::temp_directory_path() / "test_librarymanager.log";
+            const boost::filesystem::path logPath = workDir() / "test_librarymanager.log";
             Logs::logfile.open(logPath.string(), std::ios::out | std::ios::app);
             std::cerr << "Plugin logs: " << logPath.string() << std::endl;
         }
@@ -405,9 +413,9 @@ TEST(LibraryManager, LaterFolderWinsForDuplicateFilename)
     const boost::filesystem::path source = boost::filesystem::path(originalFolders.back()) / ("generictagcards" EXTENSION_LIB);
     ASSERT_TRUE(boost::filesystem::exists(source)) << source.string();
 
-    const boost::filesystem::path extraFolder =
-        boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("lla-plugins-%%%%-%%%%");
-    boost::filesystem::create_directories(extraFolder);
+    const boost::filesystem::path extraFolder = workDir() / boost::filesystem::unique_path("lla-plugins-%%%%-%%%%");
+    // create_directory() fails if the folder already exists: we never load from a folder we did not create.
+    ASSERT_TRUE(boost::filesystem::create_directory(extraFolder)) << extraFolder.string();
     boost::filesystem::copy_file(source, extraFolder / source.filename());
 
     std::vector<std::string> folders = originalFolders;
@@ -445,7 +453,9 @@ TEST(LibraryManager, UnknownPluginFolderIsIgnored)
     const std::vector<std::string> cards           = manager()->getAvailableCards();
 
     std::vector<std::string> folders = originalFolders;
-    folders.push_back((boost::filesystem::temp_directory_path() / "lla-no-such-plugin-folder").string());
+    const boost::filesystem::path missingFolder = workDir() / "no-such-plugin-folder";
+    ASSERT_FALSE(boost::filesystem::exists(missingFolder)) << missingFolder.string();
+    folders.push_back(missingFolder.string());
     settings->PluginFolders = folders;
 
     EXPECT_NO_THROW(manager()->scanPlugins());
