@@ -5,8 +5,6 @@
  */
 
 #include <logicalaccess/plugins/readers/pcsc/readercardadapters/pcscreadercardadapter.hpp>
-#include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
-#include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscdatatransport.hpp>
 
 namespace logicalaccess

@@ -6,8 +6,8 @@
 /**
  * We create a static struct of this type to run code on library load.
  *
- * Note that this file is compiled only under Linux. On windows, the dllmain() stuff
- * is used instead.
+ * This file is compiled on every platform (Windows included): the static object below is
+ * constructed when the LLA core library is loaded and destroyed when it is unloaded.
  */
 struct dll_init_s
 {
