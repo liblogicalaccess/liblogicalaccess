@@ -21,7 +21,7 @@ class LLA_READERS_ISO7816_API DUOXISO7816ResultChecker : public DESFireISO7816Re
   public:
     DUOXISO7816ResultChecker();
 
-    virtual ~DUOXISO7816ResultChecker();
+    ~DUOXISO7816ResultChecker() override = default;
 };
 }
 

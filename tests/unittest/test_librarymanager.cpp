@@ -27,7 +27,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <functional>
 #include <iostream>
 #include <set>
 #include <string>
@@ -55,6 +54,11 @@ bool hasDuplicates(std::vector<std::string> values)
 }
 
 const char *const kUnknown = "LLA_NoSuchPluginObject";
+
+/**
+ * Non-null address used to check that a lookup really overwrote its result with nullptr.
+ */
+int lookupSentinel = 0;
 
 /**
  * Private working folder in the build tree (set by CMake). Never the system temp folder: it is writable by
@@ -319,14 +323,14 @@ TEST(LibraryManager, GetFctFromNameRespectsLibraryType)
 
 TEST(LibraryManager, GetFctFromNameReturnsNullForUnknownSymbol)
 {
-    void *symbol = reinterpret_cast<void *>(1);
+    void *symbol = &lookupSentinel;
     EXPECT_NO_THROW(symbol = manager()->getFctFromName(kUnknown, LibraryManager::CARDS_TYPE));
     EXPECT_EQ(nullptr, symbol);
 }
 
 TEST(LibraryManager, GetFctFromNameReturnsNullForInvalidType)
 {
-    void *symbol = reinterpret_cast<void *>(1);
+    void *symbol = &lookupSentinel;
     EXPECT_NO_THROW(symbol = manager()->getFctFromName("getLibraryName",
                                                        static_cast<LibraryManager::LibraryType>(42)));
     EXPECT_EQ(nullptr, symbol);
@@ -379,7 +383,7 @@ TEST(LibraryManager, ConcurrentMixedCallsAreConsistent)
                         ++failures;
                 }
             }
-            catch (...)
+            catch (...) // NOSONAR - an exception escaping a std::thread calls std::terminate: any exception is a failure
             {
                 ++failures;
             }
@@ -419,7 +423,7 @@ TEST(LibraryManager, LaterFolderWinsForDuplicateFilename)
     boost::filesystem::copy_file(source, extraFolder / source.filename());
 
     std::vector<std::string> folders = originalFolders;
-    folders.push_back(extraFolder.string());
+    folders.emplace_back(extraFolder.string());
     settings->PluginFolders = folders;
 
     manager()->scanPlugins();
@@ -455,7 +459,7 @@ TEST(LibraryManager, UnknownPluginFolderIsIgnored)
     std::vector<std::string> folders = originalFolders;
     const boost::filesystem::path missingFolder = workDir() / "no-such-plugin-folder";
     ASSERT_FALSE(boost::filesystem::exists(missingFolder)) << missingFolder.string();
-    folders.push_back(missingFolder.string());
+    folders.emplace_back(missingFolder.string());
     settings->PluginFolders = folders;
 
     EXPECT_NO_THROW(manager()->scanPlugins());
@@ -472,7 +476,7 @@ TEST(LibraryManager, PerformanceBaseline)
 {
     using Clock = std::chrono::steady_clock;
 
-    auto measure = [](const char *label, int count, const std::function<void()> &fn) {
+    auto measure = [](const char *label, int count, const auto &fn) {
         const auto start = Clock::now();
         for (int i = 0; i < count; ++i)
             fn();

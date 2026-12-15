@@ -217,7 +217,7 @@ std::shared_ptr<Commands> createSAMCommands()
  */
 void setNewSAMDESFireCrypto(const std::shared_ptr<SAMChip> &samChip)
 {
-    std::shared_ptr<SAMDESfireCrypto> samcrypto(new SAMDESfireCrypto());
+    auto samcrypto = std::make_shared<SAMDESfireCrypto>();
     if (samChip->getCardType() == CHIP_SAMAV1)
         std::dynamic_pointer_cast<SAMAV1ISO7816Commands>(samChip->getCommands())->setCrypto(samcrypto);
     else if (samChip->getCardType() == CHIP_SAMAV2)
@@ -235,6 +235,71 @@ createISO7816ReaderCardAdapter(const std::shared_ptr<DataTransport> &dataTranspo
     auto rca = std::make_shared<ISO7816ReaderCardAdapter>();
     rca->setDataTransport(dataTransport);
     return rca;
+}
+
+/**
+ * \brief Compiles a reader name as a regular expression.
+ *
+ * \return false if the name is not a valid regular expression: that's completely fine for a reader name.
+ */
+bool compileReaderNameRegex(const std::string &name, std::regex &pattern)
+{
+    try
+    {
+        pattern.assign(name);
+        return true;
+    }
+    catch (const std::regex_error &)
+    {
+        return false;
+    }
+}
+
+/**
+ * \brief Matches a reader name against a compiled regular expression; a matching error is not a match.
+ */
+bool readerNameMatches(const std::string &readerName, const std::regex &pattern)
+{
+    try
+    {
+        return std::regex_match(readerName, pattern);
+    }
+    catch (const std::regex_error &)
+    {
+        return false;
+    }
+}
+
+/**
+ * \brief Finds the connected reader a requested name designates.
+ *
+ * A reader whose name equals the requested name wins. Otherwise the requested name is tried as a regular
+ * expression, and the last matching reader wins. The regular expression is compiled once, only if needed.
+ *
+ * \return The reader name to use, or an empty string if no reader matches.
+ */
+std::string findMatchingReaderName(const std::string &requestedName, const ReaderList &readers)
+{
+    std::string matchedName;
+    std::regex pattern;
+    bool patternCompiled = false;
+    bool patternValid    = false;
+
+    for (const auto &reader : readers)
+    {
+        const std::string readerName = reader->getName();
+        if (readerName == requestedName)
+            return requestedName;
+
+        if (!patternCompiled)
+        {
+            patternCompiled = true;
+            patternValid    = compileReaderNameRegex(requestedName, pattern);
+        }
+        if (patternValid && readerNameMatches(readerName, pattern))
+            matchedName = readerName;
+    }
+    return matchedName;
 }
 
 } // namespace
@@ -256,7 +321,7 @@ PCSCReaderUnit::PCSCReaderUnit(const std::string &name)
     {
     }
 
-    d_readerUnitConfig.reset(new PCSCReaderUnitConfiguration());
+    d_readerUnitConfig = std::make_shared<PCSCReaderUnitConfiguration>();
     ReaderUnit::setDefaultReaderCardAdapter(std::make_shared<PCSCReaderCardAdapter>());
 }
 
@@ -1191,20 +1256,20 @@ void PCSCReaderUnit::configure_mifareplus_chip(
         switch (getPCSCType())
         {
         case PCSC_RUT_OMNIKEY_XX27:
-            commands.reset(new MifarePlusSL1Policy<MifarePlusSL1PCSCCommands, MifarePCSCCommands>());
-            resultChecker.reset(new MifareOmnikeyXX27ResultChecker());
+            commands      = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1PCSCCommands, MifarePCSCCommands>>();
+            resultChecker = std::make_shared<MifareOmnikeyXX27ResultChecker>();
             break;
         case PCSC_RUT_OMNIKEY_XX21:
         case PCSC_RUT_OMNIKEY_LAN_XX21:
         case PCSC_RUT_OMNIKEY_XX22:
         case PCSC_RUT_OMNIKEY_XX23: // TODO: check it is really the same APDU for Omnikey 5022-CL and 5023-CL
-            commands.reset(new MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands, MifareOmnikeyXX21Commands>);
+            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands, MifareOmnikeyXX21Commands>>();
             break;
-        case PCSC_RUT_ACS_ACR_1222L: commands.reset(new MifarePlusACSACR1222L_SL1Commands()); break;
+        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusACSACR1222L_SL1Commands>(); break;
         case PCSC_RUT_SPRINGCARD:
-            commands.reset(new MifarePlusSL1Policy<MifarePlusSpringcardAES_SL1_Auth, MifareSpringCardCommands>());
+            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSpringcardAES_SL1_Auth, MifareSpringCardCommands>>();
             break;
-        default: commands.reset(new MifarePlusSL1PCSCCommands()); break;
+        default: commands = std::make_shared<MifarePlusSL1PCSCCommands>(); break;
         }
 
         return;
@@ -1216,16 +1281,16 @@ void PCSCReaderUnit::configure_mifareplus_chip(
     if (mfp->getSecurityLevel() == 0)
     {
         LOG(INFOS) << "The mifare plus is in security level 0.";
-        commands.reset(new MifarePlusSL0Commands());
+        commands = std::make_shared<MifarePlusSL0Commands>();
     }
     else if (mfp->getSecurityLevel() == 3)
     {
         LOG(INFOS) << "The mifare plus is in security level 3.";
-        commands.reset(new MifarePlusSL3PCSCCommands());
+        commands = std::make_shared<MifarePlusSL3PCSCCommands>();
     }
     else if (mfp->getSecurityLevel() == -1) // unknown
     {
-        commands.reset(new MifarePlusSL0Commands()); // will be used to detect the security level.
+        commands = std::make_shared<MifarePlusSL0Commands>(); // will be used to detect the security level.
     }
     resultChecker = std::make_shared<MifarePlusISO7816ResultChecker>();
 }
@@ -1299,48 +1364,7 @@ PCSCReaderUnit::prepare_poll_parameters()
         // This allows to use a regex as a reader name.
         // If the provided name has a perfect match (ie is equals) to an
         // available reader, then no adjustment take place.
-
-        std::string adjusted_name;
-        std::regex name_regex;
-        bool name_regex_compiled = false; // Compiled once, the first time it is needed.
-        bool name_regex_valid    = false;
-        auto reader_list = getReaderProvider()->getReaderList();
-        for (const auto &r : reader_list)
-        {
-            if (r->getName() == getName())
-            {
-                adjusted_name = getName();
-                break;
-            }
-            // Try to match ?
-            if (!name_regex_compiled)
-            {
-                name_regex_compiled = true;
-                try
-                {
-                    name_regex.assign(getName());
-                    name_regex_valid = true;
-                }
-                catch (const std::regex_error &)
-                {
-                    // We don't care. Its completely fine for a user to specify a name
-                    // that is not a valid regex.
-                }
-            }
-            if (!name_regex_valid)
-                continue;
-            try
-            {
-                if (std::regex_match(r->getName(), name_regex))
-                {
-                    adjusted_name = r->getName();
-                }
-            }
-            catch (const std::regex_error &)
-            {
-                // Same as above: a name that can't be matched as a regex is not an error.
-            }
-        }
+        const std::string adjusted_name = findMatchingReaderName(getName(), getReaderProvider()->getReaderList());
         if (!adjusted_name.empty() && adjusted_name != getName())
         {
             LOG(INFOS) << "Using adjusted reader name: " << adjusted_name

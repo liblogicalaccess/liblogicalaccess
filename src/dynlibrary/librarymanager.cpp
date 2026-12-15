@@ -90,7 +90,7 @@ std::shared_ptr<T> retainLibrary(const std::shared_ptr<T> &object, const std::sh
         }
     };
 
-    std::shared_ptr<PluginObjectOwner> owner = std::make_shared<PluginObjectOwner>(object, library);
+    auto owner = std::make_shared<PluginObjectOwner>(object, library);
 
     return std::shared_ptr<T>(owner, object.get());
 }
@@ -136,7 +136,7 @@ std::shared_ptr<T> createFromFactory(const std::shared_ptr<IDynLibrary> &library
     if (!library || symbol == nullptr)
         return result;
 
-    Factory factory = toFunctionPointer<Factory>(symbol);
+    auto factory = toFunctionPointer<Factory>(symbol);
 
     invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
 
@@ -184,7 +184,7 @@ struct RegistryState
      *
      * Computed once at registration from the filename suffix, instead of on every symbol lookup.
      */
-    std::map<std::string, LibraryManager::LibraryType> libraryTypes;
+    std::map<std::string, LibraryManager::LibraryType, std::less<>> libraryTypes;
 
     /**
      * \brief Every library successfully loaded, indexed by full path (non-owning).
@@ -192,7 +192,7 @@ struct RegistryState
      * A rescan reuses an already loaded library instead of loading the same file again.
      * Loaded libraries are never released before process exit (active or retired), so these stay valid.
      */
-    std::map<std::string, std::weak_ptr<IDynLibrary>> loadedByPath;
+    std::map<std::string, std::weak_ptr<IDynLibrary>, std::less<>> loadedByPath;
 
     /**
      * \brief Symbol lookups by (library type, symbol name), including "not found" results.
@@ -204,7 +204,7 @@ struct RegistryState
     /**
      * \brief Every active library exporting a symbol (any type, registry order), by symbol name.
      */
-    std::map<std::string, std::vector<CachedSymbol>> providersCache;
+    std::map<std::string, std::vector<CachedSymbol>, std::less<>> providersCache;
 
     /**
      * \brief Bound for each cache: lookups of arbitrary names (e.g. user input) must not grow memory forever.
@@ -226,7 +226,7 @@ struct RegistryState
  */
 RegistryState &registryState()
 {
-    static RegistryState *const state = new RegistryState();
+    static RegistryState *const state = new RegistryState(); // NOSONAR - intentionally never destroyed, see above
     return *state;
 }
 
@@ -650,7 +650,7 @@ std::shared_ptr<ReaderUnit> LibraryManager::getReader(const std::string &readerN
 
     for (const auto &provider : librariesProviding(libLoaded_, "getReaderUnit"))
     {
-        ReaderFactory factory = toFunctionPointer<ReaderFactory>(provider.symbol);
+        auto factory = toFunctionPointer<ReaderFactory>(provider.symbol);
 
         invokePlugin(provider.filename, "getReaderUnit", [&factory, &readerName, &result]() { factory(readerName, result); });
 
@@ -864,7 +864,7 @@ std::shared_ptr<CardService> LibraryManager::getCardService(std::shared_ptr<Chip
 
     for (const auto &provider : librariesProviding(libLoaded_, "getCardService"))
     {
-        CardServiceFactory factory = toFunctionPointer<CardServiceFactory>(provider.symbol);
+        auto factory = toFunctionPointer<CardServiceFactory>(provider.symbol);
 
         invokePlugin(provider.filename, "getCardService", [&factory, &chip, &result, type]() { factory(chip, result, type); });
 
@@ -894,7 +894,7 @@ ReaderServicePtr LibraryManager::getReaderService(ReaderUnitPtr reader, ReaderSe
 
     for (const auto &provider : librariesProviding(libLoaded_, "getReaderService"))
     {
-        ReaderServiceFactory factory = toFunctionPointer<ReaderServiceFactory>(provider.symbol);
+        auto factory = toFunctionPointer<ReaderServiceFactory>(provider.symbol);
 
         invokePlugin(provider.filename, "getReaderService", [&factory, &reader, &result, type]()
                      { factory(reader, result, type); });
@@ -933,7 +933,7 @@ std::shared_ptr<IAESCryptoService> LibraryManager::getPKCSAESCrypto(
 
     for (const auto &provider : librariesProviding(libLoaded_, "getPKCSAESCrypto"))
     {
-        PKCSAESCryptoFactory factory = toFunctionPointer<PKCSAESCryptoFactory>(provider.symbol);
+        auto factory = toFunctionPointer<PKCSAESCryptoFactory>(provider.symbol);
 
         invokePlugin(provider.filename, "getPKCSAESCrypto", [&factory, &pkcs_crypto, &pkcs_library_shared_object_path]()
                      { factory(pkcs_crypto, pkcs_library_shared_object_path); });

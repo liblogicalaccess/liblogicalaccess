@@ -11,8 +11,4 @@ DUOXISO7816ResultChecker::DUOXISO7816ResultChecker()
 {
     // TODO: add the DUOX-specific status words. Until then, the DESFire checks apply.
 }
-
-DUOXISO7816ResultChecker::~DUOXISO7816ResultChecker()
-{
-}
 }

@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -151,7 +152,7 @@ class Ids
     std::string operator()(const std::shared_ptr<T> &object, const std::string &kind)
     {
         if (object)
-            keepAlive_.push_back(object);
+            keepAlive_.emplace_back(object);
         return (*this)(static_cast<const void *>(object.get()), kind);
     }
 
@@ -211,12 +212,20 @@ struct ReportSection
     }
     ~ReportSection()
     {
-        flushReport(name_);
+        try
+        {
+            flushReport(name_);
+        }
+        catch (const std::exception &e) // NOSONAR - a destructor must never throw: report and carry on
+        {
+            std::cerr << "cannot write the '" << name_ << "' report: " << e.what() << std::endl;
+        }
     }
     std::string name_;
 };
 
-std::string guarded(const std::function<std::string()> &fct)
+template <typename Function>
+std::string guarded(const Function &fct)
 {
     try
     {
@@ -289,15 +298,15 @@ std::vector<std::string> cardTypes()
 {
     std::vector<std::string> types = LibraryManager::getInstance()->getAvailableCards();
     // Names used by PCSCReaderUnit itself, or that must not crash.
-    const char *const extra[] = {"GENERIC_T_CL", "GENERIC_T_CL_A", "GENERIC_T_CL_B",
+    const std::vector<std::string> extra = {"GENERIC_T_CL", "GENERIC_T_CL_A", "GENERIC_T_CL_B",
                                  "MifarePlus_SL0_2K", "MifarePlus_SL0_4K", "MifarePlus_SL1_2K",
                                  "MifarePlus_SL1_4K", "MifarePlus_SL3_2K", "MifarePlus_SL3_4K",
                                  "MifarePlusS", "MifarePlusX", "SAM_AV1", "SAM_AV2", "SAM_AV3",
                                  "UNKNOWN", "NotARealCardType", ""};
-    for (const char *name : extra)
+    for (const std::string &name : extra)
     {
         if (std::find(types.begin(), types.end(), name) == types.end())
-            types.push_back(name);
+            types.emplace_back(name);
     }
     std::sort(types.begin(), types.end());
     return types;
@@ -337,46 +346,46 @@ std::string describeReaderState(Ids &ids, const std::shared_ptr<PCSCReaderUnit> 
 {
     // Every value is read on its own: an accessor that throws is recorded without hiding the others.
     std::ostringstream o;
-    auto field = [&o](const char *name, const std::function<std::string()> &value) {
+    auto field = [&o](const char *name, const auto &value) {
         o << " " << name << "=" << guarded(value);
     };
     auto id = [&ids](const auto &object, const char *kind) { return [&ids, object, kind]() { return ids(object(), kind); }; };
 
     o << "  type=" << typeName(u);
-    field("name", [&]() { return "'" + u->getName() + "'"; });
-    field("connectedName", [&]() { return "'" + u->getConnectedName() + "'"; });
-    field("pcscType", [&]() { return std::to_string(u->getPCSCType()); });
-    field("isConnected", [&]() { return std::to_string(u->isConnected()); });
+    field("name", [&u]() { return "'" + u->getName() + "'"; });
+    field("connectedName", [&u]() { return "'" + u->getConnectedName() + "'"; });
+    field("pcscType", [&u]() { return std::to_string(u->getPCSCType()); });
+    field("isConnected", [&u]() { return std::to_string(u->isConnected()); });
     o << "\n  member:";
-    field("proxy", id([&]() { return Peek::proxy(*u); }, "reader"));
-    field("config", [&]() { return typeName(Peek::config(*u)) + " " + ids(Peek::config(*u), "config"); });
-    field("insertedChip", id([&]() { return Peek::insertedChip(*u); }, "chip"));
-    field("sam", id([&]() { return Peek::samChip(*u); }, "sam"));
-    field("samReader", id([&]() { return Peek::samReaderUnit(*u); }, "reader"));
-    field("lcd", id([&]() { return Peek::lcd(*u); }, "lcd"));
-    field("led", id([&]() { return Peek::ledBuzzer(*u); }, "led"));
+    field("proxy", id([&u]() { return Peek::proxy(*u); }, "reader"));
+    field("config", [&u, &ids]() { return typeName(Peek::config(*u)) + " " + ids(Peek::config(*u), "config"); });
+    field("insertedChip", id([&u]() { return Peek::insertedChip(*u); }, "chip"));
+    field("sam", id([&u]() { return Peek::samChip(*u); }, "sam"));
+    field("samReader", id([&u]() { return Peek::samReaderUnit(*u); }, "reader"));
+    field("lcd", id([&u]() { return Peek::lcd(*u); }, "lcd"));
+    field("led", id([&u]() { return Peek::ledBuzzer(*u); }, "led"));
     o << "\n  get:";
-    field("proxy", id([&]() { return u->getProxyReaderUnit(); }, "reader"));
-    field("config", id([&]() { return u->getConfiguration(); }, "config"));
-    field("pcscConfig", id([&]() { return u->getPCSCConfiguration(); }, "config"));
-    field("singleChip", id([&]() { return u->getSingleChip(); }, "chip"));
-    field("chipList", [&]() { return std::to_string(u->getChipList().size()); });
-    field("rca", id([&]() { return u->getReaderCardAdapter("Mifare1K"); }, "rca"));
-    field("defaultRCA", id([&]() { return u->getDefaultReaderCardAdapter(); }, "rca"));
-    field("defaultPCSCRCA", id([&]() { return u->getDefaultPCSCReaderCardAdapter(); }, "rca"));
-    field("checker", [&]() { return typeName(Peek::defaultResultChecker(*u)); });
-    field("provider", id([&]() { return u->getReaderProvider(); }, "provider"));
-    field("pcscProvider", id([&]() { return u->getPCSCReaderProvider(); }, "provider"));
-    field("lcd", id([&]() { return u->getLCDDisplay(); }, "lcd"));
-    field("led", id([&]() { return u->getLEDBuzzerDisplay(); }, "led"));
-    field("sam", id([&]() { return Peek::call_getSAMChip(*u); }, "sam"));
-    field("samReader", id([&]() { return Peek::call_getSAMReaderUnit(*u); }, "reader"));
-    field("technos", [&]() { return std::to_string(u->getCardTechnologies()); });
-    field("atr", [&]() { return BufferHelper::getHex(u->getATR()); });
-    field("cardType", [&]() { return u->getCardType(); });
+    field("proxy", id([&u]() { return u->getProxyReaderUnit(); }, "reader"));
+    field("config", id([&u]() { return u->getConfiguration(); }, "config"));
+    field("pcscConfig", id([&u]() { return u->getPCSCConfiguration(); }, "config"));
+    field("singleChip", id([&u]() { return u->getSingleChip(); }, "chip"));
+    field("chipList", [&u]() { return std::to_string(u->getChipList().size()); });
+    field("rca", id([&u]() { return u->getReaderCardAdapter("Mifare1K"); }, "rca"));
+    field("defaultRCA", id([&u]() { return u->getDefaultReaderCardAdapter(); }, "rca"));
+    field("defaultPCSCRCA", id([&u]() { return u->getDefaultPCSCReaderCardAdapter(); }, "rca"));
+    field("checker", [&u]() { return typeName(Peek::defaultResultChecker(*u)); });
+    field("provider", id([&u]() { return u->getReaderProvider(); }, "provider"));
+    field("pcscProvider", id([&u]() { return u->getPCSCReaderProvider(); }, "provider"));
+    field("lcd", id([&u]() { return u->getLCDDisplay(); }, "lcd"));
+    field("led", id([&u]() { return u->getLEDBuzzerDisplay(); }, "led"));
+    field("sam", id([&u]() { return Peek::call_getSAMChip(*u); }, "sam"));
+    field("samReader", id([&u]() { return Peek::call_getSAMReaderUnit(*u); }, "reader"));
+    field("technos", [&u]() { return std::to_string(u->getCardTechnologies()); });
+    field("atr", [&u]() { return BufferHelper::getHex(u->getATR()); });
+    field("cardType", [&u]() { return u->getCardType(); });
     o << "\n ";
-    field("activeProtocol", [&]() { return std::to_string(u->getActiveProtocol()); });
-    field("shareMode", [&]() { return std::to_string(u->getShareMode()); });
+    field("activeProtocol", [&u]() { return std::to_string(u->getActiveProtocol()); });
+    field("shareMode", [&u]() { return std::to_string(u->getShareMode()); });
     o << "\n";
     return o.str();
 }
@@ -410,7 +419,7 @@ TEST(test_pcscreaderunit, create_chip_matrix_fresh_reader)
             Ids ids;
             auto reader = factory.create();
             ids(reader, "reader");
-            std::string chip = guarded([&]() { return describeChip(ids, reader, reader->createChip(type)); });
+            std::string chip = guarded([&ids, &reader, &type]() { return describeChip(ids, reader, reader->createChip(type)); });
             report() << factory.label << " x '" << type << "': " << chip << "\n    "
                      << describeDefaultAdapter(ids, reader) << "\n";
         }
@@ -430,7 +439,7 @@ TEST(test_pcscreaderunit, create_chip_matrix_same_reader)
         ids(reader, "reader");
         for (const auto &type : types)
         {
-            std::string chip = guarded([&]() { return describeChip(ids, reader, reader->createChip(type)); });
+            std::string chip = guarded([&ids, &reader, &type]() { return describeChip(ids, reader, reader->createChip(type)); });
             report() << factory.label << " x '" << type << "': " << chip << "\n    "
                      << describeDefaultAdapter(ids, reader) << "\n";
         }
@@ -441,13 +450,13 @@ TEST(test_pcscreaderunit, create_chip_matrix_same_reader)
 TEST(test_pcscreaderunit, create_chip_desfire_with_sam)
 {
     ReportSection section("desfire_sam");
-    const char *const samTypes[]     = {"SAM_AV1", "SAM_AV2", "SAM_AV3"};
-    const char *const desfireTypes[] = {"DESFire", "DESFireEV1", "DESFireEV2", "DESFireEV3", "DUOX"};
+    const std::vector<std::string> samTypes     = {"SAM_AV1", "SAM_AV2", "SAM_AV3"};
+    const std::vector<std::string> desfireTypes = {"DESFire", "DESFireEV1", "DESFireEV2", "DESFireEV3", "DUOX"};
     for (const auto &factory : readerFactories())
     {
-        for (const char *samType : samTypes)
+        for (const std::string &samType : samTypes)
         {
-            for (const char *desfireType : desfireTypes)
+            for (const std::string &desfireType : desfireTypes)
             {
                 Ids ids;
                 auto samReader = factory.create();
@@ -456,7 +465,7 @@ TEST(test_pcscreaderunit, create_chip_desfire_with_sam)
                 ids(reader, "reader");
                 std::string before = sam ? describeChip(ids, samReader, sam) : "sam=null";
                 Peek::call_setSAMChip(*reader, sam);
-                std::string chip = guarded([&]() { return describeChip(ids, reader, reader->createChip(desfireType)); });
+                std::string chip = guarded([&ids, &reader, &desfireType]() { return describeChip(ids, reader, reader->createChip(desfireType)); });
                 std::string after = sam ? describeChip(ids, samReader, sam) : "sam=null";
                 report() << factory.label << " sam='" << samType << "' x '" << desfireType << "':\n    sam before: "
                          << before << "\n    chip: " << chip << "\n    sam after: " << after << "\n";
@@ -469,11 +478,11 @@ TEST(test_pcscreaderunit, create_chip_desfire_with_sam)
 TEST(test_pcscreaderunit, proxy_delegation)
 {
     ReportSection section("proxy");
-    const char *const names[] = {"OMNIKEY CardMan 5x21-CL 0", "OMNIKEY CardMan 5x21 LAN 0", "OMNIKEY 5022 0",
+    const std::vector<std::string> names = {"OMNIKEY CardMan 5x21-CL 0", "OMNIKEY CardMan 5x21 LAN 0", "OMNIKEY 5022 0",
                                  "OMNIKEY CardMan 5x25 0", "SCL01x Contactless 0", "Cherry test 0",
                                  "SpringCard test 0", "ACS ACR122 0", "ACS ACR1222 3S PICC Reader PICC 0",
                                  "id3 Semiconductors test 0", "Unknown test reader 0"};
-    for (const char *name : names)
+    for (const std::string &name : names)
     {
         Ids ids;
         // A reader unit always has its provider in real use (serialize() needs it).
@@ -485,7 +494,7 @@ TEST(test_pcscreaderunit, proxy_delegation)
         report() << "=== " << name << "\n";
         report() << "[new]\n" << describeReaderAndProxy(ids, outer);
 
-        report() << "[setName] " << guarded([&]() { outer->setName(name); return std::string("ok"); }) << "\n";
+        report() << "[setName] " << guarded([&outer, &name]() { outer->setName(name); return std::string("ok"); }) << "\n";
         report() << describeReaderAndProxy(ids, outer);
 
         auto config = std::make_shared<PCSCReaderUnitConfiguration>();
@@ -494,7 +503,7 @@ TEST(test_pcscreaderunit, proxy_delegation)
         report() << "[setConfiguration]\n" << describeReaderAndProxy(ids, outer);
 
         report() << "[setCardTechnologies] "
-                 << guarded([&]() { outer->setCardTechnologies(0x5); return std::string("ok"); }) << "\n" << describeReaderAndProxy(ids, outer);
+                 << guarded([&outer]() { outer->setCardTechnologies(0x5); return std::string("ok"); }) << "\n" << describeReaderAndProxy(ids, outer);
 
         auto acs = std::make_shared<ACSACR1222LReaderUnit>("ACS ACR1222 3S PICC Reader PICC 9");
         outer->setLCDDisplay(acs->getLCDDisplay());
@@ -508,38 +517,39 @@ TEST(test_pcscreaderunit, proxy_delegation)
         report() << "[setSAM]\n" << describeReaderAndProxy(ids, outer);
 
         report() << "[createChip DESFireEV2] "
-                 << guarded([&]() { return describeChip(ids, outer, outer->createChip("DESFireEV2")); }) << "\n";
+                 << guarded([&ids, &outer]() { return describeChip(ids, outer, outer->createChip("DESFireEV2")); }) << "\n";
         report() << "[createChip Mifare1K] "
-                 << guarded([&]() { return describeChip(ids, outer, outer->createChip("Mifare1K")); }) << "\n";
+                 << guarded([&ids, &outer]() { return describeChip(ids, outer, outer->createChip("Mifare1K")); }) << "\n";
 
         auto chip = outer->createChip("DESFire");
         Peek::call_setSingleChip(*outer, chip);
         report() << "[setSingleChip]\n" << describeReaderAndProxy(ids, outer);
 
-        report() << "[getService] " << guarded([&]() { return typeName(outer->getService(RST_LICENSE_CHECKER)); }) << "\n";
-        report() << "[beginTransaction] " << guarded([&]() { outer->beginTransaction(); return std::string("ok"); }) << "\n";
-        report() << "[endTransaction] " << guarded([&]() { outer->endTransaction(SCARD_LEAVE_CARD); return std::string("ok"); }) << "\n";
-        report() << "[getReaderSerialNumber] '" << guarded([&]() { return outer->getReaderSerialNumber(); }) << "'\n";
-        report() << "[getT_CL_ISOType] " << guarded([&]() {
-            bool a = true, b = true;
-            outer->getT_CL_ISOType(a, b);
-            return std::to_string(a) + std::to_string(b);
+        report() << "[getService] " << guarded([&outer]() { return typeName(outer->getService(RST_LICENSE_CHECKER)); }) << "\n";
+        report() << "[beginTransaction] " << guarded([&outer]() { outer->beginTransaction(); return std::string("ok"); }) << "\n";
+        report() << "[endTransaction] " << guarded([&outer]() { outer->endTransaction(SCARD_LEAVE_CARD); return std::string("ok"); }) << "\n";
+        report() << "[getReaderSerialNumber] '" << guarded([&outer]() { return outer->getReaderSerialNumber(); }) << "'\n";
+        report() << "[getT_CL_ISOType] " << guarded([&outer]() {
+            bool isTypeA = true;
+            bool isTypeB = true;
+            outer->getT_CL_ISOType(isTypeA, isTypeB);
+            return std::to_string(isTypeA) + std::to_string(isTypeB);
         }) << "\n";
         if (outer->getPCSCType() != PCSC_RUT_OMNIKEY_XX21 && outer->getPCSCType() != PCSC_RUT_OMNIKEY_LAN_XX21 &&
             outer->getPCSCType() != PCSC_RUT_OMNIKEY_XX22)
         {
             report() << "[changeReaderKey] "
-                     << guarded([&]() { outer->changeReaderKey(nullptr, ByteVector()); return std::string("ok"); }) << "\n";
+                     << guarded([&outer]() { outer->changeReaderKey(nullptr, ByteVector()); return std::string("ok"); }) << "\n";
         }
 
-        report() << "[disconnect] " << guarded([&]() { outer->disconnect(); return std::string("ok"); }) << "\n";
+        report() << "[disconnect] " << guarded([&outer]() { outer->disconnect(); return std::string("ok"); }) << "\n";
         report() << describeReaderAndProxy(ids, outer);
 
-        std::string xml = guarded([&]() { return serialized(outer); });
+        std::string xml = guarded([&outer]() { return serialized(outer); });
         report() << "[serialize]\n" << xml << "\n";
 
         boost::property_tree::ptree tree;
-        std::string read = guarded([&]() {
+        std::string read = guarded([&xml, &tree]() {
             std::istringstream in(xml);
             boost::property_tree::read_xml(in, tree);
             return std::string("ok");
@@ -549,12 +559,12 @@ TEST(test_pcscreaderunit, proxy_delegation)
         auto restored = std::make_shared<PCSCReaderUnit>("");
         ids(restored, "reader");
         restored->setReaderProvider(provider);
-        report() << "[unSerialize] " << guarded([&]() {
+        report() << "[unSerialize] " << guarded([&tree, &restored]() {
             restored->unSerialize(tree.get_child(restored->getDefaultXmlNodeName()));
             return std::string("ok");
         }) << "\n";
         report() << describeReaderAndProxy(ids, restored);
-        report() << "[re-serialize]\n" << guarded([&]() { return serialized(restored); }) << "\n";
+        report() << "[re-serialize]\n" << guarded([&restored]() { return serialized(restored); }) << "\n";
     }
     SUCCEED();
 }
@@ -573,23 +583,23 @@ TEST(test_pcscreaderunit, DISABLED_hardware)
         ASSERT_TRUE(unit);
         ids(unit, "reader");
         report() << "=== reader '" << unit->getName() << "' class=" << typeName(unit) << "\n";
-        report() << "[connectToReader] " << guarded([&]() { return std::to_string(unit->connectToReader()); }) << "\n";
-        report() << "[waitInsertion] " << guarded([&]() { return std::to_string(unit->waitInsertion(3000)); }) << "\n"
+        report() << "[connectToReader] " << guarded([&unit]() { return std::to_string(unit->connectToReader()); }) << "\n";
+        report() << "[waitInsertion] " << guarded([&unit]() { return std::to_string(unit->waitInsertion(3000)); }) << "\n"
                  << describeReaderAndProxy(ids, unit);
         if (unit->getSingleChip())
         {
-            report() << "[connect] " << guarded([&]() { return std::to_string(unit->connect()); }) << "\n";
+            report() << "[connect] " << guarded([&unit]() { return std::to_string(unit->connect()); }) << "\n";
             report() << "[chip] " << describeChip(ids, unit, unit->getSingleChip()) << "\n";
             report() << "[chip identifier] " << BufferHelper::getHex(unit->getSingleChip()->getChipIdentifier()) << "\n";
             report() << "[getCardSerialNumber] "
-                     << guarded([&]() { return BufferHelper::getHex(unit->getCardSerialNumber()); }) << "\n";
-            report() << "[getReaderSerialNumber] '" << guarded([&]() { return unit->getReaderSerialNumber(); }) << "'\n";
+                     << guarded([&unit]() { return BufferHelper::getHex(unit->getCardSerialNumber()); }) << "\n";
+            report() << "[getReaderSerialNumber] '" << guarded([&unit]() { return unit->getReaderSerialNumber(); }) << "'\n";
             report() << describeReaderAndProxy(ids, unit);
-            report() << "[disconnect] " << guarded([&]() { unit->disconnect(); return std::string("ok"); }) << "\n";
-            report() << "[waitRemoval] " << guarded([&]() { return std::to_string(unit->waitRemoval(200)); }) << "\n";
+            report() << "[disconnect] " << guarded([&unit]() { unit->disconnect(); return std::string("ok"); }) << "\n";
+            report() << "[waitRemoval] " << guarded([&unit]() { return std::to_string(unit->waitRemoval(200)); }) << "\n";
         }
         report() << "[disconnectFromReader] "
-                 << guarded([&]() { unit->disconnectFromReader(); return std::string("ok"); }) << "\n"
+                 << guarded([&unit]() { unit->disconnectFromReader(); return std::string("ok"); }) << "\n"
                  << describeReaderAndProxy(ids, unit);
     }
     SUCCEED();
@@ -606,7 +616,7 @@ TEST(test_pcscreaderunit, DISABLED_reader_name_matching)
     std::vector<std::string> names;
     for (const auto &listed : provider->getReaderList())
     {
-        names.push_back(listed->getName());
+        names.emplace_back(listed->getName());
         report() << "connected reader: '" << listed->getName() << "'\n";
     }
     ASSERT_FALSE(names.empty());
@@ -618,9 +628,9 @@ TEST(test_pcscreaderunit, DISABLED_reader_name_matching)
         Ids ids;
         auto unit = std::make_shared<PCSCReaderUnit>(request);
         unit->setReaderProvider(provider);
-        std::string inserted = guarded([&]() { return std::to_string(unit->waitInsertion(1)); });
+        std::string inserted = guarded([&unit]() { return std::to_string(unit->waitInsertion(1)); });
         report() << "request '" << request << "': waitInsertion=" << inserted << " name after='" << unit->getName()
-                 << "' connectedName='" << guarded([&]() { return unit->getConnectedName(); })
+                 << "' connectedName='" << guarded([&unit]() { return unit->getConnectedName(); })
                  << "' proxy=" << typeName(Peek::proxy(*unit)) << "\n";
     }
 }
@@ -642,17 +652,17 @@ TEST(test_pcscreaderunit, DISABLED_hardware_forced_nedap)
         ids(unit, "reader");
         unit->setCardType("NedapMobileAccess");
         report() << "=== reader '" << unit->getName() << "' forced card type=" << unit->getCardType() << "\n";
-        report() << "[connectToReader] " << guarded([&]() { return std::to_string(unit->connectToReader()); }) << "\n";
-        report() << "[waitInsertion] " << guarded([&]() { return std::to_string(unit->waitInsertion(3000)); }) << "\n";
+        report() << "[connectToReader] " << guarded([&unit]() { return std::to_string(unit->connectToReader()); }) << "\n";
+        report() << "[waitInsertion] " << guarded([&unit]() { return std::to_string(unit->waitInsertion(3000)); }) << "\n";
         if (unit->getSingleChip())
         {
-            report() << "[connect] " << guarded([&]() { return std::to_string(unit->connect()); }) << "\n";
+            report() << "[connect] " << guarded([&unit]() { return std::to_string(unit->connect()); }) << "\n";
             report() << "[chip] " << describeChip(ids, unit, unit->getSingleChip()) << "\n";
             report() << "[chip identifier] " << BufferHelper::getHex(unit->getSingleChip()->getChipIdentifier()) << "\n";
             report() << describeReaderAndProxy(ids, unit);
-            report() << "[disconnect] " << guarded([&]() { unit->disconnect(); return std::string("ok"); }) << "\n";
+            report() << "[disconnect] " << guarded([&unit]() { unit->disconnect(); return std::string("ok"); }) << "\n";
         }
         report() << "[disconnectFromReader] "
-                 << guarded([&]() { unit->disconnectFromReader(); return std::string("ok"); }) << "\n";
+                 << guarded([&unit]() { unit->disconnectFromReader(); return std::string("ok"); }) << "\n";
     }
 }
