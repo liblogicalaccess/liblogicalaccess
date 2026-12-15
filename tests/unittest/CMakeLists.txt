@@ -57,3 +57,83 @@ add_gtest_test(test_samauthentication.cpp)
 add_gtest_test(test_duoxauthentication.cpp)
 add_gtest_test(test_transactionmaccrypto.cpp)
 add_gtest_test(test_transactionmacinput.cpp)
+add_gtest_test(test_librarymanager.cpp)
+# Logs and copied plugins go to the build tree, never to a publicly writable temp directory
+# (the test loads libraries from there).
+set(LIBRARYMANAGER_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/librarymanager_work")
+file(MAKE_DIRECTORY "${LIBRARYMANAGER_WORK_DIR}")
+target_compile_definitions(test_librarymanager PRIVATE LLA_LIBRARYMANAGER_WORK_DIR="${LIBRARYMANAGER_WORK_DIR}")
+add_gtest_test(test_pcscreaderunit.cpp)
+# Reports go to the build tree (ignored by git), whatever the directory the test is run from.
+set(PCSCREADERUNIT_REPORT_DIR "${CMAKE_CURRENT_BINARY_DIR}/pcscreaderunit_reports")
+file(MAKE_DIRECTORY "${PCSCREADERUNIT_REPORT_DIR}")
+target_compile_definitions(test_pcscreaderunit PRIVATE LLA_PCSCREADERUNIT_REPORT_DIR="${PCSCREADERUNIT_REPORT_DIR}")
+
+# ========================================
+# Windows: stage plugin and dependency DLLs next to the test executables.
+# LibraryManager loads plugins from the LLA dll folder, so tests that exercise
+# plugins (test_librarymanager) need every plugin and its dependencies here.
+# ========================================
+
+function(lla_unittest_collect_runtime_targets directory result)
+    set(runtime_targets)
+    get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY")
+            list(APPEND runtime_targets ${target})
+        endif()
+    endforeach()
+
+    get_property(subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        lla_unittest_collect_runtime_targets("${subdirectory}" child_targets)
+        list(APPEND runtime_targets ${child_targets})
+    endforeach()
+    set(${result} "${runtime_targets}" PARENT_SCOPE)
+endfunction()
+
+if(WIN32)
+    lla_unittest_collect_runtime_targets("${CMAKE_SOURCE_DIR}" LLA_UNITTEST_RUNTIME_TARGETS)
+    set(LLA_UNITTEST_RUNTIME_FILES)
+    foreach(target IN LISTS LLA_UNITTEST_RUNTIME_TARGETS)
+        list(APPEND LLA_UNITTEST_RUNTIME_FILES
+            "$<TARGET_FILE:${target}>"
+            "$<TARGET_RUNTIME_DLLS:${target}>"
+        )
+    endforeach()
+
+    # Some CMakeDeps imports expose only import libraries, not runtime DLL locations.
+    get_cmake_property(variables VARIABLES)
+    foreach(variable IN LISTS variables)
+        if(variable MATCHES "_BIN_DIRS_([A-Za-z]+)$")
+            set(configuration "${CMAKE_MATCH_1}")
+            foreach(directory IN LISTS ${variable})
+                file(GLOB dependency_dlls "${directory}/*.dll")
+                list(APPEND LLA_UNITTEST_RUNTIME_FILES
+                    "$<$<CONFIG:${configuration}>:${dependency_dlls}>"
+                )
+            endforeach()
+        endif()
+    endforeach()
+
+    # Not $<TARGET_FILE_DIR:...> of a test: it would make the staging target depend on it (cycle).
+    get_property(lla_unittest_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(lla_unittest_multi_config)
+        set(LLA_UNITTEST_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
+    else()
+        set(LLA_UNITTEST_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+
+    add_custom_target(unittest_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LLA_UNITTEST_OUTPUT_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<REMOVE_DUPLICATES:${LLA_UNITTEST_RUNTIME_FILES}>"
+            "${LLA_UNITTEST_OUTPUT_DIR}"
+        DEPENDS ${LLA_UNITTEST_RUNTIME_TARGETS}
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+    )
+    add_dependencies(test_librarymanager unittest_runtime)
+    add_dependencies(test_pcscreaderunit unittest_runtime)
+endif()

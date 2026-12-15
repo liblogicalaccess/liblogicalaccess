@@ -24,7 +24,7 @@ class LLA_READERS_PCSC_API PCSCReaderCardAdapter : public ISO7816ReaderCardAdapt
 {
   public:
     /**
-     *\ brief Constructor.
+     * \brief Constructor.
      */
     PCSCReaderCardAdapter();
 

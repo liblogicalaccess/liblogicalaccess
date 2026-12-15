@@ -6,119 +6,304 @@
 
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
 
-#include <iomanip>
-#include <thread>
+#include <cstring>
 #include <regex>
-
-#include <logicalaccess/plugins/readers/pcsc/pcscreaderprovider.hpp>
-#include <logicalaccess/services/accesscontrol/cardsformatcomposite.hpp>
-#include <logicalaccess/cards/chip.hpp>
-#include <logicalaccess/dynlibrary/librarymanager.hpp>
-
-#include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav3iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/desfireev1iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/desfireev3iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/epassiso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/nedapmobileaccessiso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/yubikeyiso7816commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifarepcsccommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifarescmcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifare_acr1222L_commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifarecherrycommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifarespringcardcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/iso15693pcsccommands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/twiciso7816commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightpcsccommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcomnikeyxx21commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcomnikeyxx22commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcacsacrcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcspringcardcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareomnikeyxx21commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_omnikeyxx21_sl1.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_sprincard_sl1.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/topazpcsccommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/topazacsacrcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/topazscmcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/topazomnikeyxx27commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/felicascmcommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/felicaspringcardcommands.hpp>
-#include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
-#include <logicalaccess/plugins/cards/epass/epasscommands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/dummycommand.hpp>
-
-#include <logicalaccess/plugins/cards/samav/samav1chip.hpp>
-#include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
-#include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
-#include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
-#include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
-#include <logicalaccess/plugins/cards/desfire/desfireev1chip.hpp>
-#include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
-#include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
-#include <logicalaccess/plugins/cards/iso7816/iso7816chip.hpp>
-#include <logicalaccess/plugins/cards/twic/twicchip.hpp>
-#include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
-#include <logicalaccess/plugins/cards/tagit/tagitchip.hpp>
-#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
-#include <logicalaccess/plugins/cards/prox/proxchip.hpp>
-#include <logicalaccess/plugins/cards/felica/felicachip.hpp>
-#include <logicalaccess/plugins/cards/epass/epasschip.hpp>
-#include <logicalaccess/plugins/cards/nedapmobileaccess/nedapmobileaccesschip.hpp>
-#include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
-#include <logicalaccess/plugins/cards/generictag/generictagchip.hpp>
-#include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
-#include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
-#include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
-#include <logicalaccess/plugins/cards/seos/seoschip.hpp>
-#include <logicalaccess/plugins/cards/yubikey/yubikeychip.hpp>
-
-#include <logicalaccess/plugins/readers/iso7816/commands/samiso7816resultchecker.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/mifareplusiso7816resultchecker.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareomnikeyxx27resultchecker.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/acsacrresultchecker.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/springcardresultchecker.hpp>
-
-#include <logicalaccess/plugins/readers/pcsc/readers/omnikeyxx21readerunit.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/omnikeylanxx21readerunit.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/omnikeyxx25readerunit.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/cherryreaderunit.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/springcardreaderunit.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/acsacrreaderunit.hpp>
-
-#include <logicalaccess/plugins/readers/pcsc/pcscdatatransport.hpp>
 
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+
 #include <logicalaccess/cardprobe.hpp>
+#include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <logicalaccess/utils.hpp>
 
-#include <logicalaccess/plugins/readers/pcsc/readers/acsacr1222llcddisplay.hpp>
-
-
+#include <logicalaccess/plugins/cards/desfire/desfireev1chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
+#include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
+#include <logicalaccess/plugins/cards/epass/epasschip.hpp>
+#include <logicalaccess/plugins/cards/felica/felicachip.hpp>
+#include <logicalaccess/plugins/cards/generictag/generictagchip.hpp>
+#include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
+#include <logicalaccess/plugins/cards/iso7816/iso7816chip.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
+#include <logicalaccess/plugins/cards/nedapmobileaccess/nedapmobileaccesschip.hpp>
+#include <logicalaccess/plugins/cards/prox/proxchip.hpp>
+#include <logicalaccess/plugins/cards/samav/samav1chip.hpp>
+#include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
+#include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
+#include <logicalaccess/plugins/cards/seos/seoschip.hpp>
+#include <logicalaccess/plugins/cards/tagit/tagitchip.hpp>
+#include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
+#include <logicalaccess/plugins/cards/twic/twicchip.hpp>
+#include <logicalaccess/plugins/cards/yubikey/yubikeychip.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
-#include <logicalaccess/plugins/readers/pcsc/pcsccontroldatatransport.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_acsacr1222l_sl1.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_pcsc_sl3.hpp>
-#include <logicalaccess/plugins/readers/pcsc/commands/mifare_cl1356_commands.hpp>
-#include <logicalaccess/plugins/readers/pcsc/readers/cardprobes/pcsccardprobe.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireev1iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireev3iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/epassiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/mifareplusiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/nedapmobileaccessiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/samav3iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/samiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/twiciso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/yubikeyiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/dummycommand.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/felicascmcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/felicaspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/id3resultchecker.hpp>
-
-#include <cstring>
+#include <logicalaccess/plugins/readers/pcsc/commands/iso15693pcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifare_acr1222L_commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifare_cl1356_commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifarecherrycommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareomnikeyxx21commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareomnikeyxx27resultchecker.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifarepcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_acsacr1222l_sl1.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_omnikeyxx21_sl1.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_pcsc_sl3.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_sprincard_sl1.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifarescmcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifarespringcardcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcacsacrcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcomnikeyxx21commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcomnikeyxx22commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcspringcardcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightpcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/topazacsacrcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/topazomnikeyxx27commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/topazpcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/topazscmcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcsccontroldatatransport.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcscdatatransport.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcscreaderprovider.hpp>
+#include <logicalaccess/plugins/readers/pcsc/readers/cardprobes/pcsccardprobe.hpp>
 
 #ifdef __linux__
 // Include for SCARD_ATTR_VENDOR_IFD_SERIAL_NO
 #include <reader.h>
 #endif
 
+/**
+ * \brief Forwards the call to the proxy reader unit, if there is one, and returns its result.
+ *
+ * A PCSCReaderUnit created for any reader gets a proxy: the reader-specific unit (Omnikey, ACS, SpringCard, ...)
+ * matching the connected reader. Most methods then work on the proxy, and on this unit only without one.
+ * The methods that don't start with this macro handle the proxy in their own way.
+ */
+#define LLA_FORWARD_TO_PROXY(call)                                                                                    \
+    do                                                                                                                \
+    {                                                                                                                 \
+        if (d_proxyReaderUnit)                                                                                        \
+            return d_proxyReaderUnit->call;                                                                           \
+    } while (false)
+
 namespace logicalaccess
 {
+
+namespace
+{
+/**
+ * \brief Mifare Classic commands for the reader type.
+ *
+ * \param resultChecker Replaced for the readers that need a specific one.
+ */
+std::shared_ptr<Commands> createMifareCommands(PCSCReaderUnitType readerType, std::shared_ptr<ResultChecker> &resultChecker)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_SCM: return std::make_shared<MifareSCMCommands>();
+    case PCSC_RUT_CHERRY: return std::make_shared<MifareCherryCommands>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<MifareSpringCardCommands>();
+    case PCSC_RUT_OMNIKEY_XX27:
+        resultChecker = std::make_shared<MifareOmnikeyXX27ResultChecker>();
+        return std::make_shared<MifarePCSCCommands>();
+    case PCSC_RUT_OMNIKEY_XX21:
+    case PCSC_RUT_OMNIKEY_LAN_XX21:
+    case PCSC_RUT_OMNIKEY_XX22:
+    case PCSC_RUT_OMNIKEY_XX23: return std::make_shared<MifareOmnikeyXX21Commands>();
+    case PCSC_RUT_ACS_ACR_1222L:
+    case PCSC_RUT_ACS_ACR: // both reader needs the same custom impl for increment/decrement
+        return std::make_shared<MifareACR1222LCommands>();
+    case PCSC_RUT_ID3_CL1356:
+        resultChecker = std::make_shared<ID3ResultChecker>();
+        return std::make_shared<MifareCL1356Commands>();
+    default: return std::make_shared<MifarePCSCCommands>();
+    }
+}
+
+/**
+ * \brief Mifare Ultralight C commands for the reader type.
+ */
+std::shared_ptr<Commands> createMifareUltralightCCommands(PCSCReaderUnitType readerType)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_ACS_ACR:
+    case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<MifareUltralightCACSACRCommands>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<MifareUltralightCSpringCardCommands>();
+    case PCSC_RUT_OMNIKEY_XX21: return std::make_shared<MifareUltralightCOmnikeyXX21Commands>();
+    case PCSC_RUT_OMNIKEY_XX22:
+    case PCSC_RUT_OMNIKEY_XX23: return std::make_shared<MifareUltralightCOmnikeyXX22Commands>();
+    default: return std::make_shared<MifareUltralightCPCSCCommands>();
+    }
+}
+
+/**
+ * \brief FeliCa commands for the reader type, or nullptr if the reader isn't supported.
+ */
+std::shared_ptr<Commands> createFeliCaCommands(PCSCReaderUnitType readerType)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_SCM: return std::make_shared<FeliCaSCMCommands>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<FeliCaSpringCardCommands>();
+    default: return nullptr;
+    }
+}
+
+/**
+ * \brief Topaz commands for the reader type.
+ */
+std::shared_ptr<Commands> createTopazCommands(PCSCReaderUnitType readerType)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_ACS_ACR:
+    case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<TopazACSACRCommands>();
+    case PCSC_RUT_SCM: return std::make_shared<TopazSCMCommands>();
+    case PCSC_RUT_OMNIKEY_XX27: return std::make_shared<TopazOmnikeyXX27Commands>();
+    default: return std::make_shared<TopazPCSCCommands>();
+    }
+}
+
+/**
+ * \brief DESFire family commands (DESFire, EV1, EV2, EV3, DUOX), using the reader's SAM if any.
+ */
+template <typename DESFireCommandsType>
+std::shared_ptr<Commands> createDESFireCommands(const std::shared_ptr<SAMChip> &samChip)
+{
+    auto commands = std::make_shared<DESFireCommandsType>();
+    commands->setSAMChip(samChip);
+    return commands;
+}
+
+/**
+ * \brief SAM AV1 / AV2 / AV3 commands, with a new SAM DESFire crypto context.
+ */
+template <typename SAMCommandsType>
+std::shared_ptr<Commands> createSAMCommands()
+{
+    auto commands = std::make_shared<SAMCommandsType>();
+    commands->setCrypto(std::make_shared<SAMDESfireCrypto>());
+    return commands;
+}
+
+/**
+ * \brief Gives the SAM a new SAM DESFire crypto context.
+ */
+void setNewSAMDESFireCrypto(const std::shared_ptr<SAMChip> &samChip)
+{
+    auto samcrypto = std::make_shared<SAMDESfireCrypto>();
+    if (samChip->getCardType() == CHIP_SAMAV1)
+        std::dynamic_pointer_cast<SAMAV1ISO7816Commands>(samChip->getCommands())->setCrypto(samcrypto);
+    else if (samChip->getCardType() == CHIP_SAMAV2)
+        std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(samChip->getCommands())->setCrypto(samcrypto);
+    else if (samChip->getCardType() == CHIP_SAMAV3)
+        std::dynamic_pointer_cast<SAMAV3ISO7816Commands>(samChip->getCommands())->setCrypto(samcrypto);
+}
+
+/**
+ * \brief A plain ISO 7816 reader/card adapter over the given data transport.
+ */
+std::shared_ptr<ReaderCardAdapter>
+createISO7816ReaderCardAdapter(const std::shared_ptr<DataTransport> &dataTransport)
+{
+    auto rca = std::make_shared<ISO7816ReaderCardAdapter>();
+    rca->setDataTransport(dataTransport);
+    return rca;
+}
+
+/**
+ * \brief Compiles a reader name as a regular expression.
+ *
+ * \return false if the name is not a valid regular expression: that's completely fine for a reader name.
+ */
+bool compileReaderNameRegex(const std::string &name, std::regex &pattern)
+{
+    try
+    {
+        pattern.assign(name);
+        return true;
+    }
+    catch (const std::regex_error &)
+    {
+        return false;
+    }
+}
+
+/**
+ * \brief Matches a reader name against a compiled regular expression; a matching error is not a match.
+ */
+bool readerNameMatches(const std::string &readerName, const std::regex &pattern)
+{
+    try
+    {
+        return std::regex_match(readerName, pattern);
+    }
+    catch (const std::regex_error &)
+    {
+        return false;
+    }
+}
+
+/**
+ * \brief Finds the connected reader a requested name designates.
+ *
+ * A reader whose name equals the requested name wins. Otherwise the requested name is tried as a regular
+ * expression, and the last matching reader wins. The regular expression is compiled once, only if needed.
+ *
+ * \return The reader name to use, or an empty string if no reader matches.
+ */
+std::string findMatchingReaderName(const std::string &requestedName, const ReaderList &readers)
+{
+    std::string matchedName;
+    std::regex pattern;
+    bool patternCompiled = false;
+    bool patternValid    = false;
+
+    for (const auto &reader : readers)
+    {
+        const std::string readerName = reader->getName();
+        if (readerName == requestedName)
+            return requestedName;
+
+        if (!patternCompiled)
+        {
+            patternCompiled = true;
+            patternValid    = compileReaderNameRegex(requestedName, pattern);
+        }
+        if (patternValid && readerNameMatches(readerName, pattern))
+            matchedName = readerName;
+    }
+    return matchedName;
+}
+
+} // namespace
+
 PCSCReaderUnit::PCSCReaderUnit(const std::string &name)
     : ISO7816ReaderUnit(READER_PCSC)
     , d_name(name)
@@ -129,16 +314,14 @@ PCSCReaderUnit::PCSCReaderUnit(const std::string &name)
     try
     {
         boost::property_tree::ptree pt;
-        read_xml((boost::filesystem::current_path().string() + "/PCSCReaderUnit.config"),
-                 pt);
+        read_xml((boost::filesystem::current_path().string() + "/PCSCReaderUnit.config"), pt);
         d_card_type = pt.get("config.cardType", CHIP_UNKNOWN);
     }
     catch (...)
     {
     }
 
-    d_proxyReaderUnit.reset();
-    d_readerUnitConfig.reset(new PCSCReaderUnitConfiguration());
+    d_readerUnitConfig = std::make_shared<PCSCReaderUnitConfiguration>();
     ReaderUnit::setDefaultReaderCardAdapter(std::make_shared<PCSCReaderCardAdapter>());
 }
 
@@ -175,9 +358,7 @@ void PCSCReaderUnit::setName(const std::string &name)
     if (this->getPCSCType() == PCSC_RUT_DEFAULT)
     {
         d_proxyReaderUnit = createPCSCReaderUnit(d_name);
-        d_proxyReaderUnit->makeProxy(
-            std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()),
-            getPCSCConfiguration());
+        d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), getPCSCConfiguration());
         d_proxyReaderUnit->d_sam_chip       = d_sam_chip;
         d_proxyReaderUnit->d_sam_readerunit = d_sam_readerunit;
     }
@@ -185,10 +366,7 @@ void PCSCReaderUnit::setName(const std::string &name)
 
 std::string PCSCReaderUnit::getConnectedName()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getName();
-    }
+    LLA_FORWARD_TO_PROXY(getName());
 
     return ((d_connectedName != "") ? d_connectedName : d_name);
 }
@@ -203,17 +381,12 @@ const SCARDHANDLE &PCSCReaderUnit::getHandle() const
 
 void PCSCReaderUnit::serialize(boost::property_tree::ptree &parentNode)
 {
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->serialize(parentNode);
-    }
-    else
-    {
-        boost::property_tree::ptree node;
-        ReaderUnit::serialize(node);
-        node.put("Name", d_name);
-        parentNode.add_child(getDefaultXmlNodeName(), node);
-    }
+    LLA_FORWARD_TO_PROXY(serialize(parentNode));
+
+    boost::property_tree::ptree node;
+    ReaderUnit::serialize(node);
+    node.put("Name", d_name);
+    parentNode.add_child(getDefaultXmlNodeName(), node);
 }
 
 void PCSCReaderUnit::unSerialize(boost::property_tree::ptree &node)
@@ -228,8 +401,7 @@ void PCSCReaderUnit::unSerialize(boost::property_tree::ptree &node)
     }
     else
     {
-        d_proxyReaderUnit->makeProxy(
-            std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
+        d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
     }
 
     if (d_proxyReaderUnit)
@@ -245,8 +417,7 @@ void PCSCReaderUnit::unSerialize(boost::property_tree::ptree &node)
 std::shared_ptr<PCSCReaderUnit>
 PCSCReaderUnit::createPCSCReaderUnit(const std::string &readerName)
 {
-    std::shared_ptr<ReaderUnit> reader =
-        LibraryManager::getInstance()->getReader(readerName);
+    std::shared_ptr<ReaderUnit> reader = LibraryManager::getInstance()->getReader(readerName);
     if (reader)
         assert(std::dynamic_pointer_cast<PCSCReaderUnit>(reader));
     else
@@ -258,20 +429,14 @@ PCSCReaderUnit::createPCSCReaderUnit(const std::string &readerName)
 
 PCSCReaderUnitType PCSCReaderUnit::getPCSCType() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getPCSCType();
-    }
+    LLA_FORWARD_TO_PROXY(getPCSCType());
 
     return PCSC_RUT_DEFAULT;
 }
 
 bool PCSCReaderUnit::isConnected()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->isConnected();
-    }
+    LLA_FORWARD_TO_PROXY(isConnected());
     return connection_ && connection_->handle_;
 }
 
@@ -287,8 +452,8 @@ bool PCSCReaderUnit::waitInsertion(unsigned int maxwait)
     {
         LOG(LogLevel::INFOS) << "Waiting card insertion...";
     }
-    teardown_pcsc_connection();
 
+    teardown_pcsc_connection();
 
     SPtrStringVector readers_names;
     ReaderStateVector readers;
@@ -297,8 +462,7 @@ bool PCSCReaderUnit::waitInsertion(unsigned int maxwait)
     do
     {
         auto provider = getPCSCReaderProvider();
-        EXCEPTION_ASSERT_WITH_LOG(provider, LibLogicalAccessException,
-                                  "PCSC Reader Provider is null.");
+        EXCEPTION_ASSERT_WITH_LOG(provider, LibLogicalAccessException, "PCSC Reader Provider is null.");
         LONG r = SCardGetStatusChange(
             provider->getContext(),
             ((maxwait == 0) ? INFINITE : static_cast<DWORD>(maxwait - time_counter.elapsed())), &readers[0],
@@ -321,8 +485,7 @@ bool PCSCReaderUnit::waitInsertion(unsigned int maxwait)
                         // reader type. -- This help with some reader-specific ATR.
                         std::string connectedReader = std::string(readers[i].szReader);
                         waitInsertion_create_proxy(connectedReader);
-                        std::string cardType =
-                            ATRParser::guessCardType(atr_, getPCSCType());
+                        std::string cardType = ATRParser::guessCardType(atr_, getPCSCType());
                         LOG(INFOS) << "Guessed card type from atr: " << cardType;
                         return process_insertion(cardType, maxwait, time_counter);
                     }
@@ -390,7 +553,7 @@ bool PCSCReaderUnit::waitRemoval(unsigned int maxwait)
 
     if (reader != "")
     {
-        reader_names[0]           = std::string(reader.c_str());
+        reader_names[0]           = reader;
         readers[0].dwCurrentState = SCARD_STATE_UNAWARE;
         readers[0].dwEventState   = SCARD_STATE_UNAWARE;
         readers[0].szReader       = reader_names[0].data();
@@ -417,9 +580,7 @@ bool PCSCReaderUnit::waitRemoval(unsigned int maxwait)
         {
             if ((SCARD_STATE_PRESENT & readers[i].dwEventState) == 0)
             {
-                reader = std::string(
-                    reinterpret_cast<const char *>(readers[i].szReader),
-                    strlen(reinterpret_cast<const char *>(readers[i].szReader)));
+                reader = std::string(readers[i].szReader);
                 break;
             }
         }
@@ -451,10 +612,7 @@ bool PCSCReaderUnit::waitRemoval(unsigned int maxwait)
                         {
                             loop = false;
 
-                            reader = std::string(
-                                reinterpret_cast<const char *>(readers[i].szReader),
-                                strlen(
-                                    reinterpret_cast<const char *>(readers[i].szReader)));
+                            reader = std::string(readers[i].szReader);
                             break;
                         }
                     }
@@ -465,8 +623,7 @@ bool PCSCReaderUnit::waitRemoval(unsigned int maxwait)
                     {
                         if (Settings::getInstance()->SeeWaitRemovalLog)
                         {
-                            LOG(LogLevel::ERRORS)
-                                << "Cannot get status change: " << r << ".";
+                            LOG(LogLevel::ERRORS) << "Cannot get status change: " << r << ".";
                         }
                         PCSCDataTransport::CheckCardError(r);
                     }
@@ -517,13 +674,10 @@ bool PCSCReaderUnit::connect(PCSCShareMode share_mode)
             connection_->setDisposition(SCARD_LEAVE_CARD);
 
         LOG(LogLevel::INFOS) << "SCardConnect Success !";
-		if (d_insertedChip) {
-			detect_mifareplus_security_level(d_insertedChip);
-			d_insertedChip = adjustChip(d_insertedChip);
-		}
-        if (d_proxyReaderUnit)
+        if (d_insertedChip)
         {
-            d_proxyReaderUnit->setSingleChip(d_insertedChip);
+            detect_mifareplus_security_level(d_insertedChip);
+            d_insertedChip = adjustChip(d_insertedChip);
         }
         ret = true;
     }
@@ -534,8 +688,7 @@ bool PCSCReaderUnit::connect(PCSCShareMode share_mode)
         // type (A or B ?)
         if (d_insertedChip && d_insertedChip->getCardType() == "GENERIC_T_CL")
         {
-            LOG(LogLevel::INFOS)
-                << "Inserted chip is {CT_GENERIC_T_CL}. Looking for type A or B...";
+            LOG(LogLevel::INFOS) << "Inserted chip is {CT_GENERIC_T_CL}. Looking for type A or B...";
             if (d_proxyReaderUnit)
             {
                 setSingleChip(d_proxyReaderUnit->getSingleChip());
@@ -604,16 +757,11 @@ void PCSCReaderUnit::disconnect()
 {
     LOG(LogLevel::INFOS) << "Disconnecting from the chip.";
 
-    if (d_proxyReaderUnit)
+    LLA_FORWARD_TO_PROXY(disconnect());
+
+    if (isConnected())
     {
-        d_proxyReaderUnit->disconnect();
-    }
-    else
-    {
-        if (isConnected())
-        {
-            teardown_pcsc_connection();
-        }
+        teardown_pcsc_connection();
     }
 }
 
@@ -621,10 +769,7 @@ bool PCSCReaderUnit::connectToReader()
 {
     LOG(LogLevel::INFOS) << "Connecting to reader...";
 
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->connectToReader();
-    }
+    LLA_FORWARD_TO_PROXY(connectToReader());
 
     return ISO7816ReaderUnit::connectToReader();
 }
@@ -633,22 +778,15 @@ void PCSCReaderUnit::disconnectFromReader()
 {
     LOG(LogLevel::INFOS) << "Disconnecting from reader...";
 
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->disconnectFromReader();
-    }
-    else
-    {
-        ISO7816ReaderUnit::disconnectFromReader();
-        teardown_pcsc_connection();
-    }
+    LLA_FORWARD_TO_PROXY(disconnectFromReader());
+
+    ISO7816ReaderUnit::disconnectFromReader();
+    teardown_pcsc_connection();
 }
 
 ByteVector PCSCReaderUnit::getCardSerialNumber()
 {
-    return getDefaultPCSCReaderCardAdapter()
-        ->sendAPDUCommand(0xFF, 0xCA, 0x00, 0x00, 0x00)
-        .getData();
+    return getDefaultPCSCReaderCardAdapter()->sendAPDUCommand(0xFF, 0xCA, 0x00, 0x00, 0x00).getData();
 }
 
 const std::vector<uint8_t> &PCSCReaderUnit::getATR() const
@@ -658,27 +796,20 @@ const std::vector<uint8_t> &PCSCReaderUnit::getATR() const
 
 std::shared_ptr<ReaderCardAdapter> PCSCReaderUnit::getReaderCardAdapter(std::string type)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getReaderCardAdapter(type);
-    }
+    LLA_FORWARD_TO_PROXY(getReaderCardAdapter(type));
 
     return getDefaultReaderCardAdapter();
 }
 
 std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->createChip(type);
-    }
+    LLA_FORWARD_TO_PROXY(createChip(type));
 
     auto chip = ReaderUnit::createChip(type);
     if (!chip)
         return nullptr;
 
-    type = chip->getCardType(); // type may not be what we expected, it may be
-                                // unsupported.
+    type = chip->getCardType(); // type may not be what we expected, it may be unsupported.
     const auto readerType = getPCSCType();
 
     LOG(LogLevel::INFOS)
@@ -692,46 +823,7 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
 
     if (type == CHIP_MIFARE1K || type == CHIP_MIFARE4K || type == CHIP_MIFARE)
     {
-        if (readerType == PCSC_RUT_SCM)
-        {
-            commands.reset(new MifareSCMCommands());
-        }
-        else if (readerType == PCSC_RUT_CHERRY)
-        {
-            commands.reset(new MifareCherryCommands());
-        }
-        else if (readerType == PCSC_RUT_SPRINGCARD)
-        {
-            commands.reset(new MifareSpringCardCommands());
-        }
-        else if (readerType == PCSC_RUT_OMNIKEY_XX27)
-        {
-            commands.reset(new MifarePCSCCommands());
-            resultChecker.reset(new MifareOmnikeyXX27ResultChecker());
-        }
-        else if (readerType == PCSC_RUT_OMNIKEY_XX21 ||
-                 readerType == PCSC_RUT_OMNIKEY_LAN_XX21 ||
-                 readerType == PCSC_RUT_OMNIKEY_XX22 ||
-                 readerType == PCSC_RUT_OMNIKEY_XX23)
-        {
-            commands.reset(new MifareOmnikeyXX21Commands());
-        }
-        else if (readerType == PCSC_RUT_ACS_ACR_1222L ||
-                 readerType == PCSC_RUT_ACS_ACR) // both reader needs the same
-                                                    // custom impl for
-                                                    // increment/decrement
-        {
-            commands.reset(new MifareACR1222LCommands());
-        }
-        else if (readerType == PCSC_RUT_ID3_CL1356)
-        {
-            commands.reset(new MifareCL1356Commands());
-            resultChecker = std::make_shared<ID3ResultChecker>();
-        }
-        else
-        {
-            commands.reset(new MifarePCSCCommands());
-        }
+        commands = createMifareCommands(readerType, resultChecker);
     }
     else if (chip->getGenericCardType() == "HIDiClass")
     {
@@ -750,102 +842,62 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     }
     else if (type == CHIP_DUOX)
     {
-        auto cmd = std::make_shared<DUOXISO7816Commands>();
-        cmd->setSAMChip(getSAMChip());
-        commands      = cmd;
-        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
+        commands      = createDESFireCommands<DUOXISO7816Commands>(getSAMChip());
+        resultChecker = std::make_shared<DUOXISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV2)
     {
-        commands.reset(new DESFireEV2ISO7816Commands());
-        std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->setSAMChip(
-            getSAMChip());
-        resultChecker.reset(new DESFireISO7816ResultChecker());
+        commands      = createDESFireCommands<DESFireEV2ISO7816Commands>(getSAMChip());
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV3)
     {
-        commands.reset(new DESFireEV3ISO7816Commands());
-        std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->setSAMChip(
-            getSAMChip());
-        resultChecker.reset(new DESFireISO7816ResultChecker());
+        commands      = createDESFireCommands<DESFireEV3ISO7816Commands>(getSAMChip());
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV1)
     {
-        commands.reset(new DESFireEV1ISO7816Commands());
-        std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->setSAMChip(
-            getSAMChip());
-        resultChecker.reset(new DESFireISO7816ResultChecker());
+        commands      = createDESFireCommands<DESFireEV1ISO7816Commands>(getSAMChip());
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE)
     {
-        commands.reset(new DESFireISO7816Commands());
-        std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->setSAMChip(
-            getSAMChip());
-        resultChecker.reset(new DESFireISO7816ResultChecker());
+        commands      = createDESFireCommands<DESFireISO7816Commands>(getSAMChip());
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
-    else if (type == CHIP_ISO15693)
+    else if (type == CHIP_ISO15693 || type == CHIP_TAGIT)
     {
-        commands.reset(new ISO15693PCSCCommands());
+        commands = std::make_shared<ISO15693PCSCCommands>();
     }
     else if (type == CHIP_ISO7816)
     {
-        commands.reset(new ISO7816ISO7816Commands());
-    }
-    else if (type == CHIP_TAGIT)
-    {
-        commands.reset(new ISO15693PCSCCommands());
+        commands = std::make_shared<ISO7816ISO7816Commands>();
     }
     else if (type == CHIP_TWIC)
     {
-        commands.reset(new TwicISO7816Commands());
+        commands = std::make_shared<TwicISO7816Commands>();
     }
     else if (type == CHIP_MIFAREULTRALIGHT)
     {
-        commands.reset(new MifareUltralightPCSCCommands());
+        commands = std::make_shared<MifareUltralightPCSCCommands>();
     }
     else if (type == CHIP_MIFAREULTRALIGHTC)
     {
-        if (readerType == PCSC_RUT_ACS_ACR || readerType == PCSC_RUT_ACS_ACR_1222L)
-        {
-            commands.reset(new MifareUltralightCACSACRCommands());
-        }
-        else if (readerType == PCSC_RUT_SPRINGCARD)
-        {
-            commands.reset(new MifareUltralightCSpringCardCommands());
-        }
-        else if (readerType == PCSC_RUT_OMNIKEY_XX21)
-        {
-            commands.reset(new MifareUltralightCOmnikeyXX21Commands());
-        }
-        else if (readerType == PCSC_RUT_OMNIKEY_XX22 ||
-                 readerType == PCSC_RUT_OMNIKEY_XX23)
-        {
-            commands.reset(new MifareUltralightCOmnikeyXX22Commands());
-        }
-        else
-        {
-            commands.reset(new MifareUltralightCPCSCCommands());
-        }
+        commands = createMifareUltralightCCommands(readerType);
     }
     else if (type == CHIP_SAMAV1)
     {
-        commands.reset(new SAMAV1ISO7816Commands());
-        std::shared_ptr<SAMDESfireCrypto> samcrypto(new SAMDESfireCrypto());
-        std::dynamic_pointer_cast<SAMAV1ISO7816Commands>(commands)->setCrypto(samcrypto);
-        resultChecker.reset(new SAMISO7816ResultChecker());
+        commands      = createSAMCommands<SAMAV1ISO7816Commands>();
+        resultChecker = std::make_shared<SAMISO7816ResultChecker>();
     }
     else if (type == CHIP_SAMAV2)
     {
-        commands.reset(new SAMAV2ISO7816Commands());
-        std::shared_ptr<SAMDESfireCrypto> samcrypto(new SAMDESfireCrypto());
-        std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(commands)->setCrypto(samcrypto);
-        resultChecker.reset(new SAMISO7816ResultChecker());
+        commands      = createSAMCommands<SAMAV2ISO7816Commands>();
+        resultChecker = std::make_shared<SAMISO7816ResultChecker>();
     }
     else if (type == CHIP_SAMAV3)
     {
-        auto cmd = std::make_shared<SAMAV3ISO7816Commands>();
-        cmd->setCrypto(std::make_shared<SAMDESfireCrypto>());
-        commands      = cmd;
+        commands      = createSAMCommands<SAMAV3ISO7816Commands>();
         resultChecker = std::make_shared<SAMISO7816ResultChecker>();
     }
     else if (type.find("MifarePlus") == 0)
@@ -856,37 +908,27 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     {
         commands = LibraryManager::getInstance()->getCommands("SeosISO7816");
         if (!commands)
-            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                     "Could not load SeosISO7816 Commands.");
+            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Could not load SeosISO7816 Commands.");
     }
     else if (type == CHIP_SEPROCESSOR_PUBLIC)
     {
         commands = LibraryManager::getInstance()->getCommands("SEProcessorISO7816");
         if (!commands)
-            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                     "Could not load SEProcessorISO7816 Commands.");
+            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Could not load SEProcessorISO7816 Commands.");
     }
     else if (type == CHIP_PROX)
     {
         // Dummy command that simply holds reader card adapter and data transport.
-        commands.reset(new DummyCommands());
+        commands = std::make_shared<DummyCommands>();
     }
     else if (type == CHIP_FELICA)
     {
-        if (readerType == PCSC_RUT_SCM)
-        {
-            commands.reset(new FeliCaSCMCommands());
-        }
-        else if (readerType == PCSC_RUT_SPRINGCARD)
-        {
-            commands.reset(new FeliCaSpringCardCommands());
-        }
+        commands = createFeliCaCommands(readerType);
     }
     else if (type == CHIP_EPASS)
     {
         commands = std::make_shared<EPassISO7816Commands>();
-        rca      = std::make_shared<ISO7816ReaderCardAdapter>();
-        rca->setDataTransport(getDefaultReaderCardAdapter()->getDataTransport());
+        rca      = createISO7816ReaderCardAdapter(getDefaultReaderCardAdapter()->getDataTransport());
     }
     else if (type == CHIP_YUBIKEY)
     {
@@ -894,51 +936,20 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     }
     else if (type == CHIP_TOPAZ)
     {
-        if (readerType == PCSC_RUT_ACS_ACR || readerType == PCSC_RUT_ACS_ACR_1222L)
-        {
-            commands.reset(new TopazACSACRCommands());
-        }
-        else if (readerType == PCSC_RUT_SCM)
-        {
-            commands.reset(new TopazSCMCommands());
-        }
-        else if (readerType == PCSC_RUT_OMNIKEY_XX27)
-        {
-            commands.reset(new TopazOmnikeyXX27Commands());
-        }
-        else
-        {
-            commands.reset(new TopazPCSCCommands());
-        }
+        commands = createTopazCommands(readerType);
     }
     else if (type == CHIP_NEDAP_MOBILE_ACCESS)
     {
-        commands = std::make_shared<NedapMobileAccessISO7816Commands>();
-        rca      = std::make_shared<ISO7816ReaderCardAdapter>();
-        rca->setDataTransport(getDefaultReaderCardAdapter()->getDataTransport());
-        resultChecker.reset(new DESFireISO7816ResultChecker());
+        commands      = std::make_shared<NedapMobileAccessISO7816Commands>();
+        rca           = createISO7816ReaderCardAdapter(getDefaultReaderCardAdapter()->getDataTransport());
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
 
     if (type == CHIP_DESFIRE || type == CHIP_DESFIRE_EV1)
     {
-        std::shared_ptr<DESFireISO7816Commands> dcmd =
-            std::dynamic_pointer_cast<DESFireISO7816Commands>(commands);
-        if (dcmd->getSAMChip())
-        {
-            std::shared_ptr<SAMDESfireCrypto> samcrypto(new SAMDESfireCrypto());
-            if (dcmd->getSAMChip()->getCardType() == CHIP_SAMAV1)
-                std::dynamic_pointer_cast<SAMAV1ISO7816Commands>(
-                    dcmd->getSAMChip()->getCommands())
-                    ->setCrypto(samcrypto);
-            else if (dcmd->getSAMChip()->getCardType() == CHIP_SAMAV2)
-                std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(
-                    dcmd->getSAMChip()->getCommands())
-                    ->setCrypto(samcrypto);
-            else if (dcmd->getSAMChip()->getCardType() == CHIP_SAMAV3)
-                std::dynamic_pointer_cast<SAMAV3ISO7816Commands>(
-                    dcmd->getSAMChip()->getCommands())
-                    ->setCrypto(samcrypto);
-        }
+        const auto samChip = std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->getSAMChip();
+        if (samChip)
+            setNewSAMDESFireCrypto(samChip);
     }
 
     LOG(LogLevel::INFOS)
@@ -975,18 +986,13 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
 
 std::shared_ptr<Chip> PCSCReaderUnit::getSingleChip()
 {
-    std::shared_ptr<Chip> chip;
-    if (d_proxyReaderUnit)
-        chip = d_proxyReaderUnit->getSingleChip();
-    else
-        chip = d_insertedChip;
-    return chip;
+    LLA_FORWARD_TO_PROXY(getSingleChip());
+    return d_insertedChip;
 }
 
 std::vector<std::shared_ptr<Chip>> PCSCReaderUnit::getChipList()
 {
-    if (d_proxyReaderUnit)
-        return d_proxyReaderUnit->getChipList();
+    LLA_FORWARD_TO_PROXY(getChipList());
     std::vector<std::shared_ptr<Chip>> chipList;
     std::shared_ptr<Chip> singleChip = getSingleChip();
     if (singleChip)
@@ -998,16 +1004,12 @@ std::vector<std::shared_ptr<Chip>> PCSCReaderUnit::getChipList()
 
 std::shared_ptr<PCSCReaderCardAdapter> PCSCReaderUnit::getDefaultPCSCReaderCardAdapter()
 {
-    return std::dynamic_pointer_cast<PCSCReaderCardAdapter>(
-        getDefaultReaderCardAdapter());
+    return std::dynamic_pointer_cast<PCSCReaderCardAdapter>(getDefaultReaderCardAdapter());
 }
 
 std::string PCSCReaderUnit::getReaderSerialNumber()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getReaderSerialNumber();
-    }
+    LLA_FORWARD_TO_PROXY(getReaderSerialNumber());
 
     std::string serialno = "";
     DWORD seriallen      = 0;
@@ -1016,15 +1018,13 @@ std::string PCSCReaderUnit::getReaderSerialNumber()
         seriallen > 0)
     {
         seriallen += 1;
-        char *serialbuf = new char[seriallen];
-        memset(serialbuf, 0x00, seriallen);
+        std::vector<char> serialbuf(seriallen, 0x00);
         if (SCARD_S_SUCCESS == SCardGetAttrib(getHandle(),
                                               SCARD_ATTR_VENDOR_IFD_SERIAL_NO,
-                                              (LPBYTE)serialbuf, &seriallen))
+                                              reinterpret_cast<LPBYTE>(serialbuf.data()), &seriallen))
         {
-            serialno = std::string(serialbuf);
+            serialno = std::string(serialbuf.data());
         }
-        delete[] serialbuf;
     }
 
     return serialno;
@@ -1032,10 +1032,7 @@ std::string PCSCReaderUnit::getReaderSerialNumber()
 
 std::shared_ptr<PCSCReaderProvider> PCSCReaderUnit::getPCSCReaderProvider() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getPCSCReaderProvider();
-    }
+    LLA_FORWARD_TO_PROXY(getPCSCReaderProvider());
     return std::dynamic_pointer_cast<PCSCReaderProvider>(getReaderProvider());
 }
 
@@ -1061,46 +1058,29 @@ void PCSCReaderUnit::setSingleChip(std::shared_ptr<Chip> chip)
 
 std::shared_ptr<ReaderUnitConfiguration> PCSCReaderUnit::getConfiguration() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getConfiguration();
-    }
+    LLA_FORWARD_TO_PROXY(getConfiguration());
 
     return d_readerUnitConfig;
 }
 
 void PCSCReaderUnit::setConfiguration(std::shared_ptr<ReaderUnitConfiguration> config)
 {
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->setConfiguration(config);
-    }
-    else
-    {
-        d_readerUnitConfig = config;
-    }
+    LLA_FORWARD_TO_PROXY(setConfiguration(config));
+
+    d_readerUnitConfig = config;
 }
 
-void PCSCReaderUnit::changeReaderKey(std::shared_ptr<ReaderMemoryKeyStorage> keystorage,
-                                     const ByteVector &key)
+void PCSCReaderUnit::changeReaderKey(std::shared_ptr<ReaderMemoryKeyStorage> keystorage, const ByteVector &key)
 {
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->changeReaderKey(keystorage, key);
-    }
+    LLA_FORWARD_TO_PROXY(changeReaderKey(keystorage, key));
 }
 
 void PCSCReaderUnit::getT_CL_ISOType(bool &isTypeA, bool &isTypeB)
 {
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->getT_CL_ISOType(isTypeA, isTypeB);
-    }
-    else
-    {
-        isTypeA = false;
-        isTypeB = false;
-    }
+    LLA_FORWARD_TO_PROXY(getT_CL_ISOType(isTypeA, isTypeB));
+
+    isTypeA = false;
+    isTypeB = false;
 }
 
 std::shared_ptr<PCSCReaderUnit> PCSCReaderUnit::getProxyReaderUnit() const
@@ -1110,100 +1090,69 @@ std::shared_ptr<PCSCReaderUnit> PCSCReaderUnit::getProxyReaderUnit() const
 
 TechnoBitset PCSCReaderUnit::getCardTechnologies()
 {
-    if (d_proxyReaderUnit)
-        return d_proxyReaderUnit->getCardTechnologies();
+    LLA_FORWARD_TO_PROXY(getCardTechnologies());
     return ReaderUnit::getCardTechnologies();
 }
 
 void PCSCReaderUnit::setCardTechnologies(const TechnoBitset &bitset)
 {
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->setCardTechnologies(bitset);
-        return;
-    }
+    LLA_FORWARD_TO_PROXY(setCardTechnologies(bitset));
     ReaderUnit::setCardTechnologies(bitset);
 }
 
 std::shared_ptr<LCDDisplay> PCSCReaderUnit::getLCDDisplay()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getLCDDisplay();
-    }
+    LLA_FORWARD_TO_PROXY(getLCDDisplay());
     return ReaderUnit::getLCDDisplay();
 }
 
 void PCSCReaderUnit::setLCDDisplay(std::shared_ptr<LCDDisplay> d)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->setLCDDisplay(d);
-    }
+    LLA_FORWARD_TO_PROXY(setLCDDisplay(d));
     ReaderUnit::setLCDDisplay(d);
 }
 
 std::shared_ptr<LEDBuzzerDisplay> PCSCReaderUnit::getLEDBuzzerDisplay()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getLEDBuzzerDisplay();
-    }
+    LLA_FORWARD_TO_PROXY(getLEDBuzzerDisplay());
     return ReaderUnit::getLEDBuzzerDisplay();
 }
 
 void PCSCReaderUnit::setLEDBuzzerDisplay(std::shared_ptr<LEDBuzzerDisplay> lbd)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->setLEDBuzzerDisplay(lbd);
-    }
+    LLA_FORWARD_TO_PROXY(setLEDBuzzerDisplay(lbd));
     ReaderUnit::setLEDBuzzerDisplay(lbd);
 }
 
 ReaderServicePtr PCSCReaderUnit::getService(const ReaderServiceType &type)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getService(type);
-    }
+    LLA_FORWARD_TO_PROXY(getService(type));
     return ReaderUnit::getService(type);
 }
 
 void PCSCReaderUnit::beginTransaction()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->beginTransaction();
-    }
+    LLA_FORWARD_TO_PROXY(beginTransaction());
     LONG r = SCardBeginTransaction(getHandle());
     if (SCARD_S_SUCCESS != r)
     {
-        THROW_EXCEPTION_WITH_LOG(CardException, "Failed SCardBeginTransaction error: " +
-                                                    std::to_string(r));
+        THROW_EXCEPTION_WITH_LOG(CardException, "Failed SCardBeginTransaction error: " + std::to_string(r));
     }
 }
 
 void PCSCReaderUnit::endTransaction(DWORD dwDisposition)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->endTransaction(dwDisposition);
-    }
+    LLA_FORWARD_TO_PROXY(endTransaction(dwDisposition));
     LONG r = SCardEndTransaction(getHandle(), dwDisposition);
     if (SCARD_S_SUCCESS != r)
     {
-        THROW_EXCEPTION_WITH_LOG(CardException, "Failed SCardEndTransaction error: " +
-                                                    std::to_string(r));
+        THROW_EXCEPTION_WITH_LOG(CardException, "Failed SCardEndTransaction error: " + std::to_string(r));
     }
 }
 
 unsigned long PCSCReaderUnit::getActiveProtocol() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getActiveProtocol();
-    }
+    LLA_FORWARD_TO_PROXY(getActiveProtocol());
     if (connection_)
         return connection_->active_protocol_;
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "No active connection.");
@@ -1211,10 +1160,7 @@ unsigned long PCSCReaderUnit::getActiveProtocol() const
 
 PCSCShareMode PCSCReaderUnit::getShareMode() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getShareMode();
-    }
+    LLA_FORWARD_TO_PROXY(getShareMode());
     if (connection_)
         return connection_->share_mode_;
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "No active connection.");
@@ -1222,16 +1168,14 @@ PCSCShareMode PCSCReaderUnit::getShareMode() const
 
 std::shared_ptr<SAMChip> PCSCReaderUnit::getSAMChip()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getSAMChip();
-    }
+    LLA_FORWARD_TO_PROXY(getSAMChip());
 
     return ISO7816ReaderUnit::getSAMChip();
 }
 
 void PCSCReaderUnit::setSAMChip(std::shared_ptr<SAMChip> t)
 {
+    // Set on both units: this one gives it to a proxy created later (waitInsertion_create_proxy).
     if (d_proxyReaderUnit)
     {
         d_proxyReaderUnit->setSAMChip(t);
@@ -1242,16 +1186,14 @@ void PCSCReaderUnit::setSAMChip(std::shared_ptr<SAMChip> t)
 
 std::shared_ptr<ISO7816ReaderUnit> PCSCReaderUnit::getSAMReaderUnit()
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->getSAMReaderUnit();
-    }
+    LLA_FORWARD_TO_PROXY(getSAMReaderUnit());
 
     return ISO7816ReaderUnit::getSAMReaderUnit();
 }
 
 void PCSCReaderUnit::setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t)
 {
+    // Set on both units: this one gives it to a proxy created later (waitInsertion_create_proxy).
     if (d_proxyReaderUnit)
     {
         d_proxyReaderUnit->setSAMReaderUnit(t);
@@ -1262,10 +1204,7 @@ void PCSCReaderUnit::setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t)
 
 void PCSCReaderUnit::setup_pcsc_connection(PCSCShareMode share_mode)
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->setup_pcsc_connection(share_mode);
-    }
+    LLA_FORWARD_TO_PROXY(setup_pcsc_connection(share_mode));
     assert(connection_ == nullptr);
     if (share_mode == SC_DIRECT)
     {
@@ -1294,6 +1233,7 @@ void PCSCReaderUnit::setup_pcsc_connection(PCSCShareMode share_mode)
 
 void PCSCReaderUnit::teardown_pcsc_connection()
 {
+    // Tears down the connection of both units.
     if (d_proxyReaderUnit)
     {
         d_proxyReaderUnit->teardown_pcsc_connection();
@@ -1313,34 +1253,23 @@ void PCSCReaderUnit::configure_mifareplus_chip(
     {
         LOG(INFOS) << "The mifare plus is in security level 1.";
 
-        if (getPCSCType() == PCSC_RUT_OMNIKEY_XX27)
+        switch (getPCSCType())
         {
-            auto cmd =
-                new MifarePlusSL1Policy<MifarePlusSL1PCSCCommands, MifarePCSCCommands>();
-            commands.reset(cmd);
-            resultChecker.reset(new MifareOmnikeyXX27ResultChecker());
-        }
-        else if (
-            getPCSCType() == PCSC_RUT_OMNIKEY_XX21 ||
-            getPCSCType() == PCSC_RUT_OMNIKEY_XX21 ||
-            getPCSCType() == PCSC_RUT_OMNIKEY_XX22 || getPCSCType() == PCSC_RUT_OMNIKEY_XX23 /* TODO: check it is really the same APDU for Omnikey 5022-CL and 5023-CL */)
-        {
-            commands.reset(new MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands,
-                                                   MifareOmnikeyXX21Commands>);
-        }
-        else if (getPCSCType() == PCSC_RUT_ACS_ACR_1222L)
-        {
-            commands.reset(new MifarePlusACSACR1222L_SL1Commands());
-        }
-        else if (getPCSCType() == PCSC_RUT_SPRINGCARD)
-        {
-            auto cmd = new MifarePlusSL1Policy<MifarePlusSpringcardAES_SL1_Auth,
-                                               MifareSpringCardCommands>();
-            commands.reset(cmd);
-        }
-        else
-        {
-            commands.reset(new MifarePlusSL1PCSCCommands());
+        case PCSC_RUT_OMNIKEY_XX27:
+            commands      = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1PCSCCommands, MifarePCSCCommands>>();
+            resultChecker = std::make_shared<MifareOmnikeyXX27ResultChecker>();
+            break;
+        case PCSC_RUT_OMNIKEY_XX21:
+        case PCSC_RUT_OMNIKEY_LAN_XX21:
+        case PCSC_RUT_OMNIKEY_XX22:
+        case PCSC_RUT_OMNIKEY_XX23: // TODO: check it is really the same APDU for Omnikey 5022-CL and 5023-CL
+            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands, MifareOmnikeyXX21Commands>>();
+            break;
+        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusACSACR1222L_SL1Commands>(); break;
+        case PCSC_RUT_SPRINGCARD:
+            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSpringcardAES_SL1_Auth, MifareSpringCardCommands>>();
+            break;
+        default: commands = std::make_shared<MifarePlusSL1PCSCCommands>(); break;
         }
 
         return;
@@ -1352,17 +1281,16 @@ void PCSCReaderUnit::configure_mifareplus_chip(
     if (mfp->getSecurityLevel() == 0)
     {
         LOG(INFOS) << "The mifare plus is in security level 0.";
-        commands.reset(new MifarePlusSL0Commands());
+        commands = std::make_shared<MifarePlusSL0Commands>();
     }
     else if (mfp->getSecurityLevel() == 3)
     {
         LOG(INFOS) << "The mifare plus is in security level 3.";
-        commands.reset(new MifarePlusSL3PCSCCommands());
+        commands = std::make_shared<MifarePlusSL3PCSCCommands>();
     }
     else if (mfp->getSecurityLevel() == -1) // unknown
     {
-        commands.reset(
-            new MifarePlusSL0Commands()); // will be used to detect the security level.
+        commands = std::make_shared<MifarePlusSL0Commands>(); // will be used to detect the security level.
     }
     resultChecker = std::make_shared<MifarePlusISO7816ResultChecker>();
 }
@@ -1397,10 +1325,7 @@ void PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
 
 std::shared_ptr<ResultChecker> PCSCReaderUnit::createDefaultResultChecker() const
 {
-    if (d_proxyReaderUnit)
-    {
-        return d_proxyReaderUnit->createDefaultResultChecker();
-    }
+    LLA_FORWARD_TO_PROXY(createDefaultResultChecker());
     return ISO7816ReaderUnit::createDefaultResultChecker();
 }
 
@@ -1439,31 +1364,7 @@ PCSCReaderUnit::prepare_poll_parameters()
         // This allows to use a regex as a reader name.
         // If the provided name has a perfect match (ie is equals) to an
         // available reader, then no adjustment take place.
-
-        std::string adjusted_name;
-        auto reader_list = getReaderProvider()->getReaderList();
-        for (const auto &r : reader_list)
-        {
-            if (r->getName() == getName())
-            {
-                adjusted_name = getName();
-                break;
-            }
-            // Try to match ?
-            try
-            {
-                std::regex reg(getName());
-                if (std::regex_match(r->getName(), reg))
-                {
-                    adjusted_name = r->getName();
-                }
-            }
-            catch (const std::regex_error &)
-            {
-                // We don't care. Its completely fine for a user to specify a name
-                // that is not a valid regex.
-            }
-        }
+        const std::string adjusted_name = findMatchingReaderName(getName(), getReaderProvider()->getReaderList());
         if (!adjusted_name.empty() && adjusted_name != getName())
         {
             LOG(INFOS) << "Using adjusted reader name: " << adjusted_name
@@ -1480,8 +1381,7 @@ PCSCReaderUnit::prepare_poll_parameters()
     {
         for (size_t i = 0; i < readers_count; ++i)
         {
-            readers_names[i] = std::make_shared<std::string>(
-                getReaderProvider()->getReaderList().at(i)->getName());
+            readers_names[i] = std::make_shared<std::string>(getReaderProvider()->getReaderList().at(i)->getName());
             readers[i].dwCurrentState = SCARD_STATE_UNAWARE;
             readers[i].dwEventState   = SCARD_STATE_UNAWARE;
             readers[i].szReader       = readers_names[i]->c_str();
@@ -1505,8 +1405,7 @@ void PCSCReaderUnit::waitInsertion_create_proxy(const std::string &reader_name)
         }
         else
         {
-            d_proxyReaderUnit->makeProxy(
-                std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
+            d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
             d_proxyReaderUnit->d_sam_chip       = d_sam_chip;
             d_proxyReaderUnit->d_sam_readerunit = d_sam_readerunit;
         }
@@ -1516,28 +1415,19 @@ void PCSCReaderUnit::waitInsertion_create_proxy(const std::string &reader_name)
         // Already a proxy from serialization maybe, just copy instance information to it.
         if (d_proxyReaderUnit)
         {
-            d_proxyReaderUnit->makeProxy(
-                std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
+            d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
         }
     }
 }
 
-bool PCSCReaderUnit::process_insertion(const std::string &cardType, unsigned int maxwait,
-                                       const ElapsedTimeCounter &elapsed)
+bool PCSCReaderUnit::process_insertion(const std::string &cardType, unsigned int maxwait, const ElapsedTimeCounter &elapsed)
 {
-    if (d_proxyReaderUnit)
-        return d_proxyReaderUnit->process_insertion(cardType, maxwait, elapsed);
+    LLA_FORWARD_TO_PROXY(process_insertion(cardType, maxwait, elapsed));
 
     d_insertedChip = createChip((d_card_type == CHIP_UNKNOWN) ? cardType : d_card_type);
-    if (d_card_type == CHIP_GENERICTAG && cardType != CHIP_UNKNOWN &&
-        cardType != CHIP_GENERICTAG)
+    if (d_card_type == CHIP_GENERICTAG && cardType != CHIP_UNKNOWN && cardType != CHIP_GENERICTAG)
     {
-        std::dynamic_pointer_cast<GenericTagChip>(d_insertedChip)
-            ->setRealChip(createChip(cardType));
-    }
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->setSingleChip(d_insertedChip);
+        std::dynamic_pointer_cast<GenericTagChip>(d_insertedChip)->setRealChip(createChip(cardType));
     }
     return true;
 }
@@ -1550,15 +1440,15 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         return c;
     }
 
-	LOG(LogLevel::INFOS) << "Adjusting chip (" << c->getCardType() << ")...";
+    LOG(LogLevel::INFOS) << "Adjusting chip (" << c->getCardType() << ")...";
 
     const auto probe = std::dynamic_pointer_cast<PCSCCardProbe>(createCardProbe());
 
     EXCEPTION_ASSERT_WITH_LOG(probe != nullptr,
         LibLogicalAccessException, "Failed to create the PC/SC card probe while adjusting the chip.");
-	
-    // DESFire adjustment. Check whether this is DESFire EV1, EV2, EV3, or DUOX,
-    // and adjust the cryptographic context.
+
+    // DESFire adjustment.
+    // Check whether this is DESFire EV1, EV2, EV3, or DUOX and adjust the cryptographic context
     if (c->getCardType() == CHIP_DESFIRE && d_card_type == CHIP_UNKNOWN)
     {
         const auto desfire_version = probe->get_desfire_version();
@@ -1619,12 +1509,10 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
             }
             else if (d_card_type == CHIP_UNKNOWN && currentCardType == "SAM_AV2")
             {
-                auto samCommands = std::dynamic_pointer_cast<
-                    SAMCommands<KeyEntryAV2Information, SETAV2>>(c->getCommands());
+                auto samCommands = std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(c->getCommands());
                 if (samCommands && samCommands->getSAMTypeFromSAM() == "SAM_AV1")
                 {
-                    LOG(LogLevel::INFOS) << "SAM on the reader is AV2 but mode AV1; "
-                                            "switching to AV1.";
+                    LOG(LogLevel::INFOS) << "SAM on the reader is AV2 but mode AV1; switching to AV1.";
                     c = createChip("SAM_AV1");
                 }
             }
@@ -1639,11 +1527,12 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         }
         catch (const LibLogicalAccessException &e)
         {
-            LOG(LogLevel::ERRORS)
-                << "Exception while getting card serial number {" << e.what() << "}";
+            LOG(LogLevel::ERRORS) << "Exception while getting card serial number {" << e.what() << "}";
             c->setChipIdentifier(ByteVector());
         }
     }
     return c;
 }
 }
+
+#undef LLA_FORWARD_TO_PROXY

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -47,38 +48,17 @@ const char *const kChipInfoEntry    = "getChipInfoAt";
 const char *const kReaderInfoEntry  = "getReaderInfoAt";
 
 /**
- * \brief Resolves a plugin symbol to a typed function pointer.
+ * \brief Returns a symbol address, or nullptr if the library doesn't export it.
  *
- * Missing symbols are logged and reported as nullptr.
- *
- * Unexpected dynamic loader exceptions are deliberately not swallowed.
- *
- * \param library Library in which to search.
- * \param symbolName Name of the exported symbol.
- * \return The resolved function pointer, or nullptr if unavailable.
+ * hasSymbol() is checked first: on Windows, getSymbol() throws and logs an error for a missing symbol,
+ * while plugins are routinely probed for optional entry points.
  */
-template <typename FunctionPointer>
-FunctionPointer resolveFunction(const std::shared_ptr<IDynLibrary> &library, const std::string &symbolName)
+void *findSymbol(const std::shared_ptr<IDynLibrary> &library, const char *symbolName)
 {
-    if (!library)
+    if (!library || !library->hasSymbol(symbolName))
         return nullptr;
 
-    if (!library->hasSymbol(symbolName.c_str()))
-    {
-        LOG(LogLevel::PLUGINS) << "Plugin '" << library->getName() << "' doesn't provide symbol '" << symbolName << "'";
-        return nullptr;
-    }
-
-    void *symbol = library->getSymbol(symbolName.c_str());
-
-    if (symbol == nullptr)
-    {
-        LOG(LogLevel::PLUGINS) << "Plugin '" << library->getName()  << "' returned a null address for symbol '"
-                               << symbolName << "'";
-        return nullptr;
-    }
-
-    return toFunctionPointer<FunctionPointer>(symbol);
+    return library->getSymbol(symbolName);
 }
 
 /**
@@ -110,7 +90,7 @@ std::shared_ptr<T> retainLibrary(const std::shared_ptr<T> &object, const std::sh
         }
     };
 
-    std::shared_ptr<PluginObjectOwner> owner = std::make_shared<PluginObjectOwner>(object, library);
+    auto owner = std::make_shared<PluginObjectOwner>(object, library);
 
     return std::shared_ptr<T>(owner, object.get());
 }
@@ -139,6 +119,184 @@ void invokePlugin(const std::string &libraryName, const std::string &symbolName,
                                << "': unknown exception";
         throw;
     }
+}
+
+/**
+ * \brief Creates an object through a resolved plugin factory of type `void factory(std::shared_ptr<T> *)`.
+ *
+ * \return The object, kept with its plugin library loaded, or an empty pointer.
+ */
+template <typename T, typename Factory>
+std::shared_ptr<T> createFromFactory(const std::shared_ptr<IDynLibrary> &library, void *symbol,
+                                     const std::string &symbolName, const char *objectKind,
+                                     const std::string &objectName)
+{
+    std::shared_ptr<T> result;
+
+    if (!library || symbol == nullptr)
+        return result;
+
+    auto factory = toFunctionPointer<Factory>(symbol);
+
+    invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
+
+    if (!result)
+        LOG(LogLevel::PLUGINS) << objectKind << " '" << objectName << "' returned no instance";
+
+    return retainLibrary(result, library);
+}
+
+const char *libraryTypeName(LibraryManager::LibraryType libraryType)
+{
+    switch (libraryType)
+    {
+    case LibraryManager::READERS_TYPE: return "readers";
+    case LibraryManager::CARDS_TYPE: return "cards";
+    case LibraryManager::UNIFIED_TYPE: return "unified";
+    }
+    return "unknown";
+}
+
+/**
+ * \brief A library exporting a symbol, with the symbol address.
+ *
+ * Non-owning: libraries are owned by LibraryManager (libLoaded_ / retiredLibraries_) exactly as before,
+ * so this cache never changes when a plugin library is unloaded.
+ */
+struct CachedSymbol
+{
+    std::string filename;
+    std::weak_ptr<IDynLibrary> library;
+    void *symbol = nullptr;
+};
+
+/**
+ * \brief Plugin registry details and lookup caches.
+ *
+ * Kept in this file (not as LibraryManager members) so that the public header doesn't change.
+ * There is a single LibraryManager instance: this state is its companion.
+ * Every access happens while holding LibraryManager::mutex_.
+ */
+struct RegistryState
+{
+    /**
+     * \brief Plugin category of each active library, indexed by filename.
+     *
+     * Computed once at registration from the filename suffix, instead of on every symbol lookup.
+     */
+    std::map<std::string, LibraryManager::LibraryType, std::less<>> libraryTypes;
+
+    /**
+     * \brief Every library successfully loaded, indexed by full path (non-owning).
+     *
+     * A rescan reuses an already loaded library instead of loading the same file again.
+     * Loaded libraries are never released before process exit (active or retired), so these stay valid.
+     */
+    std::map<std::string, std::weak_ptr<IDynLibrary>, std::less<>> loadedByPath;
+
+    /**
+     * \brief Symbol lookups by (library type, symbol name), including "not found" results.
+     *
+     * Plugins can't change their exports once loaded: results stay valid until the next scan.
+     */
+    std::map<std::pair<int, std::string>, CachedSymbol> symbolCache;
+
+    /**
+     * \brief Every active library exporting a symbol (any type, registry order), by symbol name.
+     */
+    std::map<std::string, std::vector<CachedSymbol>, std::less<>> providersCache;
+
+    /**
+     * \brief Bound for each cache: lookups of arbitrary names (e.g. user input) must not grow memory forever.
+     */
+    static const size_t kMaxCacheEntries = 4096;
+
+    void clearCaches()
+    {
+        symbolCache.clear();
+        providersCache.clear();
+    }
+};
+
+/**
+ * \brief The registry state, created on first use and intentionally never destroyed.
+ *
+ * It owns no library (only weak pointers and names): never destroying it can't change when plugins are unloaded,
+ * and it removes any dependency on static initialization or destruction order across translation units.
+ */
+RegistryState &registryState()
+{
+    static RegistryState *const state = new RegistryState(); // NOSONAR - intentionally never destroyed, see above
+    return *state;
+}
+
+/**
+ * \brief A resolved provider: an active library exporting a symbol.
+ */
+struct Provider
+{
+    std::string filename;
+    std::shared_ptr<IDynLibrary> library;
+    void *symbol;
+};
+
+/**
+ * \brief Returns every active library exporting the symbol, in registry order (any library type).
+ *
+ * Returned by value: the caller may invoke plugin code, which may trigger a rescan and clear the caches.
+ *
+ * Must be called while holding LibraryManager::mutex_.
+ */
+std::vector<Provider> librariesProviding(const std::map<std::string, std::shared_ptr<IDynLibrary>> &libraries,
+                                         const std::string &symbolName)
+{
+    std::vector<Provider> providers;
+
+    const auto cached = registryState().providersCache.find(symbolName);
+    if (cached != registryState().providersCache.end())
+    {
+        bool valid = true;
+        for (const auto &entry : cached->second)
+        {
+            std::shared_ptr<IDynLibrary> library = entry.library.lock();
+            if (!library)
+            {
+                valid = false;
+                break;
+            }
+            providers.push_back(Provider{entry.filename, library, entry.symbol});
+        }
+
+        if (valid)
+            return providers;
+
+        providers.clear();
+    }
+
+    std::vector<CachedSymbol> toCache;
+
+    for (const auto &entry : libraries)
+    {
+        const std::shared_ptr<IDynLibrary> &library = entry.second;
+
+        void *symbol = findSymbol(library, symbolName.c_str());
+        if (symbol == nullptr)
+            continue;
+
+        providers.push_back(Provider{entry.first, library, symbol});
+
+        CachedSymbol cachedSymbol;
+        cachedSymbol.filename = entry.first;
+        cachedSymbol.library  = library;
+        cachedSymbol.symbol   = symbol;
+        toCache.push_back(cachedSymbol);
+    }
+
+    if (registryState().providersCache.size() >= RegistryState::kMaxCacheEntries)
+        registryState().providersCache.clear();
+    registryState().providersCache[symbolName] = toCache;
+
+    return providers;
 }
 
 } // namespace
@@ -190,23 +348,48 @@ LibraryManager::findLibraryForSymbol(const std::string &fctname, LibraryType lib
     if (libLoaded_.empty())
         scanPlugins();
 
-    const std::string suffix = enumType[libraryType] + EXTENSION_LIB;
+    const std::pair<int, std::string> key(static_cast<int>(libraryType), fctname);
+
+    const auto cached = registryState().symbolCache.find(key);
+    if (cached != registryState().symbolCache.end())
+    {
+        if (cached->second.symbol == nullptr)
+            return std::shared_ptr<IDynLibrary>(); // Cached "not found".
+
+        std::shared_ptr<IDynLibrary> library = cached->second.library.lock();
+        if (library)
+        {
+            *symbol = cached->second.symbol;
+            return library;
+        }
+        // Library no longer alive: not expected, recompute below.
+    }
+
+    CachedSymbol found;
+    std::shared_ptr<IDynLibrary> foundLibrary;
 
     for (const auto &entry : libLoaded_)
     {
         const std::shared_ptr<IDynLibrary> &library = entry.second;
 
-        if (!library || !hasEnding(entry.first, suffix))
+        if (!library)
+            continue;
+
+        const auto type = registryState().libraryTypes.find(entry.first);
+        if (type == registryState().libraryTypes.end() || type->second != libraryType)
             continue;
 
         try
         {
-            void *foundSymbol = library->getSymbol(fctname.c_str());
+            void *foundSymbol = findSymbol(library, fctname.c_str());
 
             if (foundSymbol != nullptr)
             {
-                *symbol = foundSymbol;
-                return library;
+                found.filename = entry.first;
+                found.library  = library;
+                found.symbol   = foundSymbol;
+                foundLibrary   = library;
+                break;
             }
         }
         catch (const std::exception &e)
@@ -219,7 +402,12 @@ LibraryManager::findLibraryForSymbol(const std::string &fctname, LibraryType lib
         }
     }
 
-    return std::shared_ptr<IDynLibrary>();
+    if (registryState().symbolCache.size() >= RegistryState::kMaxCacheEntries)
+        registryState().symbolCache.clear();
+    registryState().symbolCache[key] = found;
+
+    *symbol = found.symbol;
+    return foundLibrary;
 }
 
 void *LibraryManager::getFctFromName(const std::string &fctname, LibraryType libraryType)
@@ -243,24 +431,12 @@ void *LibraryManager::getFctFromName(const std::string &fctname, LibraryType lib
 std::shared_ptr<ReaderProvider> LibraryManager::getReaderProvider(const std::string &readertype)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::shared_ptr<ReaderProvider> result;
     const std::string symbolName = "get" + readertype + "Reader";
 
     void *symbol = nullptr;
-
     std::shared_ptr<IDynLibrary> library = findLibraryForSymbol(symbolName, READERS_TYPE, &symbol);
 
-    if (!library || symbol == nullptr)
-        return result;
-
-    getprovider factory = toFunctionPointer<getprovider>(symbol);
-
-    invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
-
-    if (!result)
-        LOG(LogLevel::PLUGINS) << "Reader provider '" << readertype << "' returned no instance";
-
-    return retainLibrary(result, library);
+    return createFromFactory<ReaderProvider, getprovider>(library, symbol, symbolName, "Reader provider", readertype);
 }
 
 // ----------------------------------------
@@ -270,24 +446,12 @@ std::shared_ptr<ReaderProvider> LibraryManager::getReaderProvider(const std::str
 std::shared_ptr<Chip> LibraryManager::getCard(const std::string &cardtype)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::shared_ptr<Chip> result;
     const std::string symbolName = "get" + cardtype + "Chip";
 
     void *symbol = nullptr;
-
     std::shared_ptr<IDynLibrary> library = findLibraryForSymbol(symbolName, CARDS_TYPE, &symbol);
 
-    if (!library || symbol == nullptr)
-        return result;
-
-    getcard factory = toFunctionPointer<getcard>(symbol);
-
-    invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
-
-    if (!result)
-        LOG(LogLevel::PLUGINS) << "Chip '" << cardtype << "' returned no instance";
-
-    return retainLibrary(result, library);
+    return createFromFactory<Chip, getcard>(library, symbol, symbolName, "Chip", cardtype);
 }
 
 // ----------------------------------------
@@ -297,24 +461,13 @@ std::shared_ptr<Chip> LibraryManager::getCard(const std::string &cardtype)
 std::shared_ptr<KeyDiversification> LibraryManager::getKeyDiversification(const std::string &keydivtype)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::shared_ptr<KeyDiversification> result;
     const std::string symbolName = "get" + keydivtype + "Diversification";
 
     void *symbol = nullptr;
-
     std::shared_ptr<IDynLibrary> library = findLibraryForSymbol(symbolName, CARDS_TYPE, &symbol);
 
-    if (!library || symbol == nullptr)
-        return result;
-
-    getdiversification factory = toFunctionPointer<getdiversification>(symbol);
-
-    invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
-
-    if (!result)
-        LOG(LogLevel::PLUGINS) << "Key diversification '" << keydivtype << "' returned no instance";
-
-    return retainLibrary(result, library);
+    return createFromFactory<KeyDiversification, getdiversification>(library, symbol, symbolName,
+                                                                     "Key diversification", keydivtype);
 }
 
 // ----------------------------------------
@@ -324,28 +477,19 @@ std::shared_ptr<KeyDiversification> LibraryManager::getKeyDiversification(const 
 std::shared_ptr<Commands> LibraryManager::getCommands(const std::string &extendedtype)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::shared_ptr<Commands> result;
     const std::string symbolName = "get" + extendedtype + "Commands";
 
     LOG(LogLevel::INFOS) << "Trying to find commands : " << extendedtype;
 
     void *symbol = nullptr;
-
     std::shared_ptr<IDynLibrary> library = findLibraryForSymbol(symbolName, READERS_TYPE, &symbol);
 
     if (!library || symbol == nullptr)
-        return result;
+        return std::shared_ptr<Commands>();
 
     LOG(LogLevel::INFOS) << "Found command " << extendedtype;
 
-    getcommands factory = toFunctionPointer<getcommands>(symbol);
-
-    invokePlugin(library->getName(), symbolName, [&factory, &result]() { factory(&result); });
-
-    if (!result)
-        LOG(LogLevel::PLUGINS) << "Commands '" << extendedtype << "' returned no instance";
-
-    return retainLibrary(result, library);
+    return createFromFactory<Commands, getcommands>(library, symbol, symbolName, "Commands", extendedtype);
 }
 
 // ----------------------------------------
@@ -412,45 +556,31 @@ std::vector<std::string> LibraryManager::getAvailablePlugins(LibraryType library
     }
     else
     {
-        LOG(LogLevel::PLUGINS) << "getAvailablePlugins : unsupported library type " << static_cast<int>(libraryType);
+        LOG(LogLevel::PLUGINS) << "getAvailablePlugins : unsupported library type " << libraryTypeName(libraryType);
         return plugins;
     }
 
     if (libLoaded_.empty())
         scanPlugins();
 
-    for (const auto &entry : libLoaded_)
+    for (const auto &provider : librariesProviding(libLoaded_, symbolName))
     {
-        const std::shared_ptr<IDynLibrary> &library = entry.second;
-
-        if (!library)
-            continue;
-
         try
         {
-            void *symbol = library->getSymbol(symbolName);
-
-            if (symbol == nullptr)
-                continue;
-
-            auto objectInfo = toFunctionPointer<getobjectinfoat>(symbol);
-
-            if (objectInfo != nullptr)
-                getAvailablePlugins(plugins, objectInfo);
+            getAvailablePlugins(plugins, toFunctionPointer<getobjectinfoat>(provider.symbol));
         }
         catch (const std::exception &e)
         {
-            LOG(LogLevel::PLUGINS_ERROR) << "Failed to enumerate plugins in " << entry.first << ": " << e.what();
+            LOG(LogLevel::PLUGINS_ERROR) << "Failed to enumerate plugins in " << provider.filename << ": " << e.what();
         }
         catch (...)
         {
-            LOG(LogLevel::PLUGINS_ERROR)
-                << "Unknown error enumerating plugins in " << entry.first;
+            LOG(LogLevel::PLUGINS_ERROR) << "Unknown error enumerating plugins in " << provider.filename;
         }
     }
 
     LOG(LogLevel::PLUGINS) << "Found " << plugins.size() << " available plugin(s) for type "
-                           << static_cast<int>(libraryType);
+                           << libraryTypeName(libraryType);
 
     return plugins;
 }
@@ -515,26 +645,19 @@ std::shared_ptr<ReaderUnit> LibraryManager::getReader(const std::string &readerN
     if (libLoaded_.empty())
         scanPlugins();
 
-    for (const auto &entry : libLoaded_)
+    // Exported by plugins as: void getReaderUnit(const std::string &, std::shared_ptr<ReaderUnit> &)
+    using ReaderFactory = void (*)(const std::string &, std::shared_ptr<ReaderUnit> &);
+
+    for (const auto &provider : librariesProviding(libLoaded_, "getReaderUnit"))
     {
-        const std::shared_ptr<IDynLibrary> &library = entry.second;
+        auto factory = toFunctionPointer<ReaderFactory>(provider.symbol);
 
-        if (!library)
-            continue;
-
-        using ReaderFactory = int (*)(const std::string &, std::shared_ptr<ReaderUnit> &);
-
-        ReaderFactory factory = resolveFunction<ReaderFactory>(library, "getReaderUnit");
-
-        if (!factory)
-            continue;
-
-        invokePlugin(entry.first, "getReaderUnit", [&factory, &readerName, &result]() { factory(readerName, result); });
+        invokePlugin(provider.filename, "getReaderUnit", [&factory, &readerName, &result]() { factory(readerName, result); });
 
         if (result)
         {
-            LOG(LogLevel::INFOS) << "Reader '" << readerName << "' resolved by " << entry.first;
-            return retainLibrary(result, library);
+            LOG(LogLevel::INFOS) << "Reader '" << readerName << "' resolved by " << provider.filename;
+            return retainLibrary(result, provider.library);
         }
     }
 
@@ -551,12 +674,18 @@ void LibraryManager::scanPlugins()
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
+    // The registry may change: cached lookups must be recomputed.
+    registryState().clearCaches();
+
     const Settings *setting = Settings::getInstance();
 
     LOG(LogLevel::PLUGINS) << "Will scan " << setting->PluginFolders.size() << " folders.";
 
     for (const auto &folder : setting->PluginFolders)
         scanPluginFolder(folder);
+
+    // A plugin calling back into LibraryManager while being loaded may have cached lookups made on a partial registry.
+    registryState().clearCaches();
 }
 
 void LibraryManager::scanPluginFolder(const std::string &folder)
@@ -640,11 +769,26 @@ bool LibraryManager::isPluginCandidate(const boost::filesystem::path &file, cons
 void LibraryManager::loadPlugin(const boost::filesystem::path &file,
                                 const std::string &filename)
 {
+    const std::string path = file.string();
+
+    // Same file already loaded by a previous scan: reuse it instead of loading it again.
+    const auto alreadyLoaded = registryState().loadedByPath.find(path);
+    if (alreadyLoaded != registryState().loadedByPath.end())
+    {
+        std::shared_ptr<IDynLibrary> library = alreadyLoaded->second.lock();
+        if (library)
+        {
+            registerPlugin(filename, library);
+            return;
+        }
+        registryState().loadedByPath.erase(alreadyLoaded); // Not expected: load it again below.
+    }
+
     /*
      * Load and validate before modifying the active registry.
      * Failing mustn't remove a previously loaded working library.
      */
-    std::shared_ptr<IDynLibrary> library(newDynLibrary(file.string()));
+    std::shared_ptr<IDynLibrary> library(newDynLibrary(path));
 
     if (!library)
     {
@@ -653,12 +797,13 @@ void LibraryManager::loadPlugin(const boost::filesystem::path &file,
     }
 
     // A valid plugin must expose its libraryname entry point before it can be registered.
-    if (library->getSymbol(kLibraryNameEntry) == nullptr)
+    if (findSymbol(library, kLibraryNameEntry) == nullptr)
     {
         LOG(LogLevel::PLUGINS) << "Cannot find library entry point in " << filename << ". Skipped.";
         return;
     }
 
+    registryState().loadedByPath[path] = library;
     registerPlugin(filename, library);
 
     LOG(LogLevel::PLUGINS) << "Library " << filename << " loaded.";
@@ -670,20 +815,36 @@ void LibraryManager::registerPlugin(const std::string &filename, const std::shar
      * Preserve original filename based replacement behavior.
      * Last successfully loaded library with same filename becomes the active library.
      */
+    LibraryType type = READERS_TYPE;
+    if (hasEnding(filename, enumType[CARDS_TYPE] + EXTENSION_LIB))
+        type = CARDS_TYPE;
+    else if (hasEnding(filename, enumType[UNIFIED_TYPE] + EXTENSION_LIB))
+        type = UNIFIED_TYPE;
+    else if (!hasEnding(filename, enumType[READERS_TYPE] + EXTENSION_LIB))
+        return; // Not reachable: isPluginCandidate() already checked the filename.
+
     auto existing = libLoaded_.find(filename);
 
     if (existing == libLoaded_.end())
     {
         libLoaded_.emplace(filename, library);
+        registryState().libraryTypes[filename] = type;
         return;
     }
 
+    // Rescan of the same file: nothing to replace.
+    if (existing->second == library)
+        return;
+
     LOG(LogLevel::PLUGINS) << "Replacing previously loaded library " << filename;
 
-    if (existing->second)
+    // Keep the replaced library loaded: getFctFromName() may have handed out raw pointers into it.
+    if (existing->second &&
+        std::find(retiredLibraries_.begin(), retiredLibraries_.end(), existing->second) == retiredLibraries_.end())
         retiredLibraries_.push_back(existing->second);
 
-    existing->second = library;
+    existing->second                     = library;
+    registryState().libraryTypes[filename] = type;
 }
 
 // ----------------------------------------
@@ -698,24 +859,17 @@ std::shared_ptr<CardService> LibraryManager::getCardService(std::shared_ptr<Chip
     if (libLoaded_.empty())
         scanPlugins();
 
-    for (const auto &entry : libLoaded_)
+    // Exported by plugins as: void getCardService(std::shared_ptr<Chip>, std::shared_ptr<CardService> &, CardServiceType)
+    using CardServiceFactory = void (*)(std::shared_ptr<Chip>, std::shared_ptr<CardService> &, CardServiceType);
+
+    for (const auto &provider : librariesProviding(libLoaded_, "getCardService"))
     {
-        const std::shared_ptr<IDynLibrary> &library = entry.second;
+        auto factory = toFunctionPointer<CardServiceFactory>(provider.symbol);
 
-        if (!library)
-            continue;
-
-        using CardServiceFactory = int (*)(std::shared_ptr<Chip>, std::shared_ptr<CardService> &, CardServiceType);
-
-        CardServiceFactory factory = resolveFunction<CardServiceFactory>(library, "getCardService");
-
-        if (!factory)
-            continue;
-
-        invokePlugin(entry.first, "getCardService", [&factory, &chip, &result, type]() { factory(chip, result, type); });
+        invokePlugin(provider.filename, "getCardService", [&factory, &chip, &result, type]() { factory(chip, result, type); });
 
         if (result)
-            return retainLibrary(result, library);
+            return retainLibrary(result, provider.library);
     }
 
     LOG(LogLevel::PLUGINS) << "No card service available for the requested chip";
@@ -735,25 +889,18 @@ ReaderServicePtr LibraryManager::getReaderService(ReaderUnitPtr reader, ReaderSe
     if (libLoaded_.empty())
         scanPlugins();
 
-    for (const auto &entry : libLoaded_)
+    // Exported by plugins as: void getReaderService(ReaderUnitPtr, ReaderServicePtr &, ReaderServiceType)
+    using ReaderServiceFactory = void (*)(ReaderUnitPtr, ReaderServicePtr &, ReaderServiceType);
+
+    for (const auto &provider : librariesProviding(libLoaded_, "getReaderService"))
     {
-        const std::shared_ptr<IDynLibrary> &library = entry.second;
+        auto factory = toFunctionPointer<ReaderServiceFactory>(provider.symbol);
 
-        if (!library)
-            continue;
-
-        using ReaderServiceFactory = int (*)(ReaderUnitPtr, ReaderServicePtr &, ReaderServiceType);
-
-        ReaderServiceFactory factory = resolveFunction<ReaderServiceFactory>(library, "getReaderService");
-
-        if (!factory)
-            continue;
-
-        invokePlugin(entry.first, "getReaderService", [&factory, &reader, &result, type]()
+        invokePlugin(provider.filename, "getReaderService", [&factory, &reader, &result, type]()
                      { factory(reader, result, type); });
 
         if (result)
-            return retainLibrary(result, library);
+            return retainLibrary(result, provider.library);
     }
 
     LOG(LogLevel::PLUGINS) << "No reader service available for the requested reader";
@@ -782,26 +929,18 @@ std::shared_ptr<IAESCryptoService> LibraryManager::getPKCSAESCrypto(
             LOG(LogLevel::PLUGINS) << "Failed to set environment variable " << prop.first;
     }
 
-    for (const auto &entry : libLoaded_)
+    using PKCSAESCryptoFactory = void (*)(IAESCryptoServicePtr &, const std::string &);
+
+    for (const auto &provider : librariesProviding(libLoaded_, "getPKCSAESCrypto"))
     {
-        const std::shared_ptr<IDynLibrary> &library = entry.second;
+        auto factory = toFunctionPointer<PKCSAESCryptoFactory>(provider.symbol);
 
-        if (!library)
-            continue;
-
-        using PKCSAESCryptoFactory = void (*)(IAESCryptoServicePtr &, const std::string &);
-
-        PKCSAESCryptoFactory factory = resolveFunction<PKCSAESCryptoFactory>(library, "getPKCSAESCrypto");
-
-        if (!factory)
-            continue;
-
-        invokePlugin(entry.first, "getPKCSAESCrypto", [&factory, &pkcs_crypto, &pkcs_library_shared_object_path]()
+        invokePlugin(provider.filename, "getPKCSAESCrypto", [&factory, &pkcs_crypto, &pkcs_library_shared_object_path]()
                      { factory(pkcs_crypto, pkcs_library_shared_object_path); });
 
         if (pkcs_crypto)
         {
-            cryptoLibrary = library;
+            cryptoLibrary = provider.library;
             break;
         }
     }

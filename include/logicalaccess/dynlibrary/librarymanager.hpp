@@ -17,9 +17,25 @@ namespace logicalaccess
 
 class AccessControlCardService;
 
+/**
+ * \brief Loads LLA plugins and creates the objects they provide.
+ *
+ * Plugins are the shared libraries found in Settings::PluginFolders whose filename ends with
+ * "readers", "cards" or "unified" followed by the platform library extension. They are scanned on first use.
+ *
+ * Thread safety: every call is serialized by one internal lock, plugin code included.
+ *
+ * Lifetime : an object created by a plugin keeps its plugin library loaded for as long as the object is alive.
+ *
+ * Lookup functions return an empty pointer when no plugin provides the requested object.
+ * Exceptions raised by plugin code are logged and propagated unchanged.
+ */
 class LLA_CORE_API LibraryManager
 {
   public:
+    /**
+     * \brief Plugin category, deduced from the plugin filename suffix.
+     */
     enum LibraryType
     {
         READERS_TYPE = 0,
@@ -37,6 +53,7 @@ class LLA_CORE_API LibraryManager
      * \brief Finds a loaded library providing the requested symbol.
      *
      * The returned shared pointer keeps the library alive while the caller uses its symbol.
+     * Results, including "not found", are cached until the next scanPlugins().
      *
      * Must be called while holding mutex_.
      *
@@ -48,6 +65,9 @@ class LLA_CORE_API LibraryManager
     std::shared_ptr<IDynLibrary> findLibraryForSymbol(const std::string &fctname, LibraryType libraryType, void **symbol);
 
   public:
+    /**
+     * \brief Returns the process-wide instance.
+     */
     static LibraryManager *getInstance();
 
     /**
@@ -55,9 +75,18 @@ class LLA_CORE_API LibraryManager
      *
      * The returned pointer remains valid while its library remains loaded.
      * Replaced libs are retained until LibraryManager destruction because legacy API doesn't expose an ownership handle
+     *
+     * \param fctname Exported symbol name.
+     * \param libraryType Plugin category to search.
+     * \return The symbol address, or nullptr if no plugin of that category exports it.
      */
     void *getFctFromName(const std::string &fctname, LibraryType libraryType);
 
+    /**
+     * \brief Creates a reader provider through the readers plugin exporting "get<readertype>Reader".
+     *
+     * \return The reader provider, or an empty pointer if no plugin provides it.
+     */
     std::shared_ptr<ReaderProvider> getReaderProvider(const std::string &readertype);
 
     /**
@@ -67,8 +96,18 @@ class LLA_CORE_API LibraryManager
      */
     std::shared_ptr<ReaderUnit> getReader(const std::string &readerName);
 
+    /**
+     * \brief Creates a chip through the cards plugin exporting "get<cardtype>Chip".
+     *
+     * \return A new chip, or an empty pointer if no plugin provides this card type.
+     */
     std::shared_ptr<Chip> getCard(const std::string &cardtype);
 
+    /**
+     * \brief Creates commands through the readers plugin exporting "get<extendedtype>Commands".
+     *
+     * \return New commands, or an empty pointer if no plugin provides them.
+     */
     std::shared_ptr<Commands> getCommands(const std::string &extendedtype);
 
     /**
@@ -76,14 +115,28 @@ class LLA_CORE_API LibraryManager
      *
      * The PKCS library path is passed to the plugin implementation.
      *
-     * Environment properties are temporarily configured during plugin initialization.
+     * Environment properties are set as process environment variables before the plugin is called.
+     * They stay set for the rest of the process lifetime (they are not restored afterwards).
      * Existing environment variables are not overwritten.
+     *
+     * \throw LibLogicalAccessException if no plugin provides a PKCS AES crypto service.
      */
     std::shared_ptr<IAESCryptoService> getPKCSAESCrypto(const std::string &pkcs_library_shared_object_path,
                                                         const std::unordered_map<std::string, std::string> &pkcs_properties);
 
+    /**
+     * \brief Creates a data transport (built in, not plugin based).
+     *
+     * \param transporttype One of getAvailableDataTransports().
+     * \return A new data transport, or an empty pointer for an unknown type.
+     */
     static std::shared_ptr<DataTransport> getDataTransport(const std::string &transporttype);
 
+    /**
+     * \brief Creates a key diversification through the cards plugin exporting "get<keydivtype>Diversification".
+     *
+     * \return A new key diversification, or an empty pointer if no plugin provides it.
+     */
     std::shared_ptr<KeyDiversification> getKeyDiversification(const std::string &keydivtype);
 
     /**
@@ -94,6 +147,8 @@ class LLA_CORE_API LibraryManager
      *
      * Use case: Fetch an UIDChanger service from the LLA-NFC plugin for a
      * Mifare Classic card.
+     *
+     * \return The first service a plugin provides, or an empty pointer.
      */
     std::shared_ptr<CardService> getCardService(std::shared_ptr<Chip> chip, CardServiceType type);
 
@@ -103,19 +158,32 @@ class LLA_CORE_API LibraryManager
      * Similarly to getCardService(), this call gives LLA plugins a
      * chance to provide an implementation for a reader/service-type
      * combination.
+     *
+     * \return The first service a plugin provides, or an empty pointer.
      */
     ReaderServicePtr getReaderService(ReaderUnitPtr reader, ReaderServiceType type);
 
+    /**
+     * \brief Lists the card types provided by the loaded cards plugins (names accepted by getCard()).
+     */
     std::vector<std::string> getAvailableCards();
 
+    /**
+     * \brief Lists the reader types provided by the loaded readers plugins (names accepted by getReaderProvider()).
+     */
     std::vector<std::string> getAvailableReaders();
 
+    /**
+     * \brief Lists the built-in data transport types (names accepted by getDataTransport()).
+     */
     static std::vector<std::string> getAvailableDataTransports();
 
     /**
      * \brief Scans configured plugin folders and loads matching libraries.
      *
      * When two valid libraries have the same filename, last successfully loaded library replaces the previous active entry.
+     * A library already loaded from the same path is reused, not loaded again.
+     * Libraries are never unloaded by a rescan: objects and function pointers obtained before stay valid.
      */
     void scanPlugins();
 
