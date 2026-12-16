@@ -1,4 +1,5 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
+#include <logicalaccess/plugins/cards/desfire/transactionresponse.hpp>
 #include <logicalaccess/plugins/cards/duox/duoxtypes.hpp>
 
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
@@ -409,12 +410,10 @@ unsigned char getTransactionMACKeyOption(const std::shared_ptr<DESFireKey> &key)
     const auto keyData = key->getData();
     const auto keySize = keyData.size();
 
+    // Also guarantees a 16 or 32 byte key
     EXCEPTION_ASSERT_WITH_LOG((keySize == 16 && key->getKeyType() == DF_KEY_AES) ||
                               (keySize == 32 && key->getKeyType() == DF_KEY_AES256),
         LibLogicalAccessException, "Transaction MAC key type and key length are inconsistent.");
-
-    EXCEPTION_ASSERT_WITH_LOG(keySize == 16 || keySize == 32,
-        LibLogicalAccessException, "DUOX Transaction MAC key must contain 16 or 32 bytes.");
 
     return keySize == 16 ? duox::tmac::KEY_OPTION_AES128 : duox::tmac::KEY_OPTION_AES256;
 }
@@ -2043,6 +2042,9 @@ ByteVector DUOXISO7816Commands::isoSelectFile(std::uint8_t p1, std::uint8_t p2, 
     EXCEPTION_ASSERT_WITH_LOG(adapter != nullptr,
         LibLogicalAccessException, "ISO7816 reader/card adapter is not initialized.");
 
+    // ISOSelectFile ends the ongoing transaction like SelectApplication, whatever its outcome
+    resetApplicationTransactionState();
+
     // Short APDU
     if (le <= 256)
     {
@@ -3140,7 +3142,8 @@ std::uint32_t DUOXISO7816Commands::decodeTransactionResultCounter(const CommitTr
         return decodeTransactionCounter(result.signature.tmc);
 
     case CommitTransactionResult::Type::NoCredential:
-        throw LibLogicalAccessException("Cannot decode the transaction counter : no transaction credential was returned.");
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "Cannot decode the transaction counter : no transaction credential was returned.");
     }
 
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Cannot decode the transaction counter : invalid credential type.");
@@ -3149,7 +3152,7 @@ std::uint32_t DUOXISO7816Commands::decodeTransactionResultCounter(const CommitTr
 bool DUOXISO7816Commands::verifyTransactionSignature(const TransactionSignatureFileData &committed,
                                                      EVP_PKEY *applicationPublicKey) const
 {
-    EXCEPTION_ASSERT_WITH_LOG(hasCommittedTransactionMACInput_,
+    EXCEPTION_ASSERT_WITH_LOG(hasCommittedTransactionMACInput(),
         LibLogicalAccessException, "Transaction Signature : no successfully committed TMI is available.");
 
     return DESFireTransactionSignatureCrypto::verifyTSV(
@@ -3159,7 +3162,14 @@ bool DUOXISO7816Commands::verifyTransactionSignature(const TransactionSignatureF
 
 void DUOXISO7816Commands::configureTransactionSignature(unsigned char transactionManagementFileNo)
 {
+    // Same TMI, different mechanism: a Transaction MAC key configured for another application must not stay usable
+    clearTransactionMACConfiguration();
     initializeTransactionMACInputTracking(transactionManagementFileNo);
+}
+
+void DUOXISO7816Commands::setTransactionMACInputExclusionFileMap(std::uint32_t exclusionFileMap)
+{
+    setTransactionInputExclusionFileMap(exclusionFileMap);
 }
 
 void DUOXISO7816Commands::validateTransactionMACConfiguration(const ByteVector &applicationTMACKey,
@@ -3250,6 +3260,8 @@ void DUOXISO7816Commands::createTransactionMACFile(const DUOXTransactionMACFileO
         data.push_back(options.transactionSignatureKeyNo);
 
     transmit_full(DFEV2_INS_CREATE_TRANSACTION_MAC_FILE, data, parameters);
+
+    onTransactionAborted(); // CreateTransactionMACFile implicitly aborts the transaction
 }
 
 ByteVector DUOXISO7816Commands::getKeyVersion(uint8_t keysetno, uint8_t keyno)
@@ -3308,63 +3320,14 @@ void DUOXISO7816Commands::proximityCheck(std::shared_ptr<DESFireKey> key,
 
 void DUOXISO7816Commands::abortTransaction()
 {
-    transmit(DF_INS_ABORT_TRANSACTION); // TODO 0x0C is incorrectly returned as an error; should be a warning
-    onTransactionAborted();
+    // 0x0C (nothing to abort) is not an error : the result checker lets it through
+    DESFireEV3ISO7816Commands::abortTransaction();
 }
 
 CommitTransactionResult DUOXISO7816Commands::commitTransaction(bool return_tmac)
 {
-    using TransactionManagement::TMC_SIZE;
-    using TransactionManagement::TMV_SIZE;
-    using TransactionManagement::TSV_SIZE;
-    using TransactionManagement::TMAC_SIZE;
-    using TransactionManagement::TSIG_SIZE;
-
-    constexpr std::uint8_t OPTION_RETURN_TMC = 0x01U;
-    constexpr std::uint8_t OPTION_NONE       = 0x00U;
-
-    ByteVector params;
-    params.push_back(return_tmac ? OPTION_RETURN_TMC : OPTION_NONE);
-
-    const auto response = transmit(DF_COMMIT_TRANSACTION, params);
-
-    checkSuccess(response, duox::status::DUOX_SUCCESS, __func__);
-
-    const auto &data = response.getData();
-
-    if (!return_tmac)
-    {
-        EXCEPTION_ASSERT_WITH_LOG(data.empty(), LibLogicalAccessException,
-            "DUOX CommitTransaction returned unexpected response data when no transaction credential was requested.");
-        onTransactionCommitted();
-        return {};
-    }
-    
-    EXCEPTION_ASSERT_WITH_LOG(data.size() == TMAC_SIZE || data.size() == TSIG_SIZE,
-        LibLogicalAccessException, "DUOX CommitTransaction returned an invalid response size : received "
-        + std::to_string(data.size()) + " bytes; expected " + std::to_string(TMAC_SIZE) + " bytes (TMC + TMV) or "
-        + std::to_string(TSIG_SIZE) + " bytes (TMC + TSV).");
-
-    CommitTransactionResult result;
-
-    if (data.size() == TMAC_SIZE)
-    {
-        result.type = CommitTransactionResult::Type::MAC;
-
-        std::copy_n(data.begin(), TMC_SIZE, result.mac.tmc.begin());
-        std::copy_n(data.begin() + TMC_SIZE, TMV_SIZE, result.mac.tmv.begin());
-    }
-    else
-    {
-        result.type = CommitTransactionResult::Type::Signature;
-
-        std::copy_n(data.begin(), TMC_SIZE, result.signature.tmc.begin());
-        std::copy_n(data.begin() + TMC_SIZE, TSV_SIZE, result.signature.tsv.begin());
-    }
-
-    onTransactionCommitted();
-
-    return result;
+    // The TransactionMAC file decides between Transaction MAC (TMC || TMV) and Transaction Signature (TMC || TSV)
+    return commitTransactionAndTrack(return_tmac, true);
 }
 
 TransactionMACFileData DUOXISO7816Commands::readTransactionMacFile(unsigned char fileno)
@@ -3475,9 +3438,8 @@ bool DUOXISO7816Commands::performAESOriginalityCheck()
 
 void DUOXISO7816Commands::selectApplication(unsigned int aid)
 {
-    // TODO Uncomment when selectApplication has been refactored. This is part of a larger refactor about TMI updating.
-    //DESFireEV3ISO7816Commands::selectApplication(aid);
-    DESFireISO7816Commands::selectApplication(aid);
+    // Resets the host transaction state (tracking is disabled until configured again for the new transaction)
+    DESFireEV3ISO7816Commands::selectApplication(aid);
 }
 
 void DUOXISO7816Commands::selectApplication(unsigned int aid1, unsigned int aid2)

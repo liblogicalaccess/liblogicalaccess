@@ -1,3 +1,4 @@
+#include <sstream>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev1iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <cassert>
@@ -23,6 +24,8 @@
 #include <limits>
 #include <algorithm>
 #include <logicalaccess/plugins/cards/desfire/transactionmacinput.hpp>
+#include <logicalaccess/plugins/cards/desfire/transactionresponse.hpp>
+#include <logicalaccess/plugins/crypto/secure_memory.hpp>
 
 using namespace logicalaccess;
 
@@ -30,22 +33,38 @@ namespace
 {
 
 /**
- * \brief Converts an unsigned transaction value to a signed 32-bit integer.
+ * \brief Checks a Credit, Debit or LimitedCredit value : coded on 4 bytes, from 0x00000000 to 0x7FFFFFFF.
  *
- * \param value Unsigned transaction value.
- * \return The value converted to std::int32_t.
- * 
- * \throws LibLogicalAccessException If the value exceeds the signed 32-bit range.
+ * Checked before anything is sent, with or without tracking : the card rejects any other value, and its rejection
+ * would abort the ongoing transaction and end the authentication.
+ *
+ * \param value Value given by the caller (unsigned for Credit / Debit, signed for LimitedCredit).
+ * \return The value as std::int32_t (TMI encoding).
+ *
+ * \throws LibLogicalAccessException If the value is outside 0x00000000 - 0x7FFFFFFF.
  */
-std::int32_t checkedTransactionValue(unsigned int value)
+std::int32_t checkedValueOperationValue(std::int64_t value)
 {
-    EXCEPTION_ASSERT_WITH_LOG(value <= static_cast<std::uint32_t>((std::numeric_limits<std::int32_t>::max)()),
-        LibLogicalAccessException, "Transaction value exceeds the signed 32-bit range.");
+    EXCEPTION_ASSERT_WITH_LOG(value >= 0 && value <= (std::numeric_limits<std::int32_t>::max)(),
+        LibLogicalAccessException, "Credit / Debit / LimitedCredit value must be between 0x00000000 and 0x7FFFFFFF.");
 
     return static_cast<std::int32_t>(value);
 }
 
-static std::uint32_t decodeU24(const unsigned char value[3])
+/**
+ * \brief Adds the "additional access rights" flag (FileOption bit 7) when requested.
+ */
+EncryptionMode withAdditionalAccessRights(EncryptionMode comSettings, bool multiAccessRights)
+{
+    constexpr int FILE_OPTION_ADDITIONAL_ACCESS_RIGHTS = 0x80;
+
+    if (!multiAccessRights)
+        return comSettings;
+
+    return static_cast<EncryptionMode>(static_cast<int>(comSettings) | FILE_OPTION_ADDITIONAL_ACCESS_RIGHTS);
+}
+
+std::uint32_t decodeU24(const unsigned char value[3])
 {
     return static_cast<std::uint32_t>(value[0]) |
            (static_cast<std::uint32_t>(value[1]) << 8U) |
@@ -136,6 +155,11 @@ DESFireEV2ISO7816Commands::DESFireEV2ISO7816Commands()
 DESFireEV2ISO7816Commands::DESFireEV2ISO7816Commands(const std::string &cmd_type)
     : DESFireEV1ISO7816Commands(cmd_type)
 {
+}
+
+DESFireEV2ISO7816Commands::~DESFireEV2ISO7816Commands()
+{
+    clearTransactionMACConfiguration();
 }
 
 void DESFireEV2ISO7816Commands::changeKeyEV2(uint8_t keysetno, uint8_t keyno,
@@ -298,6 +322,27 @@ ISO7816Response DESFireEV2ISO7816Commands::transmit(unsigned char cmd,
     command.insert(command.begin(), buf.begin(), buf.end());
     auto result = transmit_plain(cmd, command);
 
+    // 0x0C has a command specific meaning and result checker lets it through (non-error for the transaction commands).
+    // It comes without response MAC, and the card ends the EV2 authentication (next MAC protected command is rejected).
+    // Mirror it, so that the next command is not sent with a session the card no longer has.
+    constexpr unsigned char STATUS_0C = 0x0C;
+    if (result.getSW2() == STATUS_0C)
+    {
+        crypto->invalidateAuthentication();
+
+        // CommitTransaction / AbortTransaction : not an error (the caller decides)
+        if ((cmd == DF_COMMIT_TRANSACTION || cmd == DF_INS_ABORT_TRANSACTION) && result.getData().empty())
+        {
+            LOG(LogLevel::INFOS) << "No change (0x0C) : the card ended the authentication.";
+            return result;
+        }
+
+        // Any other command (ProximityCheck, ...) : 0x0C is a format error, never a success
+        onCardCommandFailed();
+        THROW_EXCEPTION_WITH_LOG(CardException, "Command format error (0x0C) : the card rejected command " +
+                                                    BufferHelper::getHex(ByteVector{cmd}) + ".");
+    }
+
     crypto->verifyMAC(true, result.getData());
 
     return ISO7816Response(
@@ -431,9 +476,9 @@ void DESFireEV2ISO7816Commands::handleWriteData(unsigned char cmd,
 
     if (result.getSW2() != 0x00)
     {
-        char msgtmp[64];
-        sprintf(msgtmp, "Unknown error: %x", result.getSW2());
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, msgtmp);
+        std::ostringstream message; // Same text as the former "Unknown error: %x"
+        message << "Unknown error: " << std::hex << static_cast<unsigned int>(result.getSW2());
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, message.str());
     }
 
     if (result.getData().size() > 0 && mode != CM_PLAIN)
@@ -548,6 +593,8 @@ void DESFireEV2ISO7816Commands::rollKeySet(uint8_t keySetNo)
 
     handleWriteData(DFEV2_INS_ROLLKEYSET, parameters, {}, CM_MAC);
 
+    onTransactionAborted(); // RollKeySet implicitly aborts the transaction
+
     crypto->duplicateKeySet(0, keySetNo);
 }
 
@@ -604,13 +651,7 @@ void DESFireEV2ISO7816Commands::createStdDataFile(unsigned char fileno,
                                                   unsigned short isoFID,
                                                   bool multiAccessRights)
 {
-    if (multiAccessRights)
-    {
-        int tmpComSettings = comSettings;
-        tmpComSettings |= 0x80; // Additional access rights
-        comSettings = static_cast<EncryptionMode>(tmpComSettings);
-    }
-    DESFireEV1ISO7816Commands::createStdDataFile(fileno, comSettings, accessRights,
+    DESFireEV1ISO7816Commands::createStdDataFile(fileno, withAdditionalAccessRights(comSettings, multiAccessRights), accessRights,
                                                  fileSize, isoFID);
 }
 
@@ -621,13 +662,7 @@ void DESFireEV2ISO7816Commands::createBackupFile(unsigned char fileno,
                                                  unsigned short isoFID,
                                                  bool multiAccessRights)
 {
-    if (multiAccessRights)
-    {
-        int tmpComSettings = comSettings;
-        tmpComSettings |= 0x80; // Additional access rights
-        comSettings = static_cast<EncryptionMode>(tmpComSettings);
-    }
-    DESFireEV1ISO7816Commands::createBackupFile(fileno, comSettings, accessRights,
+    DESFireEV1ISO7816Commands::createBackupFile(fileno, withAdditionalAccessRights(comSettings, multiAccessRights), accessRights,
                                                 fileSize, isoFID);
 }
 
@@ -636,14 +671,8 @@ void DESFireEV2ISO7816Commands::createLinearRecordFile(
     const DESFireAccessRights &accessRights, unsigned int fileSize,
     unsigned int maxNumberOfRecords, unsigned short isoFID, bool multiAccessRights)
 {
-    if (multiAccessRights)
-    {
-        int tmpComSettings = comSettings;
-        tmpComSettings |= 0x80; // Additional access rights
-        comSettings = static_cast<EncryptionMode>(tmpComSettings);
-    }
-    DESFireEV1ISO7816Commands::createLinearRecordFile(
-        fileno, comSettings, accessRights, fileSize, maxNumberOfRecords, isoFID);
+    DESFireEV1ISO7816Commands::createLinearRecordFile(fileno, withAdditionalAccessRights(comSettings, multiAccessRights),
+                                                      accessRights, fileSize, maxNumberOfRecords, isoFID);
 }
 
 void DESFireEV2ISO7816Commands::createCyclicRecordFile(
@@ -651,14 +680,8 @@ void DESFireEV2ISO7816Commands::createCyclicRecordFile(
     const DESFireAccessRights &accessRights, unsigned int fileSize,
     unsigned int maxNumberOfRecords, unsigned short isoFID, bool multiAccessRights)
 {
-    if (multiAccessRights)
-    {
-        int tmpComSettings = comSettings;
-        tmpComSettings |= 0x80; // Additional access rights
-        comSettings = static_cast<EncryptionMode>(tmpComSettings);
-    }
-    DESFireEV1ISO7816Commands::createCyclicRecordFile(
-        fileno, comSettings, accessRights, fileSize, maxNumberOfRecords, isoFID);
+    DESFireEV1ISO7816Commands::createCyclicRecordFile(fileno, withAdditionalAccessRights(comSettings, multiAccessRights),
+                                                      accessRights, fileSize, maxNumberOfRecords, isoFID);
 }
 
 void DESFireEV2ISO7816Commands::createTransactionMACFile(
@@ -686,6 +709,8 @@ void DESFireEV2ISO7816Commands::createTransactionMACFile(
     data.push_back(tmkey->getKeyVersion());  // TMKeyVer
 
     transmit_full(DFEV2_INS_CREATE_TRANSACTION_MAC_FILE, data, parameters);
+
+    onTransactionAborted(); // CreateTransactionMACFile implicitly aborts the transaction
 }
 
 void DESFireEV2ISO7816Commands::createDelegatedApplication(
@@ -1050,45 +1075,122 @@ void DESFireEV2ISO7816Commands::proximityCheck(std::shared_ptr<DESFireKey> key,
 
 void DESFireEV2ISO7816Commands::selectApplication(unsigned int aid)
 {
-    DESFireISO7816Commands::selectApplication(aid);
+    // Selection always ends the ongoing transaction (even a failed one, or a reselection of the same application)
+    try
+    {
+        DESFireISO7816Commands::selectApplication(aid);
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
 
-    resetApplicationTransactionState(); // Reset application specific transaction state
+    resetApplicationTransactionState();
 }
 
 void DESFireEV2ISO7816Commands::selectApplication(unsigned int aid1, unsigned int aid2)
 {
-    // TODO this function will be part of a larger refactor. Leave it as is for now !
+    // TODO this function will be part of a larger refactor. Leave the selection itself as is for now !
+    // Two application selection is not implemented yet: only aid1 is selected.
 
     (void)aid2; // suppress unused parameter warning
-    DESFireISO7816Commands::selectApplication(aid1); // This code is a placeholder for now
+    try
+    {
+        DESFireISO7816Commands::selectApplication(aid1); // This code is a placeholder for now
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
+
+    resetApplicationTransactionState();
+}
+
+void DESFireEV2ISO7816Commands::deleteApplication(unsigned int aid)
+{
+    try
+    {
+        DESFireISO7816Commands::deleteApplication(aid);
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
+
+    resetApplicationTransactionState();
+}
+
+void DESFireEV2ISO7816Commands::erase()
+{
+    try
+    {
+        DESFireISO7816Commands::erase();
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
+
+    resetApplicationTransactionState();
+}
+
+void DESFireEV2ISO7816Commands::deleteFile(unsigned char fileno)
+{
+    DESFireISO7816Commands::deleteFile(fileno);
+
+    // Deleting the Transaction MAC file disables transaction proofing (and aborts the transaction)
+    if (transactionMACState_ == TransactionMACState::Active && fileno == transactionManagementFileNo_)
+        resetApplicationTransactionState();
 }
 
 CommitTransactionResult DESFireEV2ISO7816Commands::commitTransaction(bool return_tmac)
 {
-    const ByteVector parameters{static_cast<std::uint8_t>(return_tmac ? 0x01 : 0x00)};
-    const auto response = transmit(DF_COMMIT_TRANSACTION, parameters);
-    const auto &data    = response.getData();
+    // EV2 / EV3 only support Transaction MAC : a TMC || TSV answer is invalid here
+    return commitTransactionAndTrack(return_tmac, false);
+}
 
-    CommitTransactionResult result;
+CommitTransactionResult DESFireEV2ISO7816Commands::commitTransactionAndTrack(bool return_tmac, bool signatureAllowed)
+{
+    constexpr std::uint8_t OPTION_NONE       = 0x00U;
+    constexpr std::uint8_t OPTION_RETURN_TMC = 0x01U;
+    constexpr std::uint8_t STATUS_OK         = 0x00U;
+    constexpr std::uint8_t STATUS_NO_CHANGES = 0x0CU;
 
-    if (!return_tmac)
+    // Nothing is sent : the transaction stays open, CommitReaderID can still be executed
+    EXCEPTION_ASSERT_WITH_LOG(!readerIDRequired_ || readerIDCommitted_, LibLogicalAccessException,
+        "CommitTransaction refused : the Transaction MAC file requires CommitReaderID before CommitTransaction.");
+
+    const ByteVector parameters{return_tmac ? OPTION_RETURN_TMC : OPTION_NONE};
+    const auto response = runTransactionCommand([this, &parameters]()
+        { return transmit(DF_COMMIT_TRANSACTION, parameters); });
+
+    if (response.getSW2() == STATUS_NO_CHANGES)
     {
-        EXCEPTION_ASSERT_WITH_LOG(data.empty(), LibLogicalAccessException,
-            "CommitTransaction returned unexpected response data when no transaction credential was requested.");
-        onTransactionCommitted();
+        // No backup file change and an empty card TMI : nothing was committed, no TMC / TMV / TSV is returned
+        LOG(LogLevel::INFOS) << "CommitTransaction : no change to commit (0x0C).";
+        onTransactionAborted();
+
+        CommitTransactionResult result;
+        result.noChanges = true;
         return result;
     }
 
-    EXCEPTION_ASSERT_WITH_LOG(data.size() == TransactionManagement::TMAC_SIZE,
-        LibLogicalAccessException, "CommitTransaction returned an invalid Transaction MAC response size.");
+    if (response.getSW2() != STATUS_OK)
+    {
+        onTransactionAborted(); // Unsuccessful command : the card aborts the transaction
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "CommitTransaction failed with status " +
+                BufferHelper::getHex(ByteVector{response.getSW1(), response.getSW2()}) + ".");
+    }
 
-    result.type = CommitTransactionResult::Type::MAC;
-
-    std::copy_n(data.begin(), TransactionManagement::TMC_SIZE, result.mac.tmc.begin());
-    std::copy_n(data.begin() + TransactionManagement::TMC_SIZE, TransactionManagement::TMV_SIZE, result.mac.tmv.begin());
+    // The card committed : the TMI belongs to this transaction even if its answer turns out to be malformed
     onTransactionCommitted();
 
-    return result;
+    return TransactionManagement::decodeCommitTransactionResponse(response.getData(), return_tmac, signatureAllowed);
 }
 
 ByteVector DESFireEV2ISO7816Commands::commitReaderID(ByteVector readerid)
@@ -1098,22 +1200,32 @@ ByteVector DESFireEV2ISO7816Commands::commitReaderID(ByteVector readerid)
     EXCEPTION_ASSERT_WITH_LOG(readerid.size() == READER_ID_SIZE,
         LibLogicalAccessException, "CommitReaderID requires exactly 16 bytes.");
 
-    EXCEPTION_ASSERT_WITH_LOG(!readerIDCommitted_, LibLogicalAccessException,
+    const bool tracking = transactionMACState_ == TransactionMACState::Active;
+
+    // Only enforced with tracking : a second CommitReaderID would be rejected by the card and abort the transaction
+    EXCEPTION_ASSERT_WITH_LOG(!tracking || !readerIDCommitted_, LibLogicalAccessException,
         "CommitReaderID has already been executed in this transaction.");
 
-    const ByteVector response = transmit(DFEV2_INS_COMMIT_READERID, readerid).getData();
+    const ByteVector response =
+        runTransactionCommand([this, &readerid]() { return transmit(DFEV2_INS_COMMIT_READERID, readerid).getData(); });
 
-    EXCEPTION_ASSERT_WITH_LOG(response.empty() || response.size() == READER_ID_SIZE,
-        LibLogicalAccessException, "CommitReaderID returned an invalid response length.");
+    // Executed by the card from here on (only needed by the tracking checks)
+    if (tracking)
+        readerIDCommitted_ = true;
 
-    if (transactionMACConfigured_ && transactionMACState_ == TransactionMACState::Active)
+    if (!response.empty() && response.size() != READER_ID_SIZE)
     {
-        DESFireTransactionMACInput update;
-        update.appendCommitReaderID(readerid, !response.empty(), response);
-        transactionMACInput_.setData(update.data());
+        onTransactionAborted(); // The host can no longer reproduce the card TMI
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "CommitReaderID returned an invalid response length.");
     }
-    
-    readerIDCommitted_ = true;
+
+    // CommitReaderID may be executed at any point before CommitTransaction : its update is appended in order
+    if (tracking)
+    {
+        appendTransactionInput([&readerid, &response](DESFireTransactionMACInput &update) {
+            update.appendCommitReaderID(readerid, !response.empty(), response);
+        });
+    }
 
     return response;
 }
@@ -1165,19 +1277,9 @@ TransactionMACFileData DESFireEV2ISO7816Commands::readTransactionMacFile(unsigne
     EXCEPTION_ASSERT_WITH_LOG(settings.fileType == TRANSACTION_MAC_FILE_TYPE,
         LibLogicalAccessException, "The selected file is not a Transaction MAC file.");
 
-    const auto mode  = getEncryptionMode(settings, true);
+    const auto mode = getEncryptionMode(settings, true);
 
-    const ByteVector data = readData(fileno, 0U, TransactionManagement::TMAC_SIZE, mode);
-
-    EXCEPTION_ASSERT_WITH_LOG(data.size() == TransactionManagement::TMAC_SIZE,
-        LibLogicalAccessException, "TransactionMAC file returned an invalid data size.");
-
-    TransactionMACFileData result{};
-
-    std::copy_n(data.begin(), TransactionManagement::TMC_SIZE, result.tmc.begin());
-    std::copy_n(data.begin() + TransactionManagement::TMC_SIZE, TransactionManagement::TMV_SIZE, result.tmv.begin());
-
-    return result;
+    return TransactionManagement::decodeTransactionMAC(readData(fileno, 0U, TransactionManagement::TMAC_SIZE, mode));
 }
 
 std::uint32_t DESFireEV2ISO7816Commands::decodeTransactionMACCounter(const CommitTransactionResult &result)
@@ -1190,10 +1292,7 @@ std::uint32_t DESFireEV2ISO7816Commands::decodeTransactionMACCounter(const Commi
 
 std::uint32_t DESFireEV2ISO7816Commands::decodeTransactionCounter(const TransactionManagement::TransactionCounter &tmc)
 {
-    return static_cast<std::uint32_t>(tmc[0]) |
-           (static_cast<std::uint32_t>(tmc[1]) << 8U) |
-           (static_cast<std::uint32_t>(tmc[2]) << 16U) |
-           (static_cast<std::uint32_t>(tmc[3]) << 24U);
+    return TransactionManagement::decodeTransactionCounter(tmc);
 }
 
 void DESFireEV2ISO7816Commands::validateTransactionMACConfiguration(const ByteVector &applicationTMACKey,
@@ -1206,24 +1305,77 @@ void DESFireEV2ISO7816Commands::validateTransactionMACConfiguration(const ByteVe
         LibLogicalAccessException, "Standard AES TMAC requires the real 7 byte UID.");
 }
 
-void DESFireEV2ISO7816Commands::resetApplicationTransactionState()
+void DESFireEV2ISO7816Commands::resetApplicationTransactionState() noexcept
 {
+    // Nothing to reset : tracking was never activated and no Transaction MAC key is held
+    // (exclusion map, ReaderID requirement, TMI buffers and ReaderID state are only set while tracking is active)
+    if (transactionMACState_ == TransactionMACState::Disabled && !transactionMACConfigured_)
+        return;
+
     // Reset Transaction MAC Input tracking
     transactionMACInput_.clear();
 
     lastCommittedTransactionMACInput_.clear();
-    hasCommittedTransactionMACInput_ = false;
 
     // Reset Transaction MAC configuration
-    transactionManagementFileNo_ = 0xFF;
-    transactionMACState_         = TransactionMACState::Disabled;
+    transactionManagementFileNo_      = 0xFF;
+    transactionMACState_              = TransactionMACState::Disabled;
+    transactionInputExclusionFileMap_ = 0;
 
-    transactionMACKey_.clear();
-    transactionMACUID_.clear();
-    transactionMACConfigured_ = false;
+    clearTransactionMACConfiguration();
 
     // Reset Reader ID state
     readerIDCommitted_ = false;
+    readerIDRequired_  = false;
+}
+
+void DESFireEV2ISO7816Commands::onCardCommandFailed() noexcept
+{
+    onTransactionAborted();
+
+    try
+    {
+        if (const auto chip = getDESFireChip())
+            chip->getCrypto()->invalidateAuthentication();
+    }
+    catch (...) // NOSONAR - noexcept failure hook : the original card failure is the one reported to the caller
+    {
+        // Nothing more can be done here : the caller receives the original exception
+    }
+}
+
+void DESFireEV2ISO7816Commands::setTransactionReaderIDRequired(bool required)
+{
+    EXCEPTION_ASSERT_WITH_LOG(transactionMACState_ == TransactionMACState::Active, LibLogicalAccessException,
+        "Transaction tracking must be configured before declaring the CommitReaderID requirement.");
+
+    readerIDRequired_ = required;
+}
+
+bool DESFireEV2ISO7816Commands::isTransactionReaderIDRequired() const noexcept
+{
+    return readerIDRequired_;
+}
+
+bool DESFireEV2ISO7816Commands::isTransactionInputTrackingActive() const noexcept
+{
+    return transactionMACState_ == TransactionMACState::Active;
+}
+
+void DESFireEV2ISO7816Commands::setTransactionInputExclusionFileMap(std::uint32_t exclusionFileMap)
+{
+    EXCEPTION_ASSERT_WITH_LOG(transactionMACState_ == TransactionMACState::Active, LibLogicalAccessException,
+        "Transaction tracking must be configured before setting the TMI exclusion file map.");
+
+    transactionInputExclusionFileMap_ = exclusionFileMap;
+}
+
+void DESFireEV2ISO7816Commands::clearTransactionMACConfiguration() noexcept
+{
+    security::secureZeroBuffer(transactionMACKey_);
+    transactionMACKey_.clear();
+    transactionMACUID_.clear();
+    transactionMACConfigured_ = false;
 }
 
 void DESFireEV2ISO7816Commands::initializeTransactionMACInputTracking(unsigned char fileNo)
@@ -1233,35 +1385,42 @@ void DESFireEV2ISO7816Commands::initializeTransactionMACInputTracking(unsigned c
     transactionMACInput_.clear();
     lastCommittedTransactionMACInput_.clear();
 
-    transactionMACState_             = TransactionMACState::Active;
-    hasCommittedTransactionMACInput_ = false;
+    // Requirements of a previous configuration must be declared again on a fresh configuration 
+    transactionInputExclusionFileMap_ = 0;
+    readerIDRequired_                 = false;
+
+    transactionMACState_ = TransactionMACState::Active;
 }
 
-void DESFireEV2ISO7816Commands::configureTransactionMAC(
-    const ByteVector &applicationTMACKey, const ByteVector &uid,
-    unsigned char transactionMACFileNo)
+void DESFireEV2ISO7816Commands::configureTransactionMAC(const ByteVector &applicationTMACKey, const ByteVector &uid,
+                                                        unsigned char transactionMACFileNo)
 {
     validateTransactionMACConfiguration(applicationTMACKey, uid);
 
-    transactionMACKey_           = applicationTMACKey;
-    transactionMACUID_           = uid;
-
+    clearTransactionMACConfiguration(); // Wipes a previous key before its buffer is reused
+    transactionMACKey_        = applicationTMACKey;
+    transactionMACUID_        = uid;
     transactionMACConfigured_ = true;
 
     initializeTransactionMACInputTracking(transactionMACFileNo);
 }
 
-bool DESFireEV2ISO7816Commands::shouldTrackTransactionInput(unsigned char fileno) const
+bool DESFireEV2ISO7816Commands::shouldTrackTransactionInput(unsigned char fileno) const noexcept
 {
-    return transactionMACState_ == TransactionMACState::Active &&
-           fileno != transactionManagementFileNo_;
+    constexpr unsigned char MAX_FILE_NO = 31;
+
+    // Independent of the mechanism : Transaction Signature alone must track the TMI too
+    if (transactionMACState_ != TransactionMACState::Active || fileno == transactionManagementFileNo_)
+        return false;
+
+    // TMI exclusion file map
+    const bool excluded = fileno <= MAX_FILE_NO && ((transactionInputExclusionFileMap_ >> fileno) & 0x01U) != 0;
+    return !excluded;
 }
 
-bool DESFireEV2ISO7816Commands::shouldTrackTransactionMAC(unsigned char fileno) const
+bool DESFireEV2ISO7816Commands::hasCommittedTransactionMACInput() const noexcept
 {
-    return transactionMACConfigured_ &&
-           transactionMACState_ == TransactionMACState::Active &&
-           fileno != transactionManagementFileNo_;
+    return !lastCommittedTransactionMACInput_.empty();
 }
 
 void DESFireEV2ISO7816Commands::resetTransactionMACInput()
@@ -1277,28 +1436,24 @@ ByteVector DESFireEV2ISO7816Commands::getTransactionMACInput() const
     return transactionMACInput_.data();
 }
 
-void DESFireEV2ISO7816Commands::onTransactionCommitted()
+void DESFireEV2ISO7816Commands::onTransactionCommitted() noexcept
 {
-    lastCommittedTransactionMACInput_ = transactionMACInput_.data();
-    hasCommittedTransactionMACInput_  = !lastCommittedTransactionMACInput_.empty();
+    if (transactionMACState_ != TransactionMACState::Active)
+        return; // Nothing tracked : transaction management is not enabled
 
-    transactionMACInput_.clear();
-
-    if (transactionMACConfigured_)
-    {
-        transactionMACState_ = TransactionMACState::Active;
-    }
+    // Swap instead of copy : cannot throw, and the next transaction starts with an empty TMI
+    ByteVector committed;
+    transactionMACInput_.swapData(committed);
+    lastCommittedTransactionMACInput_.swap(committed);
     readerIDCommitted_ = false;
 }
 
-void DESFireEV2ISO7816Commands::onTransactionAborted()
+void DESFireEV2ISO7816Commands::onTransactionAborted() noexcept
 {
-    transactionMACInput_.clear();
+    if (transactionMACState_ != TransactionMACState::Active)
+        return; // Nothing tracked : transaction management is not enabled
 
-    if (transactionMACState_ != TransactionMACState::Disabled)
-    {
-        transactionMACState_ = TransactionMACState::Active;
-    }
+    transactionMACInput_.clear();
     readerIDCommitted_ = false;
 }
 
@@ -1307,7 +1462,7 @@ bool DESFireEV2ISO7816Commands::verifyTransactionMAC(const TransactionMACFileDat
     EXCEPTION_ASSERT_WITH_LOG(transactionMACConfigured_,
         LibLogicalAccessException, "Transaction MAC has not been configured.");
 
-    EXCEPTION_ASSERT_WITH_LOG(hasCommittedTransactionMACInput_,
+    EXCEPTION_ASSERT_WITH_LOG(hasCommittedTransactionMACInput(),
         LibLogicalAccessException, "No non-empty, successfully committed transaction input is available.");
 
     return DESFireTransactionMACCrypto::verifyTMV(
@@ -1335,88 +1490,92 @@ ByteVector DESFireEV2ISO7816Commands::getCardUID()
 
 void DESFireEV2ISO7816Commands::abortTransaction()
 {
-    // Do not clear the local TMI until the card confirms success
-    transmit(DF_INS_ABORT_TRANSACTION);
+    // A failure also discards the TMI : an unsuccessful command aborts the card transaction
+    // 0x0C (nothing to abort) is not raised by the result checker and ends here as a success
+    runTransactionCommand([this]() { transmit(DF_INS_ABORT_TRANSACTION); });
     onTransactionAborted();
 }
+
+// Tracked data operations : the TMI update is appended only once the card executed the command successfully.
+// Any failure discards the host TMI, mirroring the card which aborts its transaction.
 
 ByteVector DESFireEV2ISO7816Commands::readData(unsigned char fileno, unsigned int offset,
                                                unsigned int length, EncryptionMode mode)
 {
-    ByteVector result = DESFireEV1ISO7816Commands::readData(fileno, offset, length, mode);
+    return runTransactionCommand([this, fileno, offset, length, mode]() {
+        ByteVector result = DESFireEV1ISO7816Commands::readData(fileno, offset, length, mode);
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendReadData(fileno, offset, length, result);
-        transactionMACInput_.appendUpdate(update.data());
-    }
+        trackTransactionInput(fileno, [fileno, offset, length, &result](DESFireTransactionMACInput &update) {
+            update.appendReadData(fileno, offset, length, result);
+        });
 
-    return result;
+        return result;
+    });
 }
 
 void DESFireEV2ISO7816Commands::writeData(unsigned char fileno, unsigned int offset,
                                           const ByteVector &data, EncryptionMode mode)
 {
-    DESFireEV1ISO7816Commands::writeData(fileno, offset, data, mode);
+    runTransactionCommand([this, fileno, offset, &data, mode]() {
+        DESFireEV1ISO7816Commands::writeData(fileno, offset, data, mode);
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendWriteData(fileno, offset, data);
-        transactionMACInput_.appendUpdate(update.data());
-    }
+        trackTransactionInput(fileno, [fileno, offset, &data](DESFireTransactionMACInput &update) {
+            update.appendWriteData(fileno, offset, data);
+        });
+    });
 }
 
 int32_t DESFireEV2ISO7816Commands::getValue(unsigned char fileno, EncryptionMode mode)
 {
-    const int32_t value = DESFireEV1ISO7816Commands::getValue(fileno, mode);
+    return runTransactionCommand([this, fileno, mode]() {
+        const int32_t value = DESFireEV1ISO7816Commands::getValue(fileno, mode);
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendValueOperation(DF_INS_GET_VALUE, fileno, value);
-        transactionMACInput_.appendUpdate(update.data());
-    }
+        trackTransactionInput(fileno, [fileno, value](DESFireTransactionMACInput &update) {
+            update.appendValueOperation(DF_INS_GET_VALUE, fileno, value);
+        });
 
-    return value;
+        return value;
+    });
 }
 
 void DESFireEV2ISO7816Commands::credit(unsigned char fileno, unsigned int value, EncryptionMode mode)
 {
-    DESFireEV1ISO7816Commands::credit(fileno, value, mode);
+    const std::int32_t checkedValue = checkedValueOperationValue(value); // Before anything is sent
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendValueOperation(DF_INS_CREDIT, fileno, checkedTransactionValue(value));
-        transactionMACInput_.appendUpdate(update.data());
-    }
+    runTransactionCommand([this, fileno, value, mode, checkedValue]() {
+        DESFireEV1ISO7816Commands::credit(fileno, value, mode);
+
+        trackTransactionInput(fileno, [fileno, checkedValue](DESFireTransactionMACInput &update) {
+            update.appendValueOperation(DF_INS_CREDIT, fileno, checkedValue);
+        });
+    });
 }
 
 void DESFireEV2ISO7816Commands::debit(unsigned char fileno, unsigned int value,
                                       EncryptionMode mode)
 {
-    DESFireEV1ISO7816Commands::debit(fileno, value, mode);
+    const std::int32_t checkedValue = checkedValueOperationValue(value); // Before anything is sent
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendValueOperation(DF_INS_DEBIT, fileno, checkedTransactionValue(value));
-        transactionMACInput_.appendUpdate(update.data());
-    }
+    runTransactionCommand([this, fileno, value, mode, checkedValue]() {
+        DESFireEV1ISO7816Commands::debit(fileno, value, mode);
+
+        trackTransactionInput(fileno, [fileno, checkedValue](DESFireTransactionMACInput &update) {
+            update.appendValueOperation(DF_INS_DEBIT, fileno, checkedValue);
+        });
+    });
 }
 
 void DESFireEV2ISO7816Commands::limitedCredit(unsigned char fileno, int32_t value, EncryptionMode mode)
 {
-    DESFireEV1ISO7816Commands::limitedCredit(fileno, value, mode);
+    (void)checkedValueOperationValue(value); // Before anything is sent
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendValueOperation(DF_INS_LIMITED_CREDIT, fileno, value);
-        transactionMACInput_.appendUpdate(update.data());
-    }
+    runTransactionCommand([this, fileno, value, mode]() {
+        DESFireEV1ISO7816Commands::limitedCredit(fileno, value, mode);
+
+        trackTransactionInput(fileno, [fileno, value](DESFireTransactionMACInput &update) {
+            update.appendValueOperation(DF_INS_LIMITED_CREDIT, fileno, value);
+        });
+    });
 }
 
 ByteVector DESFireEV2ISO7816Commands::readRecords(unsigned char fileno,
@@ -1424,71 +1583,78 @@ ByteVector DESFireEV2ISO7816Commands::readRecords(unsigned char fileno,
                                                   unsigned int length,
                                                   EncryptionMode mode)
 {
-    const auto settings = getFileSettings(fileno);
+    // Without tracking, no extra GetFileSettings is sent (tracking is opt-in)
+    if (!shouldTrackTransactionInput(fileno))
+        return runTransactionCommand([this, fileno, offset, length, mode]()
+            { return DESFireEV1ISO7816Commands::readRecords(fileno, offset, length, mode); });
 
-    constexpr unsigned char LINEAR_RECORD_FILE = 0x03;
-    constexpr unsigned char CYCLIC_RECORD_FILE = 0x04;
+    return runTransactionCommand([this, fileno, offset, length, mode]() {
+        // The TMI needs the record size to count the returned records
+        const std::uint32_t recordSize = getRecordFileRecordSize(fileno, "ReadRecords");
 
-    EXCEPTION_ASSERT_WITH_LOG(settings.fileType == LINEAR_RECORD_FILE || settings.fileType == CYCLIC_RECORD_FILE,
-        LibLogicalAccessException, "ReadRecords requires a record file.");
+        ByteVector result = DESFireEV1ISO7816Commands::readRecords(fileno, offset, length, mode);
 
-    const auto recordSettings = settings.getRecordFile();
-    const std::uint32_t recordSize = decodeU24(recordSettings.recordSize);
-    const std::uint32_t currentRecordCount = decodeU24(recordSettings.currentNumberRecords);
+        EXCEPTION_ASSERT_WITH_LOG(result.size() % recordSize == 0,
+            LibLogicalAccessException, "ReadRecords returned a partial record.");
 
-    EXCEPTION_ASSERT_WITH_LOG(recordSize != 0, LibLogicalAccessException, "Record file has an invalid record size.");
+        const auto actualCount = static_cast<std::uint32_t>(result.size() / recordSize);
 
-    ByteVector result = DESFireEV1ISO7816Commands::readRecords(fileno, offset, length, mode);
+        appendTransactionInput([fileno, offset, length, actualCount, recordSize, &result](DESFireTransactionMACInput &update) {
+            update.appendReadRecords(fileno, offset, length, actualCount, recordSize, result);
+        });
 
-    EXCEPTION_ASSERT_WITH_LOG(result.size() % recordSize == 0,
-        LibLogicalAccessException, "ReadRecords returned a partial record.");
-
-    const std::size_t actualCount = result.size() / recordSize;
-
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendReadRecords(fileno, offset, length, static_cast<std::uint32_t>(actualCount), recordSize, result);
-        transactionMACInput_.appendUpdate(update.data());
-    }
-
-    return result;
+        return result;
+    });
 }
 
 void DESFireEV2ISO7816Commands::writeRecord(unsigned char fileno, unsigned int offset,
                                             const ByteVector &data, EncryptionMode mode)
 {
-    const auto settings = getFileSettings(fileno);
-
-    constexpr unsigned char LINEAR_RECORD_FILE = 0x03;
-    constexpr unsigned char CYCLIC_RECORD_FILE = 0x04;
-    EXCEPTION_ASSERT_WITH_LOG(settings.fileType == LINEAR_RECORD_FILE || settings.fileType == CYCLIC_RECORD_FILE,
-        LibLogicalAccessException, "WriteRecord requires a record file.");
-
-    const auto recordSettings      = settings.getRecordFile();
-    const std::uint32_t recordSize = decodeU24(recordSettings.recordSize);
-
-    EXCEPTION_ASSERT_WITH_LOG(recordSize != 0 && !data.empty() && data.size() % recordSize == 0,
-        LibLogicalAccessException, "WriteRecord data must contain whole records of the configured size.");
-
-    DESFireEV1ISO7816Commands::writeRecord(fileno, offset, data, mode);
-
-    if (shouldTrackTransactionMAC(fileno))
+    // Without tracking, no extra GetFileSettings is sent (tracking is opt-in)
+    if (!shouldTrackTransactionInput(fileno))
     {
-        DESFireTransactionMACInput update;
-        update.appendWriteRecord(fileno, offset, recordSize, data);
-        transactionMACInput_.appendUpdate(update.data());
+        runTransactionCommand([this, fileno, offset, &data, mode]()
+            { DESFireEV1ISO7816Commands::writeRecord(fileno, offset, data, mode); });
+        return;
     }
+
+    runTransactionCommand([this, fileno, offset, &data, mode]() {
+        // The TMI needs the record size : only whole records can be represented
+        const std::uint32_t recordSize = getRecordFileRecordSize(fileno, "WriteRecord");
+
+        EXCEPTION_ASSERT_WITH_LOG(!data.empty() && data.size() % recordSize == 0,
+            LibLogicalAccessException, "WriteRecord data must contain whole records of the configured size.");
+
+        DESFireEV1ISO7816Commands::writeRecord(fileno, offset, data, mode);
+
+        appendTransactionInput([fileno, offset, recordSize, &data](DESFireTransactionMACInput &update) {
+            update.appendWriteRecord(fileno, offset, recordSize, data);
+        });
+    });
 }
 
 void DESFireEV2ISO7816Commands::clearRecordFile(unsigned char fileno)
 {
-    DESFireEV1ISO7816Commands::clearRecordFile(fileno);
+    runTransactionCommand([this, fileno]() {
+        DESFireEV1ISO7816Commands::clearRecordFile(fileno);
 
-    if (shouldTrackTransactionMAC(fileno))
-    {
-        DESFireTransactionMACInput update;
-        update.appendClearRecordFile(fileno);
-        transactionMACInput_.appendUpdate(update.data());
-    }
+        trackTransactionInput(fileno, [fileno](DESFireTransactionMACInput &update) { update.appendClearRecordFile(fileno); });
+    });
+}
+
+std::uint32_t DESFireEV2ISO7816Commands::getRecordFileRecordSize(unsigned char fileno, const char *operation)
+{
+    constexpr unsigned char LINEAR_RECORD_FILE = 0x03;
+    constexpr unsigned char CYCLIC_RECORD_FILE = 0x04;
+
+    const auto settings = getFileSettings(fileno);
+
+    EXCEPTION_ASSERT_WITH_LOG(settings.fileType == LINEAR_RECORD_FILE || settings.fileType == CYCLIC_RECORD_FILE,
+        LibLogicalAccessException, std::string(operation) + " requires a record file.");
+
+    const std::uint32_t recordSize = decodeU24(settings.getRecordFile().recordSize);
+
+    EXCEPTION_ASSERT_WITH_LOG(recordSize != 0, LibLogicalAccessException, "Record file has an invalid record size.");
+
+    return recordSize;
 }

@@ -4,6 +4,7 @@
  * \brief DESFire ISO7816 commands.
  */
 
+#include <sstream>
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -1073,9 +1074,9 @@ void DESFireISO7816Commands::handleWriteData(unsigned char cmd,
 
     if (err != 0x00)
     {
-        char msgtmp[64];
-        sprintf(msgtmp, "Unknown error: %x", err);
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, msgtmp);
+        std::ostringstream message; // Same text as the former "Unknown error: %x"
+        message << "Unknown error: " << std::hex << static_cast<unsigned int>(err);
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, message.str());
     }
 }
 
@@ -1482,20 +1483,25 @@ ISO7816Response DESFireISO7816Commands::transmit(unsigned char cmd,
                                                  const ByteVector &data, unsigned char lc,
                                                  bool forceLc)
 {
-    if (data.size())
+    try
     {
-        return getISO7816ReaderCardAdapter()->sendAPDUCommand(
-            DF_CLA_ISO_WRAP, cmd, 0x00, 0x00, static_cast<unsigned char>(data.size()),
-            data, 0x00);
-    }
-    if (forceLc)
-    {
-        return getISO7816ReaderCardAdapter()->sendAPDUCommand(DF_CLA_ISO_WRAP, cmd, 0x00,
-                                                              0x00, lc, 0x00);
-    }
+        if (data.size())
+        {
+            return getISO7816ReaderCardAdapter()->sendAPDUCommand(
+                DF_CLA_ISO_WRAP, cmd, 0x00, 0x00, static_cast<unsigned char>(data.size()), data, 0x00);
+        }
+        if (forceLc)
+        {
+            return getISO7816ReaderCardAdapter()->sendAPDUCommand(DF_CLA_ISO_WRAP, cmd, 0x00, 0x00, lc, 0x00);
+        }
 
-    return getISO7816ReaderCardAdapter()->sendAPDUCommand(DF_CLA_ISO_WRAP, cmd, 0x00,
-                                                          0x00, 0x00);
+        return getISO7816ReaderCardAdapter()->sendAPDUCommand(DF_CLA_ISO_WRAP, cmd, 0x00, 0x00, 0x00);
+    }
+    catch (...)
+    {
+        onCardCommandFailed();
+        throw;
+    }
 }
 
 void DESFireISO7816Commands::setChip(std::shared_ptr<Chip> chip)

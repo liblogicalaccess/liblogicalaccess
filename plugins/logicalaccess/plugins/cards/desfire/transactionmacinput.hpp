@@ -52,6 +52,12 @@ class LLA_CARDS_DESFIRE_API DESFireTransactionMACInput
      * \param data New TMI data.
      */
     void setData(ByteVector data);
+
+    /**
+     * \brief Exchanges the accumulated TMI data with the given buffer.
+     */
+    void swapData(ByteVector &other) noexcept;
+
     /**
      * \brief Returns the accumulated TMI data.
      *

@@ -252,6 +252,8 @@ class LLA_READERS_ISO7816_API DUOXISO7816Commands : public DESFireEV3ISO7816Comm
 
     void setConfiguration(ByteVector DAMMAC, ByteVector ISODFNameOrVCIID) override;
 
+    using DESFireEV3ISO7816Commands::changeFileSettings; // Keeps the plain TMCLimit / SDM overload visible
+
     void changeFileSettings(unsigned char fileno, EncryptionMode comSettings,
                             std::vector<DESFireAccessRights> accessRights) override;
 
@@ -324,6 +326,17 @@ class LLA_READERS_ISO7816_API DUOXISO7816Commands : public DESFireEV3ISO7816Comm
                                EVP_PKEY *applicationPublicKey) const override;
 
     void configureTransactionSignature(unsigned char transactionManagementFileNo) override;
+
+    /**
+     * \brief Declares the TMI exclusion file map configured in the application's Transaction MAC file
+     * (DUOXTransactionMACFileOptions::tmiExclusionFileMap), so that host side tracking skips the same files.
+     *
+     * Applies to Transaction MAC and Transaction Signature. Must be called after configureTransactionMAC /
+     * configureTransactionSignature, which reset it to 0 (no exclusion).
+     *
+     * \throws LibLogicalAccessException If transaction tracking has not been configured.
+     */
+    void setTransactionMACInputExclusionFileMap(std::uint32_t exclusionFileMap);
 
   protected:
     ISO7816Response transmitDUOX(std::uint8_t cmd, const ByteVector &params, const ByteVector &data,

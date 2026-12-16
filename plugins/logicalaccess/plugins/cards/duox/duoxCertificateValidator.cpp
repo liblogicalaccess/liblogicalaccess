@@ -1,4 +1,6 @@
 #include <logicalaccess/plugins/cards/duox/duoxCertificateValidator.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -44,8 +46,7 @@ RawAccessRightsExtension extractAccessRightsExtension(const X509V3Certificate &c
 {
     const X509 *x509 = certificate.getX509();
 
-    if (x509 == nullptr)
-        throw std::runtime_error("Invalid certificate object.");
+    EXCEPTION_ASSERT_WITH_LOG(x509 != nullptr, LibLogicalAccessException, "Certificate is not initialized.");
 
     RawAccessRightsExtension result;
     const int extensionCount = X509_get_ext_count(x509);
@@ -54,45 +55,44 @@ RawAccessRightsExtension extractAccessRightsExtension(const X509V3Certificate &c
     {
         X509_EXTENSION *extension = X509_get_ext(x509, index);
 
-        if (extension == nullptr)
-            throw std::runtime_error("Unable to retrieve certificate extension.");
+        EXCEPTION_ASSERT_WITH_LOG(extension != nullptr,
+            LibLogicalAccessException, "Unable to retrieve certificate extension #" + std::to_string(index) + ".");
 
         ASN1_OBJECT *object = X509_EXTENSION_get_object(extension);
 
-        if (object == nullptr)
-            throw std::runtime_error("Certificate extension has no OID.");
+        EXCEPTION_ASSERT_WITH_LOG(object != nullptr,
+            LibLogicalAccessException, "Certificate extension #" + std::to_string(index) + " has no OID.");
 
         char oid[128]       = {};
         const int oidLength = OBJ_obj2txt(oid, sizeof(oid), object, 1);
 
-        if (oidLength <= 0 || static_cast<std::size_t>(oidLength) >= sizeof(oid))
-        {
-            throw std::runtime_error("Invalid or oversized certificate extension OID.");
-        }
+        EXCEPTION_ASSERT_WITH_LOG(oidLength > 0,
+            LibLogicalAccessException, "Unable to read OID of certificate extension #" + std::to_string(index) + ".");
+
+        EXCEPTION_ASSERT_WITH_LOG(static_cast<std::size_t>(oidLength) < sizeof(oid), LibLogicalAccessException,
+            "OID of certificate extension #" + std::to_string(index) + " is too long (" +
+              std::to_string(oidLength) + " characters).");
 
         if (std::string(oid) != DUOX_AR_EXTENSION_OID)
         {
-            if (X509_EXTENSION_get_critical(extension) != 0)
-            {
-                throw std::runtime_error(
-                    "Certificate contains an unsupported critical extension.");
-            }
             // Unknown non-critical extensions are ignored by DUOX
+            EXCEPTION_ASSERT_WITH_LOG(X509_EXTENSION_get_critical(extension) == 0, LibLogicalAccessException,
+                "Certificate contains an unsupported critical extension (" + std::string(oid) + ").");
             continue;
         }
 
-        if (result.present)
-        {
-            throw std::runtime_error(
-                "Certificate contains duplicate DUOX access-right extensions.");
-        }
+        EXCEPTION_ASSERT_WITH_LOG(!result.present,
+            LibLogicalAccessException, "Certificate contains duplicate DUOX access-right extensions.");
 
         ASN1_OCTET_STRING *data = X509_EXTENSION_get_data(extension);
 
-        if (data == nullptr || data->length <= 0 || data->data == nullptr)
-        {
-            throw std::runtime_error("DUOX access-right extension is empty.");
-        }
+        EXCEPTION_ASSERT_WITH_LOG(data != nullptr,
+            LibLogicalAccessException, "Unable to retrieve DUOX access-right extension data.");
+        
+        EXCEPTION_ASSERT_WITH_LOG(data->length > 0, LibLogicalAccessException, "DUOX access-right extension is empty.");
+        
+        EXCEPTION_ASSERT_WITH_LOG(data->data != nullptr,
+            LibLogicalAccessException, "DUOX access-right extension data pointer is null.");
 
         result.present = true;
         result.value.assign(data->data, data->data + data->length);
@@ -103,8 +103,7 @@ RawAccessRightsExtension extractAccessRightsExtension(const X509V3Certificate &c
 
 CertificateAccessRights parseAccessRightsPayload(const ByteVector &payload)
 {
-    if (payload.empty())
-        throw std::runtime_error("DUOX access-right extension payload is empty.");
+    EXCEPTION_ASSERT_WITH_LOG(!payload.empty(), LibLogicalAccessException, "DUOX access-right extension is empty.");
 
     CertificateAccessRights result;
     result.arType = payload.front();
@@ -117,7 +116,9 @@ CertificateAccessRights parseAccessRightsPayload(const ByteVector &payload)
     case 0x03U: // Delegated application management
         break;
 
-    default: throw std::runtime_error("Unsupported DUOX access-right type.");
+    default:
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "Unsupported DUOX access-right type (" + std::to_string(result.arType & 0x7FU) + ").");
     }
 
     return result;
@@ -130,20 +131,21 @@ void validateAccessRightsPayload(const CertificateAccessRights &rights)
 
     const auto validateACMap = [&value](std::size_t offset)
     {
-        if (offset > value.size() || value.size() - offset < 2U)
-            throw std::runtime_error("Truncated DUOX ACMap.");
+        EXCEPTION_ASSERT_WITH_LOG(offset <= value.size() && value.size() - offset >= 2U,
+            LibLogicalAccessException, "Truncated DUOX ACMap.");
 
         // ACMap is transmitted least-significant byte first.
         // Bits 15-14 are reserved and must be zero.
-        if ((value[offset + 1U] & 0xC0U) != 0U)
-            throw std::runtime_error("DUOX ACMap has non-zero reserved bits.");
+        EXCEPTION_ASSERT_WITH_LOG((value[offset + 1U] & 0xC0U) == 0U,
+            LibLogicalAccessException, "DUOX ACMap has non-zero reserved bits.");
     };
 
     switch (type)
     {
     case 0x01U: // AID-based application rights
-        if (value.size() != 5U && value.size() != 10U)
-            throw std::runtime_error("Invalid DUOX AID access-right payload length.");
+        EXCEPTION_ASSERT_WITH_LOG(value.size() == 5U || value.size() == 10U, LibLogicalAccessException,
+            "Invalid DUOX AID access-right payload length (" + std::to_string(value.size()) +
+              "), expected 5 or 10.");
 
         validateACMap(3U);
 
@@ -154,16 +156,16 @@ void validateAccessRightsPayload(const CertificateAccessRights &rights)
 
     case 0x02U: // DFName-based application rights
     {
-        if (value.empty())
-            throw std::runtime_error("Missing DUOX DFName length.");
+        EXCEPTION_ASSERT_WITH_LOG(!value.empty(), LibLogicalAccessException, "Missing DUOX DFName length.");
 
         const std::size_t nameLength = value[0];
+        EXCEPTION_ASSERT_WITH_LOG(nameLength >= 1U && nameLength <= 16U, LibLogicalAccessException,
+            "Invalid DUOX DFName length (" + std::to_string(nameLength) + "), expected 1 to 16.");
 
-        if (nameLength < 1U || nameLength > 16U)
-            throw std::runtime_error("Invalid DUOX DFName length.");
-
-        if (value.size() != 1U + nameLength + 2U)
-            throw std::runtime_error("Invalid DUOX DFName access-right payload length.");
+        // DFName length byte + DFName + ACMap
+        EXCEPTION_ASSERT_WITH_LOG(value.size() == 1U + nameLength + 2U, LibLogicalAccessException,
+            "Invalid DUOX DFName access-right payload length (" + std::to_string(value.size()) +
+              "), expected " + std::to_string(1U + nameLength + 2U) + ".");
 
         validateACMap(1U + nameLength);
         break;
@@ -171,62 +173,59 @@ void validateAccessRightsPayload(const CertificateAccessRights &rights)
 
     case 0x03U: // Delegated application management
     {
-        if (value.size() < 3U)
-        {
-            throw std::runtime_error("Truncated DUOX delegated-management payload.");
-        }
+        EXCEPTION_ASSERT_WITH_LOG(value.size() >= 3U,
+            LibLogicalAccessException, "Truncated DUOX delegated-management payload.");
 
         const std::size_t uidLength = value[0];
-
-        if (uidLength != 0U && uidLength != 7U && uidLength != 10U)
-            throw std::runtime_error("Invalid DUOX UID length.");
+        EXCEPTION_ASSERT_WITH_LOG(uidLength == 0U || uidLength == 7U || uidLength == 10U, LibLogicalAccessException,
+            "Invalid DUOX UID length (" + std::to_string(uidLength) + "), expected 0, 7 or 10.");
 
         const std::size_t operationOffset = 1U + uidLength;
-
-        if (value.size() < operationOffset + 2U)
-            throw std::runtime_error("Truncated DUOX delegated-management operation.");
+        EXCEPTION_ASSERT_WITH_LOG(value.size() >= operationOffset + 2U,
+            LibLogicalAccessException, "Truncated DUOX delegated-management operation.");
 
         const std::uint8_t operation    = value[operationOffset];
         const std::size_t payloadLength = value[operationOffset + 1U];
 
-        if (operation != 0U && operation != 1U)
-            throw std::runtime_error("Unsupported DUOX delegated-management operation.");
+        // 0 = application creation, 1 = application deletion
+        EXCEPTION_ASSERT_WITH_LOG(operation == 0U || operation == 1U, LibLogicalAccessException,
+            "Unsupported DUOX delegated-management operation (" + std::to_string(operation) + ").");
 
         if (operation == 0U)
         {
-            if (payloadLength < 10U || payloadLength > 33U)
-            {
-                throw std::runtime_error("Invalid DUOX application-creation payload length.");
-            }
+            EXCEPTION_ASSERT_WITH_LOG(payloadLength >= 10U && payloadLength <= 33U, LibLogicalAccessException,
+                "Invalid DUOX application-creation payload length (" +
+                  std::to_string(payloadLength) + "), expected 10 to 33.");
         }
-        else if (payloadLength != 3U)
+        else
         {
-            throw std::runtime_error("Invalid DUOX application-deletion payload length.");
+            EXCEPTION_ASSERT_WITH_LOG(payloadLength == 3U, LibLogicalAccessException,
+                "Invalid DUOX application-deletion payload length (" + std::to_string(payloadLength) + "), expected 3.");
         }
 
-        if (value.size() != operationOffset + 2U + payloadLength)
-            throw std::runtime_error("DUOX delegated-management payload length mismatch.");
+        EXCEPTION_ASSERT_WITH_LOG(value.size() == operationOffset + 2U + payloadLength,
+            LibLogicalAccessException, "DUOX delegated-management payload length mismatch.");
 
         break;
     }
 
-    default: throw std::runtime_error("Unsupported DUOX access-right type.");
+    default:
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "Unsupported DUOX access-right type (" + std::to_string(type) + ").");
     }
 }
 
 void ensureCertificateInitialized(const X509V3Certificate &certificate)
 {
-    if (!certificate.isValid())
-        throw std::invalid_argument("Certificate is not initialized.");
+    EXCEPTION_ASSERT_WITH_LOG(certificate.isValid(), std::invalid_argument, "Certificate is not initialized.");
 }
 
 void ensureIssuerKeyInitialized(const std::shared_ptr<PublicKey> &issuerKey)
 {
-    if (!issuerKey)
-        throw std::invalid_argument("Issuer public key is null.");
+    EXCEPTION_ASSERT_WITH_LOG(issuerKey != nullptr, std::invalid_argument, "Issuer public key is null.");
 
-    if (issuerKey->getPublicKey() == nullptr)
-        throw std::invalid_argument("Issuer public key is invalid.");
+    EXCEPTION_ASSERT_WITH_LOG(issuerKey->getPublicKey() != nullptr,
+        std::invalid_argument, "Issuer public key is not initialized.");
 }
 
 CurveID curveFromNID(int curveNID)
@@ -236,7 +235,9 @@ CurveID curveFromNID(int curveNID)
     case NID_X9_62_prime256v1: return CurveID::NIST_P256;
     case NID_brainpoolP256r1: return CurveID::BRAINPOOL_P256R1;
 
-    default: throw std::runtime_error("Unsupported ECC curve.");
+    default:
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "Unsupported certificate ECC curve (NID " + std::to_string(curveNID) + ").");
     }
 }
 
@@ -244,38 +245,41 @@ void validateCertificateValidity(const X509V3Certificate &certificate)
 {
     const X509 *x509 = certificate.getX509();
 
-    if (x509 == nullptr)
-        throw std::runtime_error("Invalid certificate object.");
+    EXCEPTION_ASSERT_WITH_LOG(x509 != nullptr, LibLogicalAccessException, "Certificate is not initialized.");
 
     const ASN1_TIME *notBefore = X509_get0_notBefore(x509);
     const ASN1_TIME *notAfter  = X509_get0_notAfter(x509);
 
-    if (notBefore == nullptr || notAfter == nullptr)
-        throw std::runtime_error("Certificate is missing its validity period.");
+    EXCEPTION_ASSERT_WITH_LOG(notBefore != nullptr, LibLogicalAccessException, "Certificate has no notBefore date.");
 
-    if (ASN1_TIME_check(notBefore) != 1 || ASN1_TIME_check(notAfter) != 1)
-        throw std::runtime_error("Certificate contains an invalid validity time.");
+    EXCEPTION_ASSERT_WITH_LOG(notAfter != nullptr, LibLogicalAccessException, "Certificate has no notAfter date.");
+
+    EXCEPTION_ASSERT_WITH_LOG(ASN1_TIME_check(notBefore) == 1,
+        LibLogicalAccessException, "Certificate notBefore date is invalid.");
+
+    EXCEPTION_ASSERT_WITH_LOG(ASN1_TIME_check(notAfter) == 1,
+        LibLogicalAccessException, "Certificate notAfter date is invalid.");
 
     const int beforeResult = X509_cmp_current_time(notBefore);
     const int afterResult  = X509_cmp_current_time(notAfter);
 
     // A zero result means the comparison failed
-    if (beforeResult == 0 || afterResult == 0)
-        throw std::runtime_error("Unable to evaluate certificate validity period.");
+    EXCEPTION_ASSERT_WITH_LOG(beforeResult != 0,
+        LibLogicalAccessException, "Unable to compare certificate notBefore date with current time.");
 
-    if (beforeResult > 0)
-        throw std::runtime_error("Certificate is not yet valid.");
+    EXCEPTION_ASSERT_WITH_LOG(afterResult != 0,
+        LibLogicalAccessException, "Unable to compare certificate notAfter date with current time.");
 
-    if (afterResult < 0)
-        throw std::runtime_error("Certificate has expired.");
+    EXCEPTION_ASSERT_WITH_LOG(beforeResult < 0, LibLogicalAccessException, "Certificate is not yet valid.");
+
+    EXCEPTION_ASSERT_WITH_LOG(afterResult > 0, LibLogicalAccessException, "Certificate has expired.");
 }
 
 void validateIntermediateCA(const X509V3Certificate &certificate)
 {
     const X509 *x509 = certificate.getX509();
 
-    if (x509 == nullptr)
-        throw std::runtime_error("Invalid intermediate certificate.");
+    EXCEPTION_ASSERT_WITH_LOG(x509 != nullptr, LibLogicalAccessException, "Intermediate certificate is not initialized.");
 
     BASIC_CONSTRAINTS *rawConstraints = static_cast<BASIC_CONSTRAINTS *>(
         X509_get_ext_d2i(x509, NID_basic_constraints, nullptr, nullptr));
@@ -283,22 +287,22 @@ void validateIntermediateCA(const X509V3Certificate &certificate)
     std::unique_ptr<BASIC_CONSTRAINTS, decltype(&BASIC_CONSTRAINTS_free)> constraints(
         rawConstraints, BASIC_CONSTRAINTS_free);
 
-    if (!constraints)
-        throw std::runtime_error(
-            "Intermediate certificate has no valid Basic Constraints.");
+    EXCEPTION_ASSERT_WITH_LOG(constraints != nullptr, LibLogicalAccessException,
+                              "Intermediate certificate has no valid Basic Constraints extension.");
 
-    if (constraints->ca == 0)
-        throw std::runtime_error("Intermediate certificate is not a CA.");
+    EXCEPTION_ASSERT_WITH_LOG(constraints->ca != 0, LibLogicalAccessException,
+                              "Intermediate certificate is not a CA.");
 
     ASN1_BIT_STRING *rawUsage = static_cast<ASN1_BIT_STRING *>(X509_get_ext_d2i(x509, NID_key_usage, nullptr, nullptr));
 
     std::unique_ptr<ASN1_BIT_STRING, decltype(&ASN1_BIT_STRING_free)> usage(rawUsage, ASN1_BIT_STRING_free);
 
-    if (!usage)
-        throw std::runtime_error("Intermediate certificate has no valid Key Usage extension.");
+    EXCEPTION_ASSERT_WITH_LOG(usage != nullptr,
+        LibLogicalAccessException, "Intermediate certificate has no valid Key Usage extension.");
 
-    if (ASN1_BIT_STRING_get_bit(usage.get(), 5) != 1)
-        throw std::runtime_error("Intermediate certificate lacks keyCertSign usage.");
+    // Bit 5 = keyCertSign
+    EXCEPTION_ASSERT_WITH_LOG(ASN1_BIT_STRING_get_bit(usage.get(), 5) == 1,
+        LibLogicalAccessException, "Intermediate certificate lacks keyCertSign usage.");
 
     // TODO check later : the supplied chain has exactly one intermediate, so pathLenConstraint must permit zero subordinate
     // CA certificates below it. The leaf does not count as a CA.
@@ -309,8 +313,8 @@ void validateIntermediateCA(const X509V3Certificate &certificate)
         const long pathLength = ASN1_INTEGER_get(constraints->pathlen);
 
         // This accepts only a leaf beneath the intermediate; it does not count the leaf as a CA
-        if (pathLength < 0)
-            throw std::runtime_error("Invalid intermediate CA path length.");
+        EXCEPTION_ASSERT_WITH_LOG(pathLength >= 0,
+            LibLogicalAccessException, "Invalid intermediate CA path length constraint.");
     }
 }
 
@@ -318,22 +322,20 @@ void validateSerialNumber(const X509V3Certificate &certificate)
 {
     const ByteVector serialNumber = certificate.getSerialNumber();
 
-    if (serialNumber.empty())
-        throw std::runtime_error("Certificate serial number is empty.");
+    EXCEPTION_ASSERT_WITH_LOG(!serialNumber.empty(), LibLogicalAccessException, "Certificate serial number is empty.");
 
-    if (serialNumber.size() > SERIAL_NUMBER_MAX_SIZE)
-        throw std::runtime_error("Certificate serial number exceeds four bytes.");
+    EXCEPTION_ASSERT_WITH_LOG(serialNumber.size() <= SERIAL_NUMBER_MAX_SIZE, LibLogicalAccessException,
+        "Certificate serial number is " + std::to_string(serialNumber.size()) +
+          " bytes long, DUOX allows at most " + std::to_string(SERIAL_NUMBER_MAX_SIZE) + ".");
 }
 
 EVP_PKEY_ptr getCertificatePublicKey(const X509V3Certificate &certificate)
 {
+    // getEVPPublicKey() throws rather than returning a null key
     EVP_PKEY_ptr publicKey(certificate.getEVPPublicKey(), &EVP_PKEY_free);
 
-    if (!publicKey)
-        throw std::runtime_error("Certificate does not contain a public key.");
-
-    if (EVP_PKEY_base_id(publicKey.get()) != EVP_PKEY_EC)
-        throw std::runtime_error("Certificate public key is not ECC.");
+    EXCEPTION_ASSERT_WITH_LOG(EVP_PKEY_base_id(publicKey.get()) == EVP_PKEY_EC,
+        LibLogicalAccessException, "Certificate public key is not ECC.");
 
     return publicKey;
 }
@@ -343,22 +345,27 @@ ByteVector getUncompressedPublicKey(const X509V3Certificate &certificate)
     EVP_PKEY_ptr publicKey    = getCertificatePublicKey(certificate);
     std::size_t publicKeySize = 0U;
 
-    if (EVP_PKEY_get_octet_string_param(publicKey.get(), OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0U, &publicKeySize) != 1)
-        throw std::runtime_error("Unable to determine EC public-key size.");
+    EXCEPTION_ASSERT_WITH_LOG(
+        EVP_PKEY_get_octet_string_param(publicKey.get(), OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0U, &publicKeySize) == 1,
+        LibLogicalAccessException, "Unable to determine EC public key size.");
 
     ByteVector encodedPublicKey(publicKeySize);
 
-    if (EVP_PKEY_get_octet_string_param(publicKey.get(), OSSL_PKEY_PARAM_PUB_KEY,
-                                        encodedPublicKey.data(), encodedPublicKey.size(),
-                                        &publicKeySize) != 1)
-    {
-        throw std::runtime_error("Unable to extract EC public key.");
-    }
+    EXCEPTION_ASSERT_WITH_LOG(EVP_PKEY_get_octet_string_param(publicKey.get(), OSSL_PKEY_PARAM_PUB_KEY,
+                                                              encodedPublicKey.data(), encodedPublicKey.size(),
+                                                              &publicKeySize) == 1,
+        LibLogicalAccessException, "Unable to extract EC public key.");
 
     encodedPublicKey.resize(publicKeySize);
 
-    if (encodedPublicKey.size() != UNCOMPRESSED_P256_POINT_SIZE || encodedPublicKey.front() != UNCOMPRESSED_POINT_PREFIX)
-        throw std::runtime_error("EC public key is not a 65-byte uncompressed point.");
+    EXCEPTION_ASSERT_WITH_LOG(encodedPublicKey.size() == UNCOMPRESSED_P256_POINT_SIZE, LibLogicalAccessException,
+        "EC public key is " + std::to_string(encodedPublicKey.size()) + " bytes long, expected " +
+          std::to_string(UNCOMPRESSED_P256_POINT_SIZE) + ".");
+
+    // 0x02 / 0x03 would be a compressed point
+    EXCEPTION_ASSERT_WITH_LOG(encodedPublicKey.front() == UNCOMPRESSED_POINT_PREFIX, LibLogicalAccessException,
+        "EC public key is not an uncompressed point (prefix " +
+          std::to_string(encodedPublicKey.front()) + ").");
 
     return encodedPublicKey;
 }
@@ -378,29 +385,26 @@ void validateIssuerName(const X509V3Certificate &certificate, const ByteVector &
 
     const X509 *x509 = certificate.getX509();
 
-    if (x509 == nullptr)
-        throw std::runtime_error("Invalid certificate object.");
+    EXCEPTION_ASSERT_WITH_LOG(x509 != nullptr, LibLogicalAccessException, "Certificate is not initialized.");
 
     const X509_NAME *issuerName = X509_get_issuer_name(x509);
 
-    if (issuerName == nullptr)
-        throw std::runtime_error("Certificate has no issuer name.");
+    EXCEPTION_ASSERT_WITH_LOG(issuerName != nullptr, LibLogicalAccessException, "Certificate has no issuer name.");
 
     // TODO : ManageCARootKey's Issuer bytes are the DER encoding of an X.509 Name;
     //        If the protocol defines Issuer as a different representation, replace this comparison accordingly
-    const int encodedLength = i2d_X509_NAME(const_cast<X509_NAME *>(issuerName), nullptr);
+    const int encodedLength = i2d_X509_NAME(issuerName, nullptr);
 
-    if (encodedLength <= 0)
-        throw std::runtime_error("Unable to encode certificate issuer name.");
+    EXCEPTION_ASSERT_WITH_LOG(encodedLength > 0, LibLogicalAccessException, "Unable to encode certificate issuer name.");
 
     ByteVector encodedIssuer(static_cast<std::size_t>(encodedLength));
     unsigned char *cursor = encodedIssuer.data();
 
-    if (i2d_X509_NAME(const_cast<X509_NAME *>(issuerName), &cursor) != encodedLength)
-        throw std::runtime_error("Unable to encode certificate issuer name.");
+    EXCEPTION_ASSERT_WITH_LOG(i2d_X509_NAME(issuerName, &cursor) == encodedLength,
+        LibLogicalAccessException, "Unable to encode certificate issuer name.");
 
-    if (encodedIssuer != trustedIssuer)
-        throw std::runtime_error("Certificate issuer does not match the configured trusted issuer.");
+    EXCEPTION_ASSERT_WITH_LOG(encodedIssuer == trustedIssuer,
+        LibLogicalAccessException, "Certificate issuer does not match the configured trusted issuer.");
 }
 
 bool certificateNamesMatch(const X509V3Certificate &certificate, const X509V3Certificate &issuer)
@@ -408,41 +412,35 @@ bool certificateNamesMatch(const X509V3Certificate &certificate, const X509V3Cer
     const X509 *certificateX509 = certificate.getX509();
     const X509 *issuerX509      = issuer.getX509();
 
-    if (certificateX509 == nullptr || issuerX509 == nullptr)
-        throw std::runtime_error("Invalid certificate object.");
+    EXCEPTION_ASSERT_WITH_LOG(certificateX509 != nullptr, LibLogicalAccessException, "Certificate is not initialized.");
+
+    EXCEPTION_ASSERT_WITH_LOG(issuerX509 != nullptr, LibLogicalAccessException, "Issuer certificate is not initialized.");
 
     const X509_NAME *certificateIssuerName = X509_get_issuer_name(certificateX509);
     const X509_NAME *issuerSubjectName     = X509_get_subject_name(issuerX509);
 
-    if (certificateIssuerName == nullptr)
-        throw std::runtime_error("Certificate has no issuer name.");
+    EXCEPTION_ASSERT_WITH_LOG(certificateIssuerName != nullptr,
+        LibLogicalAccessException, "Certificate has no issuer name.");
 
-    if (issuerSubjectName == nullptr)
-        throw std::runtime_error("Issuer certificate has no subject name.");
+    EXCEPTION_ASSERT_WITH_LOG(issuerSubjectName != nullptr,
+        LibLogicalAccessException, "Issuer certificate has no subject name.");
 
     return X509_NAME_cmp(certificateIssuerName, issuerSubjectName) == 0;
 }
 
 void validateCertificateIssuerRelationship(const X509V3Certificate &certificate, const X509V3Certificate &issuer)
 {
-    if (!certificateNamesMatch(certificate, issuer))
-        throw std::runtime_error("Certificate issuer does not match issuer certificate subject.");
+    EXCEPTION_ASSERT_WITH_LOG(certificateNamesMatch(certificate, issuer), LibLogicalAccessException,
+        "Leaf certificate issuer does not match intermediate certificate subject.");
 }
 
 void validateCertificateCount(const std::vector<ByteVector> &certificates)
 {
-    if (certificates.empty())
-        throw std::invalid_argument("DUOXCertificateValidator::validateChain : certificate chain is empty.");
-
-    if (certificates.size() > 2U)
-        throw std::invalid_argument("DUOXCertificateValidator::validateChain : certificate chain "
-            "contains more than two certificates.");
+    EXCEPTION_ASSERT_WITH_LOG(!certificates.empty() && certificates.size() <= 2U, std::invalid_argument,
+        "DUOX certificate chain must contain 1 or 2 certificates, got " + std::to_string(certificates.size()) + ".");
 
     for (const ByteVector &der : certificates)
-    {
-        if (der.empty())
-            throw std::invalid_argument("Empty certificate in DUOX chain.");
-    }
+        EXCEPTION_ASSERT_WITH_LOG(!der.empty(), std::invalid_argument, "Empty certificate in DUOX chain.");
 }
 
 } // namespace
@@ -454,8 +452,7 @@ void DUOXCertificateValidator::setRevocationCheck(RevocationCheck callback)
 
 ValidatedCertificate DUOXCertificateValidator::parse(const ByteVector &certificateDER)
 {
-    if (certificateDER.empty())
-        throw std::invalid_argument("DUOXCertificateValidator::parse : certificate is empty");
+    EXCEPTION_ASSERT_WITH_LOG(!certificateDER.empty(), std::invalid_argument, "Certificate DER data is empty.");
 
     // Construct the certificate locally and only publish it in the result after every validation step has succeeded
     X509V3Certificate certificate(certificateDER);
@@ -464,13 +461,8 @@ ValidatedCertificate DUOXCertificateValidator::parse(const ByteVector &certifica
     ValidatedCertificate result;
     result.curve = curveFromNID(certificate.getPublicKeyCurveNID());
     result.publicKey = extractPublicKey(certificate);
-    if (!result.publicKey)
-        throw std::runtime_error("DUOXCertificateValidator::parse : failed to create certificate public-key wrapper.");
+    // Serial number already validated by validateStructure()
     result.serialNumber = certificate.getSerialNumber();
-    if (result.serialNumber.empty())
-        throw std::runtime_error("DUOXCertificateValidator::parse : certificate serial number is empty.");
-    if (result.serialNumber.size() > SERIAL_NUMBER_MAX_SIZE)
-        throw std::runtime_error("DUOXCertificateValidator::parse : certificate serial number exceeds four bytes.");
 
     const RawAccessRightsExtension extension = extractAccessRightsExtension(certificate);
 
@@ -551,21 +543,17 @@ CertificateChainValidationResult DUOXCertificateValidator::validateChain(
 
     if (rootParameters.crlEnabled)
     {
-        if (g_revocationCheck == nullptr)
-        {
-            // TODO (missing implementation) connect this callback to the file API
-            // Read the configured CRL file from crlFileAid and crlFileNo
-            // parse and validate the CRL signature and validity period, and check each certificate serial number
-            throw std::runtime_error("Certificate revocation is enabled but no CRL checker is configured.");
-        }
+        // TODO (missing implementation) connect this callback to the file API
+        // Read the configured CRL file from crlFileAid and crlFileNo
+        // parse and validate the CRL signature and validity period, and check each certificate serial number
+        EXCEPTION_ASSERT_WITH_LOG(g_revocationCheck != nullptr,
+            LibLogicalAccessException, "Certificate revocation is enabled but no CRL checker is configured.");
 
         for (const ValidatedCertificate &certificate : validatedCertificates)
         {
-            if (g_revocationCheck(rootParameters.crlFileAid, rootParameters.crlFileNo,
-                                  certificate.serialNumber))
-            {
-                throw std::runtime_error("DUOX certificate has been revoked.");
-            }
+            EXCEPTION_ASSERT_WITH_LOG(
+                !g_revocationCheck(rootParameters.crlFileAid, rootParameters.crlFileNo, certificate.serialNumber),
+                LibLogicalAccessException, "DUOX certificate has been revoked.");
         }
     }
 
@@ -588,18 +576,19 @@ void DUOXCertificateValidator::validateStructure(const X509V3Certificate &certif
     validateCertificateValidity(certificate);
 
     // X.509 version encoding : 0 = v1, 1 = v2, 2 = v3
-    if (certificate.getVersion() != 2)
-        throw std::runtime_error("Certificate is not X.509 v3.");
+    const std::int64_t version = certificate.getVersion();
+    EXCEPTION_ASSERT_WITH_LOG(version == 2,
+        LibLogicalAccessException, "Certificate is X.509 v" + std::to_string(version + 1) + ", DUOX requires v3.");
 
     validateSerialNumber(certificate);
 
     // DUOX certificates use ECDSA with SHA-256
-    if (certificate.getSignatureAlgorithmNID() != NID_ecdsa_with_SHA256)
-        throw std::runtime_error("Certificate signature algorithm is not ECDSA with SHA-256.");
+    EXCEPTION_ASSERT_WITH_LOG(certificate.getSignatureAlgorithmNID() == NID_ecdsa_with_SHA256,
+        LibLogicalAccessException, "Certificate signature algorithm is not ECDSA with SHA-256.");
 
     // DUOX certificates must contain an ECC public key
-    if (certificate.getPublicKeyType() != EVP_PKEY_EC)
-        throw std::runtime_error("Certificate public key is not ECC.");
+    EXCEPTION_ASSERT_WITH_LOG(certificate.getPublicKeyType() == EVP_PKEY_EC,
+        LibLogicalAccessException, "Certificate public key is not ECC.");
 
     // Ensure that the certificate uses one of the ECC curves supported by DUOX
     (void)curveFromNID(certificate.getPublicKeyCurveNID());
@@ -609,8 +598,8 @@ void DUOXCertificateValidator::validateStructure(const X509V3Certificate &certif
     (void)getUncompressedPublicKey(certificate);
 
     // A structurally valid X.509 certificate must contain a signature value
-    if (certificate.getSignatureValue().empty())
-        throw std::runtime_error("Certificate signature is empty.");
+    EXCEPTION_ASSERT_WITH_LOG(!certificate.getSignatureValue().empty(),
+        LibLogicalAccessException, "Certificate signature is empty.");
 }
 
 void DUOXCertificateValidator::validateForCurve(const X509V3Certificate &certificate, const CurveID expectedCurve)
@@ -622,17 +611,18 @@ void DUOXCertificateValidator::validateForCurve(const X509V3Certificate &certifi
     switch (expectedCurve)
     {
     case CurveID::NIST_P256:
-        if (curveNID != NID_X9_62_prime256v1)
-            throw std::runtime_error("DUOX certificate does not use NIST P-256.");
+        EXCEPTION_ASSERT_WITH_LOG(curveNID == NID_X9_62_prime256v1,
+            LibLogicalAccessException, "Certificate does not use the expected NIST P-256 curve.");
         return;
 
     case CurveID::BRAINPOOL_P256R1:
-        if (curveNID != NID_brainpoolP256r1)
-            throw std::runtime_error("DUOX certificate does not use Brainpool P-256r1.");
+        EXCEPTION_ASSERT_WITH_LOG(curveNID == NID_brainpoolP256r1,
+            LibLogicalAccessException, "Certificate does not use the expected Brainpool P-256r1 curve.");
         return;
 
     default:
-        throw std::invalid_argument("DUOXCertificateValidator::validateForCurve : unsupported DUOX curve.");
+        THROW_EXCEPTION_WITH_LOG(std::invalid_argument,
+            "Unsupported expected DUOX curve (" + std::to_string(static_cast<int>(expectedCurve)) + ").");
     }
 }
 
@@ -651,8 +641,8 @@ void DUOXCertificateValidator::validateSignature(const X509V3Certificate &certif
      * - access-right evaluation
      * Those responsibilities remain in validateChain()
      */
-    if (!certificate.verify(issuerKey))
-        throw std::runtime_error("Certificate signature verification failed.");
+    EXCEPTION_ASSERT_WITH_LOG(certificate.verify(issuerKey),
+        LibLogicalAccessException, "Certificate signature verification failed.");
 }
 
 CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights(
@@ -663,14 +653,15 @@ CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights
     const std::uint8_t rootType        = caRootRights.arType & 0x7FU;
 
     // Certificate rights may restrict CA-root rights but may never elevate them
-    if (certificateType != rootType)
-        throw std::runtime_error("Certificate access-right type does not match targeted CA root access-right type.");
+    EXCEPTION_ASSERT_WITH_LOG(certificateType == rootType, LibLogicalAccessException,
+        "Certificate access-right type (" + std::to_string(certificateType) +
+          ") does not match the CA root access-right type (" + std::to_string(rootType) + ").");
 
     const ByteVector &certificateValue = certificateRights.arValue;
     const ByteVector &rootValue        = caRootRights.arValue;
 
-    if (certificateValue.size() != rootValue.size())
-        throw std::runtime_error("Certificate and CA root access-right payload lengths differ.");
+    EXCEPTION_ASSERT_WITH_LOG(certificateValue.size() == rootValue.size(),
+        LibLogicalAccessException, "Certificate and CA root access-right payload lengths differ.");
 
     // Validate both payloads before calculating effective permissions
     validateAccessRightsPayload(certificateRights);
@@ -682,8 +673,8 @@ CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights
 
     const auto intersectACMap = [&certificateValue, &rootValue, &result](std::size_t offset)
     {
-        if (offset > certificateValue.size() || certificateValue.size() - offset < 2U)
-            throw std::runtime_error("Truncated ACMap in access-rights payload.");
+        EXCEPTION_ASSERT_WITH_LOG(offset <= certificateValue.size() && certificateValue.size() - offset >= 2U,
+            LibLogicalAccessException, "Truncated DUOX ACMap.");
 
         // ACMap is assumed to be little-endian, as in the existing DUOX payload validator
         const std::uint16_t certificateMap =
@@ -704,21 +695,18 @@ CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights
     switch (certificateType)
     {
     case 0x01U: // AID-based application rights
-        if (certificateValue.size() != 5U && certificateValue.size() != 10U)
-            throw std::runtime_error("Invalid AID-based access-right payload length.");
-
+        // Payload length (5 or 10) already checked by validateAccessRightsPayload()
         // The identifiers must match before their permissions can be intersected
-        if (!std::equal(certificateValue.begin(), certificateValue.begin() + 3, rootValue.begin()))
-            throw std::runtime_error("AID access-right identifiers do not match.");
+        EXCEPTION_ASSERT_WITH_LOG(std::equal(certificateValue.begin(), certificateValue.begin() + 3, rootValue.begin()),
+            LibLogicalAccessException, "Certificate AID does not match the CA root AID.");
 
         intersectACMap(3U);
 
         if (certificateValue.size() == 10U)
         {
-            if (!std::equal(certificateValue.begin() + 5, certificateValue.begin() + 8, rootValue.begin() + 5))
-            {
-                throw std::runtime_error("Second AID access-right identifiers do not match.");
-            }
+            EXCEPTION_ASSERT_WITH_LOG(
+                std::equal(certificateValue.begin() + 5, certificateValue.begin() + 8, rootValue.begin() + 5),
+                LibLogicalAccessException, "Certificate second AID does not match the CA root second AID.");
             intersectACMap(8U);
         }
 
@@ -728,11 +716,13 @@ CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights
     {
         const std::size_t nameLength = certificateValue[0];
 
-        if (certificateValue[0] != rootValue[0] ||
-            !std::equal(certificateValue.begin() + 1, certificateValue.begin() + 1 + nameLength, rootValue.begin() + 1))
-        {
-            throw std::runtime_error("DFName access-right identifiers do not match.");
-        }
+        EXCEPTION_ASSERT_WITH_LOG(certificateValue[0] == rootValue[0], LibLogicalAccessException,
+            "Certificate DFName length (" + std::to_string(certificateValue[0]) +
+              ") does not match the CA root DFName length (" + std::to_string(rootValue[0]) + ").");
+
+        EXCEPTION_ASSERT_WITH_LOG(
+            std::equal(certificateValue.begin() + 1, certificateValue.begin() + 1 + nameLength, rootValue.begin() + 1),
+            LibLogicalAccessException, "Certificate DFName does not match the CA root DFName.");
 
         intersectACMap(1U + nameLength);
         break;
@@ -740,9 +730,12 @@ CertificateAccessRights DUOXCertificateValidator::calculateEffectiveAccessRights
 
     case 0x03U:
         // TODO delegated application management rights to intersected for delegated application-management operations
-        throw std::runtime_error("Effective delegated-management rights require the authoritative DUOX policy.");
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "Effective delegated-management rights require the authoritative DUOX policy.");
 
-    default: throw std::runtime_error("Unsupported DUOX access-right type.");
+    default:
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+            "Unsupported DUOX access-right type (" + std::to_string(certificateType) + ").");
     }
 
     return result;

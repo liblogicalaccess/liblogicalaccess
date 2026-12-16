@@ -31,6 +31,11 @@ void DESFireTransactionMACInput::setData(ByteVector data)
     data_ = std::move(data);
 }
 
+void DESFireTransactionMACInput::swapData(ByteVector &other) noexcept
+{
+    data_.swap(other);
+}
+
 const ByteVector &DESFireTransactionMACInput::data() const noexcept
 {
     return data_;

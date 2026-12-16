@@ -131,6 +131,18 @@ class LLA_READERS_ISO7816_API DESFireEV3ISO7816Commands
                             unsigned int sdmMacOffset,
                             unsigned int sdmReadCtrLimitValue) override;
 
+    /**
+     * \brief Same as the overload above, sent in plain when plain is true.
+     * Use plain = true when the file Change access right is free (0xE) : the card then refuses an encrypted command.
+     */
+    void changeFileSettings(unsigned char fileno, EncryptionMode comSettings, // NOSONAR - mirrors the frozen interface signature, plus plain
+                            const std::vector<DESFireAccessRights> &accessRights, bool sdmAndMirroring,
+                            unsigned int tmcLimit, bool sdmVCUID, bool sdmReadCtr, bool sdmReadCtrLimit,
+                            bool sdmEncFileData, bool asciiEncoding, const DESFireAccessRights &sdmAccessRights,
+                            unsigned int vcuidOffset, unsigned int sdmReadCtrOffset, unsigned int piccDataOffset,
+                            unsigned int sdmMacInputOffset, unsigned int sdmEncOffset, unsigned int sdmEncLength,
+                            unsigned int sdmMacOffset, unsigned int sdmReadCtrLimitValue, bool plain);
+
     void proximityCheck(std::shared_ptr<DESFireKey> key, uint8_t chunk_size) override;
 
     CommitTransactionResult commitTransaction(bool return_tmac) override;

@@ -67,6 +67,9 @@ struct CommitTransactionResult
 
     Type type = Type::NoCredential;
 
+    // The card answered 0x0C : no backup file change and an empty TMI, nothing was committed (type is NoCredential)
+    bool noChanges = false;
+
     TransactionMACFileData mac{};
     TransactionSignatureFileData signature{};
 };
