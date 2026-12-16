@@ -85,6 +85,28 @@ target_include_directories(basic_test_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(basic_test_common PUBLIC ${LIBLOGICALACCESS_COMMON_LIBRARIES})
 
+# Shared Transaction Management test cases (DESFire EV2 / EV3 and DUOX suites)
+add_library(basic_test_transaction STATIC
+    common/transaction_test_cases.cpp
+)
+
+target_link_libraries(basic_test_transaction
+    PUBLIC
+        basic_test_common
+        ${LIBLOGICALACCESS_COMMON_LIBRARIES}
+)
+
+# Shared DESFire EV2 / EV3 card management (detection, preparation, cleanup)
+add_library(basic_test_desfire STATIC
+    common/desfire_test_card.cpp
+)
+
+target_link_libraries(basic_test_desfire
+    PUBLIC
+        basic_test_common
+        ${LIBLOGICALACCESS_COMMON_LIBRARIES}
+)
+
 # Shared DUOX card management (reader / card detection, preparation, cleanup)
 add_library(basic_test_duox STATIC
     common/duox_test_card.cpp
@@ -123,7 +145,8 @@ add_basic_test(basic_samkeyentry samavcards)
 
 add_basic_test(basic_duox basic_test_duox)
 add_basic_test(basic_duox_aes_authentication basic_test_duox)
-add_basic_test(basic_duox_transaction_management basic_test_duox)
+add_basic_test(basic_duox_transaction_management basic_test_duox basic_test_transaction)
+add_basic_test(basic_desfire_transaction_management basic_test_desfire basic_test_transaction)
 add_basic_test(basic_duox_crypto_api basic_test_duox)
 add_basic_test(basic_duox_ev_charging basic_test_duox)
 
@@ -148,6 +171,7 @@ install(
         basic_duox
         basic_duox_aes_authentication
         basic_duox_transaction_management
+        basic_desfire_transaction_management
         basic_duox_crypto_api
         basic_duox_ev_charging
         # basic_duox_ev_charging_readonly

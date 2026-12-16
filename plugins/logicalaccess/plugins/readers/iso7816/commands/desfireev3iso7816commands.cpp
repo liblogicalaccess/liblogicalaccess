@@ -1,4 +1,5 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev3iso7816commands.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev2crypto.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 
 namespace logicalaccess
@@ -254,6 +255,32 @@ void DESFireEV3ISO7816Commands::changeFileSettings(unsigned char fileno, Encrypt
     unsigned int sdmMacOffset,
     unsigned int sdmReadCtrLimitValue)
 {
+    changeFileSettings(fileno, comSettings, accessRights, sdmAndMirroring, tmcLimit, sdmVCUID, sdmReadCtr,
+                       sdmReadCtrLimit, sdmEncFileData, asciiEncoding, sdmAccessRights, vcuidOffset,
+                       sdmReadCtrOffset, piccDataOffset, sdmMacInputOffset, sdmEncOffset, sdmEncLength,
+                       sdmMacOffset, sdmReadCtrLimitValue, false);
+}
+
+void DESFireEV3ISO7816Commands::changeFileSettings(unsigned char fileno, EncryptionMode comSettings, // NOSONAR - mirrors the frozen interface signature, plus plain
+    const std::vector<DESFireAccessRights> &accessRights,
+    bool sdmAndMirroring,
+    unsigned int tmcLimit,
+    bool sdmVCUID,
+    bool sdmReadCtr,
+    bool sdmReadCtrLimit,
+    bool sdmEncFileData,
+    bool asciiEncoding,
+    const DESFireAccessRights &sdmAccessRights,
+    unsigned int vcuidOffset,
+    unsigned int sdmReadCtrOffset,
+    unsigned int piccDataOffset,
+    unsigned int sdmMacInputOffset,
+    unsigned int sdmEncOffset,
+    unsigned int sdmEncLength,
+    unsigned int sdmMacOffset,
+    unsigned int sdmReadCtrLimitValue,
+    bool plain)
+{
     EXCEPTION_ASSERT_WITH_LOG(accessRights.size() > 0 && accessRights.size() <= 8,
                               LibLogicalAccessException,
                               "Invalid accessrights has been provided.");
@@ -373,7 +400,24 @@ void DESFireEV3ISO7816Commands::changeFileSettings(unsigned char fileno, Encrypt
     ByteVector param;
     param.push_back(static_cast<unsigned char>(fileno));
 
-    transmit_full(DF_INS_CHANGE_FILE_SETTINGS, command, param).getData();
+    // A free Change access right (0xE) takes the command in plain, a key protected one in CommMode.Full
+    if (plain)
+    {
+        command.insert(command.begin(), param.begin(), param.end());
+        transmit_plain(DF_INS_CHANGE_FILE_SETTINGS, command);
+
+        // Within an EV2 session the card counts every command, plain ones included
+        const auto crypto = std::dynamic_pointer_cast<DESFireEV2Crypto>(getDESFireChip()->getCrypto());
+        if (crypto && !crypto->d_sessionKey.empty())
+            crypto->setCmdCtr(static_cast<std::uint16_t>(crypto->getCmdCtr() + 1));
+    }
+    else
+    {
+        transmit_full(DF_INS_CHANGE_FILE_SETTINGS, command, param).getData();
+    }
+
+    if (tmcLimit > 0)
+        onTransactionAborted(); // Enabling TMCLimit implicitly aborts the transaction
 }
 
 void DESFireEV3ISO7816Commands::proximityCheck(std::shared_ptr<DESFireKey> key,
@@ -495,8 +539,18 @@ void DESFireEV3ISO7816Commands::validateApplicationPair(unsigned int aid1, unsig
 void DESFireEV3ISO7816Commands::selectApplication(unsigned int aid)
 {
     validateAid(aid); // TODO should select PICC on any rejected case
-    DESFireISO7816Commands::selectApplication(aid);
-    resetApplicationTransactionState(); // TODO This will be part of a larger refactor !
+
+    // Selection always ends the ongoing transaction (even a failed one, or a reselection of the same application)
+    try
+    {
+        DESFireISO7816Commands::selectApplication(aid);
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
+    resetApplicationTransactionState();
     // TODO if transmit not successful, we should do :
     // if (result.getSW1() != 0x91 && result.getSW2() != 0x00) {
     // getDESFireChip()->getCrypto()->selectApplication(PICC_AID);
@@ -518,11 +572,22 @@ void DESFireEV3ISO7816Commands::selectApplication(unsigned int aid1, unsigned in
     DESFireLocation::convertUIntToAid(aid2, aid);
     command.insert(command.end(), aid.begin(), aid.end());
 
-    const auto result = transmit(DF_INS_SELECT_APPLICATION, command);
+    // Selection always ends the ongoing transaction, even a failed one
+    ISO7816Response result;
+    try
+    {
+        result = transmit(DF_INS_SELECT_APPLICATION, command);
+    }
+    catch (...)
+    {
+        resetApplicationTransactionState();
+        throw;
+    }
 
     // TODO most of the errors are caught at resultchecker level
     if (result.getSW1() != 0x91 && result.getSW2() != 0x00)
     {
+        resetApplicationTransactionState();
         getDESFireChip()->getCrypto()->selectApplication(PICC_AID);
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "DESFire EV3 SelectApplication failed.");
     }

@@ -408,6 +408,14 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
                                      const ByteVector &data = ByteVector(),
                                 unsigned char lc = 0, bool forceLc = false);
 
+    /**
+     * \brief Called when a native DESFire command fails (error status or transport failure), before the
+     * exception propagates. Does nothing by default.
+     */
+    virtual void onCardCommandFailed() noexcept
+    {
+    }
+
     bool checkChangeKeySAMKeyStorage(unsigned char keyno,
                                      std::shared_ptr<DESFireKey> oldkey,
                                      std::shared_ptr<DESFireKey> key);

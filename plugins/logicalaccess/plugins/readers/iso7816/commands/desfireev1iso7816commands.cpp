@@ -4,6 +4,7 @@
  * \brief DESFireEV1 ISO7816 commands.
  */
 
+#include <sstream>
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
@@ -832,9 +833,9 @@ void DESFireEV1ISO7816Commands::handleWriteData(unsigned char cmd,
 
     if (result.getSW2() != 0x00)
     {
-        char msgtmp[64];
-        sprintf(msgtmp, "Unknown error: %x", result.getSW2());
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, msgtmp);
+        std::ostringstream message; // Same text as the former "Unknown error: %x"
+        message << "Unknown error: " << std::hex << static_cast<unsigned int>(result.getSW2());
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, message.str());
     }
 
     if (result.getData().size() > 0)

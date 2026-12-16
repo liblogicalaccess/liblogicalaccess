@@ -33,6 +33,11 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
 
     explicit DESFireEV2ISO7816Commands(const std::string &cmd_type);
 
+    /**
+     * \brief Wipes the Transaction MAC application key from memory.
+     */
+    ~DESFireEV2ISO7816Commands() override;
+
 
     void changeKeyEV2(uint8_t keyset, uint8_t keyno,
                       std::shared_ptr<DESFireKey> key) override;
@@ -144,9 +149,37 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
 
     void proximityCheck(std::shared_ptr<DESFireKey> key, uint8_t chunk_size) override;
 
+    /**
+     * \brief Selects an application. The card starts a new transaction: host transaction state is reset
+     * (tracking disabled, configuration forgotten), even when the selection fails.
+     */
     void selectApplication(unsigned int aid) override;
     void selectApplication(unsigned int aid1, unsigned int aid2) override;
 
+    /**
+     * \brief Deletes an application. The card aborts the ongoing transaction : host transaction state is reset.
+     */
+    void deleteApplication(unsigned int aid) override;
+
+    /**
+     * \brief Formats the card. The card aborts the ongoing transaction : host transaction state is reset.
+     */
+    void erase() override;
+
+    /**
+     * \brief Deletes a file. Deleting the tracked Transaction MAC file disables transaction proofing:
+     * host transaction state is then reset.
+     */
+    void deleteFile(unsigned char fileno) override;
+
+    /**
+     * \brief Commits the ongoing transaction.
+     *
+     * When the host configuration requires CommitReaderID (see setTransactionReaderIDRequired) and it has not
+     * been executed in this transaction, the commit is refused before anything is sent to the card.
+     *
+     * A 0x0C answer (no change to commit) is not an error : the result has noChanges set and no credential.
+     */
     CommitTransactionResult commitTransaction(bool return_tmac) override;
 
     TransactionMACFileData readTransactionMacFile(unsigned char fileno) override;
@@ -183,6 +216,25 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
 
     ByteVector getTransactionMACInput() const override;
 
+    /**
+     * \brief Declares whether the application's Transaction MAC file requires CommitReaderID
+     * (its access rights reference the CommitReaderID key).
+     *
+     * The library cannot discover this by itself without extra card commands. When required, commitTransaction()
+     * refuses to send a commit without a prior CommitReaderID in the same transaction.
+     * Must be called after configureTransactionMAC / configureTransactionSignature, which reset it to false.
+     *
+     * \throws LibLogicalAccessException If transaction tracking has not been configured.
+     */
+    void setTransactionReaderIDRequired(bool required);
+
+    bool isTransactionReaderIDRequired() const noexcept;
+
+    /**
+     * \brief Whether host side TMI tracking is enabled (by Transaction MAC or Transaction Signature configuration).
+     */
+    bool isTransactionInputTrackingActive() const noexcept;
+
     [[nodiscard]] bool verifyTransactionMAC(const TransactionMACFileData &committed) const override;
 
     /**
@@ -207,10 +259,32 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
 
     int32_t getValue(unsigned char fileno, EncryptionMode mode) override;
 
+    /**
+     * \brief Credit a value file.
+     *
+     * \param value Value from 0x00000000 to 0x7FFFFFFF.
+     * \throws LibLogicalAccessException If the value is out of range, before anything is sent : the card would
+     *         reject it (0x9E), aborting the ongoing transaction and ending the authentication.
+     */
     void credit(unsigned char fileno, unsigned int value, EncryptionMode mode) override;
 
+    /**
+     * \brief Debit a value file.
+     *
+     * \param value Value from 0x00000000 to 0x7FFFFFFF.
+     * \throws LibLogicalAccessException If the value is out of range, before anything is sent : the card would
+     *         reject it (0x9E), aborting the ongoing transaction and ending the authentication.
+     */
     void debit(unsigned char fileno, unsigned int value, EncryptionMode mode) override;
 
+    /**
+     * \brief Limited credit a value file.
+     *
+     * \param value Value from 0x00000000 to 0x7FFFFFFF. The parameter is signed (DESFire EV1 signature) but
+     *        negative values are refused.
+     * \throws LibLogicalAccessException If the value is out of range, before anything is sent : the card would
+     *         reject it (0x9E), aborting the ongoing transaction and ending the authentication.
+     */
     void limitedCredit(unsigned char fileno, int32_t value, EncryptionMode mode) override;
 
     ByteVector readRecords(unsigned char fileno, unsigned int offset, unsigned int length, EncryptionMode mode) override;
@@ -244,7 +318,48 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
                                     unsigned char lc = 0, bool forceLc = false) override;
 
     virtual void validateTransactionMACConfiguration(const ByteVector &applicationTMACKey, const ByteVector &uid) const;
-    
+
+    /**
+     * \brief A card command failed : the card aborts its transaction and ends the authentication, so the host
+     * TMI is discarded and the host session is invalidated (authenticate again before protected commands).
+     *
+     * When the outcome is unknown (transport failure), discarding is also the safe choice : verification can then
+     * only fail, never accept a transaction the host did not fully observe.
+     */
+    void onCardCommandFailed() noexcept override;
+
+    /**
+     * \brief Runs a card operation.
+     * If it throws, the host TMI is discarded (see onCardCommandFailed) and the exception is rethrown.
+     */
+    template <typename Operation>
+    auto runTransactionCommand(const Operation &operation) -> decltype(operation())
+    {
+        try
+        {
+            return operation();
+        }
+        catch (...)
+        {
+            onTransactionAborted();
+            throw;
+        }
+    }
+
+    /**
+     * \brief Shared CommitTransaction implementation.
+     *
+     * \param signatureAllowed True when the card can answer TMC || TSV (DUOX Transaction Signature).
+     */
+    CommitTransactionResult commitTransactionAndTrack(bool return_tmac, bool signatureAllowed);
+
+    /**
+     * \brief Files whose bit is set (byte FileNo / 8, bit FileNo % 8, LSB first) are excluded from the TMI.
+     *
+     * \throws LibLogicalAccessException If transaction tracking has not been configured.
+     */
+    void setTransactionInputExclusionFileMap(std::uint32_t exclusionFileMap);
+
     /**
      * \brief Initializes host side Transaction MAC Input (TMI) tracking.
      *
@@ -264,27 +379,83 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
      *
      * Must be called whenever the selected application changes.
      */
-    void resetApplicationTransactionState();
+    void resetApplicationTransactionState() noexcept;
 
-    void onTransactionCommitted();
-    void onTransactionAborted();
+    /**
+     * \brief Forgets the Transaction MAC key and UID (the key is wiped from memory). TMI tracking is unaffected.
+     *
+     * Transaction MAC and Transaction Signature are exclusive in an application (a single TransactionMAC file):
+     * enabling Transaction Signature must not leave a Transaction MAC configuration of a previous application usable.
+     */
+    void clearTransactionMACConfiguration() noexcept;
 
-    // Shared Transaction Management configuration and lifecycle
+    /**
+     * \brief Keeps the TMI of the transaction the card just committed, for later TMV / TSV verification.
+     */
+    void onTransactionCommitted() noexcept;
+
+    /**
+     * \brief Discards the TMI of the transaction the card just aborted (explicitly or implicitly).
+     * The TMI of the last committed transaction is kept for verification.
+     */
+    void onTransactionAborted() noexcept;
+
+    /**
+     * \brief Whether a non-empty TMI of a successfully committed transaction is available for verification.
+     */
+    bool hasCommittedTransactionMACInput() const noexcept;
+
+    /**
+     * \brief Whether an operation on this file belongs to the TMI.
+     *
+     * True once TMI tracking has been initialized (Transaction MAC or Transaction Signature),
+     * except for the Transaction MAC file itself and files of the TMI exclusion file map.
+     */
+    bool shouldTrackTransactionInput(unsigned char fileno) const noexcept;
+
+    /**
+     * \brief Appends the TMI update of a successful operation, when tracking is active.
+     *
+     * \param appendUpdate Called with an empty DESFireTransactionMACInput to fill with the operation update.
+     */
+    template <typename AppendUpdate>
+    void appendTransactionInput(const AppendUpdate &appendUpdate)
+    {
+        DESFireTransactionMACInput update;
+        appendUpdate(update);
+        transactionMACInput_.appendUpdate(update.data());
+    }
+
+    /**
+     * \brief Appends the TMI update of a successful operation on a file, when that file is tracked.
+     */
+    template <typename AppendUpdate>
+    void trackTransactionInput(unsigned char fileno, const AppendUpdate &appendUpdate)
+    {
+        if (shouldTrackTransactionInput(fileno))
+            appendTransactionInput(appendUpdate);
+    }
+
+    // Shared Transaction Management configuration and lifecycle.
+    // Active once TMI tracking has been initialized, by Transaction MAC or Transaction Signature configuration.
     unsigned char transactionManagementFileNo_ = 0xFF;
     TransactionMACState transactionMACState_   = TransactionMACState::Disabled;
 
-    // Transaction MAC Input (TMI) shared tracking
+    // Transaction MAC Input (TMI) shared by Transaction MAC and Transaction Signature
     DESFireTransactionMACInput transactionMACInput_;
     ByteVector lastCommittedTransactionMACInput_;
-    bool hasCommittedTransactionMACInput_ = false;
 
     // Mechanism specific TMAC/Transaction MAC Value (TMAC/TMV) configuration
     ByteVector transactionMACKey_;
     ByteVector transactionMACUID_;
     bool transactionMACConfigured_ = false;
 
+    // Files excluded from the TMI (DUOX TMI exclusion file map, as configured in the Transaction MAC file)
+    std::uint32_t transactionInputExclusionFileMap_ = 0;
+
     // ReaderID
-    bool readerIDCommitted_ = false;
+    bool readerIDCommitted_ = false; // CommitReaderID succeeded in the ongoing transaction
+    bool readerIDRequired_  = false; // Host configuration : the Transaction MAC file requires CommitReaderID
 
   private:
 
@@ -326,9 +497,12 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
         unsigned char actualkeySetVersion, unsigned char rollkeyno,
         bool specificCapabilityData, bool specificVCKeys);
 
-    bool shouldTrackTransactionInput(unsigned char fileno) const;
-    bool shouldTrackTransactionMAC(unsigned char fileno) const;
-
+    /**
+     * \brief Record size of a linear or cyclic record file, read from its file settings.
+     *
+     * \throws LibLogicalAccessException If the file is not a record file or its record size is zero.
+     */
+    std::uint32_t getRecordFileRecordSize(unsigned char fileno, const char *operation);
 
 };
 
