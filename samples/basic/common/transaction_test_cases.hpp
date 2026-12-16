@@ -34,6 +34,7 @@ using logicalaccess::DESFireEV2ISO7816Commands;
 using logicalaccess::DESFireKey;
 using logicalaccess::DESFireKeyType;
 using logicalaccess::EncryptionMode;
+using logicalaccess::LibLogicalAccessException;
 
 // ----------------------------------------
 // Test application layout (identical on every card)
