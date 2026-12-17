@@ -9,7 +9,6 @@ class LLAConan(ConanFile):
     url = "https://github.com/liblogicalaccess/liblogicalaccess"
     description = "LLA RFID library"
     settings = "os", "compiler", "build_type", "arch"
-    requires = 'boost/1.91.0', 'openssl/3.6.3', 'nlohmann_json/3.12.0', 'zlib/1.3.2'
     options = {'LLA_BUILD_PKCS': [True, False], 'LLA_BUILD_RFIDEAS': [True, False], 'LLA_BUILD_LIBUSB': [True, False], 'LLA_BUILD_TPM': [True, False]}
     default_options = { 'LLA_BUILD_PKCS': True, 'LLA_BUILD_LIBUSB': False, 'LLA_BUILD_RFIDEAS': True, 'LLA_BUILD_TPM': False }
     revision_mode = "scm"
@@ -26,6 +25,10 @@ class LLAConan(ConanFile):
             del self.options.LLA_BUILD_RFIDEAS
        
     def requirements(self):
+        self.requires('boost/1.91.0')
+        self.requires('openssl/3.6.3')
+        self.requires('nlohmann_json/3.12.0')
+        self.requires('zlib/1.3.2')
         if self.options.LLA_BUILD_PKCS:
             self.requires('cppkcs11/1.2')
         if self.options.LLA_BUILD_LIBUSB:

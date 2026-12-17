@@ -23,7 +23,8 @@ How to build?
 ----------------
 See [build page](https://github.com/liblogicalaccess/liblogicalaccess/wiki/Build-Liblogicalaccess).
 
-### Windows TPM key storage
+Windows TPM key storage
+----------------
 
 TPM support is optional and disabled by default. It requires a TPM 2.0 with
 AES-CBC and `TPM2_EncryptDecrypt2`, access through Windows TBS, and a
@@ -82,7 +83,8 @@ To test ambiguous Name lookup, set `LLA_TPM_TEST_DUPLICATE_NAME` to the Name
 of a test object persisted under multiple handles and `LLA_TPM_TEST_AUTH` to a
 nonempty hex value. The test only lists and reads the objects.
 
-### Key serialization
+Key serialization
+----------------
 
 Key serialization writes key bytes only for computer-memory storage. For
 reader, SAM, PKCS#11 and TPM storage, it writes an empty `Data` field while
