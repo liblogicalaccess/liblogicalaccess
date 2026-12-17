@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # by Conan options. It is important, for consistency, to keep those defaults
 # in sync with conafile.py
 set(LLA_BUILD_PKCS TRUE CACHE BOOL "Build PKCS11 support")
+set(LLA_BUILD_TPM FALSE CACHE BOOL "Build Windows TPM 2.0 key storage")
 
 include(GenerateExportHeader)
 
@@ -21,6 +22,12 @@ find_package(OpenSSL)
 find_package(nlohmann_json)
 if (LLA_BUILD_PKCS)
     find_package(cppkcs11)
+endif ()
+if (LLA_BUILD_TPM)
+    if (NOT WIN32)
+        message(FATAL_ERROR "TPM key storage currently supports Windows only")
+    endif ()
+    find_package(tpm2-tss REQUIRED CONFIG)
 endif ()
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
@@ -103,6 +110,10 @@ target_link_libraries(logicalaccess PUBLIC
         Boost::boost
         nlohmann_json::nlohmann_json
         )
+if (LLA_BUILD_TPM)
+    target_compile_definitions(logicalaccess PRIVATE LLA_BUILD_TPM)
+    target_link_libraries(logicalaccess PRIVATE tpm2-tss::tpm2-tss)
+endif ()
 
 # Wrong, fix /plugins/
 target_include_directories(logicalaccess PUBLIC
