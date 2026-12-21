@@ -12,10 +12,46 @@
 
 namespace logicalaccess
 {
+namespace
+{
+/// The first byte of a capability container that announces NDEF.
+const unsigned char NDEF_MAGIC_NUMBER = 0xE1;
+
+bool isNdefCapabilityContainer(const ByteVector &page3)
+{
+    // A PC/SC reader may return more than the four bytes of the page.
+    return page3.size() >= 4 && page3[0] == NDEF_MAGIC_NUMBER;
+}
+
+bool isBlankPage(const ByteVector &page3)
+{
+    return page3.size() >= 4 && page3[0] == 0x00 && page3[1] == 0x00 &&
+           page3[2] == 0x00 && page3[3] == 0x00;
+}
+} // namespace
+
 void NFCTag2CardService::writeCapabilityContainer() const
 {
     std::shared_ptr<MifareUltralightCommands> mfucmd(
         getMifareUltralightChip()->getMifareUltralightCommands());
+
+    // Page 3 of these tags is one-time programmable: a write ORs the new bits into the
+    // old ones and no bit can be cleared again. A capability container that is there is
+    // valid and stays as it is; a write would only change it for the worse (the value
+    // computed below is not the one of every chip: an NTAG215 has 0x3E, this gives
+    // 0x3D, and 0x3E | 0x3D is 0x3F). Only a blank page is formatted.
+    const ByteVector current = mfucmd->readPage(3);
+    if (isNdefCapabilityContainer(current))
+    {
+        return;
+    }
+    if (!isBlankPage(current))
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "Page 3 holds data that is not an NDEF capability "
+                                 "container. It is not overwritten.");
+    }
+
     unsigned short nbblocks = getMifareUltralightChip()->getNbBlocks();
 
     ByteVector CC;
@@ -34,11 +70,36 @@ void NFCTag2CardService::writeNDEF(std::shared_ptr<NdefMessage> records)
             getMifareUltralightChip()->getService(CST_STORAGE));
     std::shared_ptr<MifareUltralightLocation> location(new MifareUltralightLocation());
     location->page = 4;
+    const ByteVector tlv = NdefMessage::NdefMessageToTLV(records);
+
+    // Format a blank tag, keep the capability container of a formatted one.
     writeCapabilityContainer();
 
+    // What the capability container promises is checked before anything is written. A
+    // message that is longer than the data area would run into the lock, configuration
+    // and password pages behind it.
+    const ByteVector cc =
+        getMifareUltralightChip()->getMifareUltralightCommands()->readPage(3);
+    if (!isNdefCapabilityContainer(cc))
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "The tag is not formatted for NDEF.");
+    }
+    if ((cc[3] & 0x0F) != 0x00)
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "The capability container of the tag does not allow "
+                                 "writing.");
+    }
+    if (tlv.size() > static_cast<size_t>(cc[2]) * 8)
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "The NDEF message does not fit into the data area of "
+                                 "the tag.");
+    }
+
     storage->writeData(location, std::shared_ptr<AccessInfo>(),
-                       std::shared_ptr<AccessInfo>(),
-                       NdefMessage::NdefMessageToTLV(records), CB_AUTOSWITCHAREA);
+                       std::shared_ptr<AccessInfo>(), tlv, CB_AUTOSWITCHAREA);
 }
 
 void NFCTag2CardService::writeData(std::shared_ptr<NfcData> records, int addr)
@@ -163,9 +224,15 @@ void NFCTag2CardService::eraseNDEF()
     std::shared_ptr<MifareUltralightCommands> mfucmd(
         getMifareUltralightChip()->getMifareUltralightCommands());
 
-    // Overwrite capability container
-    ByteVector CC(4, 0x00);
-    mfucmd->writePage(3, CC);
+    // The capability container cannot be cleared on these tags (page 3 is one-time
+    // programmable), and a tag without one is no longer an NDEF tag. The message is
+    // erased by writing an empty NDEF message TLV at the start of the data area.
+    if (!isNdefCapabilityContainer(mfucmd->readPage(3)))
+    {
+        return; // not formatted: there is no message
+    }
+    ByteVector emptyMessage = {0x03, 0x00, 0xFE, 0x00};
+    mfucmd->writePage(4, emptyMessage);
 }
 
 int NFCTag2CardService::checkForReservedArea(unsigned int i)
