@@ -222,7 +222,80 @@ TEST(NfcTag2CapabilityContainer, EraseNdefLeavesTheCapabilityContainerAndEmpties
 
     EXPECT_EQ(NTAG215_CC, tag.page(3));
     EXPECT_EQ(0u, tag.commands->writesToPage(3));
-    EXPECT_EQ(ByteVector({0x03, 0x00, 0xFE, 0x00}), tag.page(4));
+    // An empty NDEF message TLV and the terminator. The fourth byte is behind the
+    // terminator and is not looked at by a reader.
+    const ByteVector firstPage = tag.page(4);
+    EXPECT_EQ(ByteVector({0x03, 0x00, 0xFE}), ByteVector(firstPage.begin(), firstPage.begin() + 3));
+}
+
+TEST(NfcTag2CapabilityContainer, EraseNdefLeavesTheLockAndMemoryControlTlvsInFrontOfTheMessage)
+{
+    // The control TLVs come first and tell where the lock bytes and the reserved
+    // memory are. The message starts behind them, at byte 10: here it crosses a page.
+    const ByteVector lockControl   = {0x01, 0x03, 0xA0, 0x10, 0x44};
+    const ByteVector memoryControl = {0x02, 0x03, 0xF0, 0x30, 0x33};
+    ByteVector data = lockControl;
+    data.insert(data.end(), memoryControl.begin(), memoryControl.end());
+    const ByteVector message = NdefMessage::NdefMessageToTLV(textMessage("hello"));
+    data.insert(data.end(), message.begin(), message.end());
+    Tag tag = makeTag(NTAG215_CC, 126, data);
+
+    tag.service->eraseNDEF();
+
+    const ByteVector area(tag.commands->memory().begin() + 16,
+                          tag.commands->memory().begin() + 16 + 13);
+    EXPECT_EQ(ByteVector(data.begin(), data.begin() + 10), ByteVector(area.begin(), area.begin() + 10));
+    EXPECT_EQ(ByteVector({0x03, 0x00, 0xFE}), ByteVector(area.begin() + 10, area.end()));
+    // Pages 4 and 5 (the control TLVs) are not written; the message starts in page 6.
+    EXPECT_EQ(std::vector<int>({6, 7}), tag.commands->writes());
+    EXPECT_EQ(NTAG215_CC, tag.page(3));
+}
+
+TEST(NfcTag2CapabilityContainer, EraseNdefLeavesTheNullTlvsInFrontOfTheMessage)
+{
+    ByteVector data = {0x00, 0x00};
+    const ByteVector message = NdefMessage::NdefMessageToTLV(textMessage("hello"));
+    data.insert(data.end(), message.begin(), message.end());
+    Tag tag = makeTag(NTAG215_CC, 126, data);
+
+    tag.service->eraseNDEF();
+
+    const ByteVector area(tag.commands->memory().begin() + 16,
+                          tag.commands->memory().begin() + 16 + 5);
+    EXPECT_EQ(ByteVector({0x00, 0x00, 0x03, 0x00, 0xFE}), area);
+}
+
+TEST(NfcTag2CapabilityContainer, EraseNdefTwiceWritesOnce)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, NdefMessage::NdefMessageToTLV(textMessage("hello")));
+
+    tag.service->eraseNDEF();
+    const size_t afterTheFirst = tag.commands->writes().size();
+    tag.service->eraseNDEF();
+
+    EXPECT_EQ(1u, afterTheFirst);
+    EXPECT_EQ(afterTheFirst, tag.commands->writes().size());
+}
+
+TEST(NfcTag2CapabilityContainer, EraseNdefOfAnEmptyMessageWritesNothing)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, {0x03, 0x00, 0xFE, 0x00});
+
+    tag.service->eraseNDEF();
+
+    EXPECT_TRUE(tag.commands->writes().empty());
+}
+
+TEST(NfcTag2CapabilityContainer, EraseNdefWritesNothingWhenOnlyControlTlvsFillTheArea)
+{
+    // 0x01 = 8 bytes of data area: a Lock Control TLV and three NULL TLVs fill it. There
+    // is no room for a message, and the bytes behind the area are not ours.
+    Tag tag = makeTag({0xE1, 0x10, 0x01, 0x00}, 126,
+                      {0x01, 0x03, 0xA0, 0x10, 0x44, 0x00, 0x00, 0x00});
+
+    tag.service->eraseNDEF();
+
+    EXPECT_TRUE(tag.commands->writes().empty());
 }
 
 TEST(NfcTag2CapabilityContainer, EraseNdefOfATagWithoutNdefWritesNothing)

@@ -28,6 +28,36 @@ bool isBlankPage(const ByteVector &page3)
     return page3.size() >= 4 && page3[0] == 0x00 && page3[1] == 0x00 &&
            page3[2] == 0x00 && page3[3] == 0x00;
 }
+
+/**
+ * The offset in the data area (which starts at page 4) of the first TLV that is not a
+ * NULL TLV, a Lock Control TLV or a Memory Control TLV: this is where the NDEF message
+ * TLV starts, or would start. The control TLVs come first and describe the tag; they
+ * are not part of the message. Returns the size of the area when it holds nothing else.
+ */
+size_t firstMessageTlvOffset(const ByteVector &area)
+{
+    size_t i = 0;
+    while (i < area.size())
+    {
+        if (area[i] == 0x00) // NULL TLV, one byte
+        {
+            ++i;
+            continue;
+        }
+        if ((area[i] != 0x01 && area[i] != 0x02) || i + 1 >= area.size())
+        {
+            break;
+        }
+        const size_t length = area[i + 1];
+        if (i + 2 + length > area.size())
+        {
+            break;
+        }
+        i += 2 + length;
+    }
+    return i;
+}
 } // namespace
 
 void NFCTag2CardService::writeCapabilityContainer() const
@@ -226,13 +256,47 @@ void NFCTag2CardService::eraseNDEF()
 
     // The capability container cannot be cleared on these tags (page 3 is one-time
     // programmable), and a tag without one is no longer an NDEF tag. The message is
-    // erased by writing an empty NDEF message TLV at the start of the data area.
-    if (!isNdefCapabilityContainer(mfucmd->readPage(3)))
+    // erased by writing an empty NDEF message TLV (03 00) and a terminator (FE) where
+    // the message starts. That is not always the first byte of the data area: the Lock
+    // Control and Memory Control TLVs may come first, and they stay as they are (they
+    // tell where the lock bytes and the reserved memory of the tag are). Only the bytes
+    // that change are written, so that erasing twice writes once.
+    const ByteVector cc = mfucmd->readPage(3);
+    if (!isNdefCapabilityContainer(cc))
     {
         return; // not formatted: there is no message
     }
-    ByteVector emptyMessage = {0x03, 0x00, 0xFE, 0x00};
-    mfucmd->writePage(4, emptyMessage);
+    const size_t areaSize = static_cast<size_t>(cc[2]) * 8;
+    if (areaSize == 0)
+    {
+        return; // no data area
+    }
+
+    ByteVector area = mfucmd->readPages(4, 4 + static_cast<int>(areaSize / 4) - 1);
+    if (area.size() > areaSize)
+    {
+        area.resize(areaSize); // a PC/SC reader may return more than it was asked for
+    }
+    const size_t start = firstMessageTlvOffset(area);
+    const size_t lastPage = (start + 2) / 4;
+    if (start + 3 > area.size() || (lastPage + 1) * 4 > area.size())
+    {
+        return; // the control TLVs fill the area: there is no room for a message
+    }
+
+    ByteVector erased = area;
+    erased[start]     = 0x03; // NDEF message TLV ...
+    erased[start + 1] = 0x00; // ... of length 0
+    erased[start + 2] = 0xFE; // terminator
+    for (size_t page = start / 4; page <= lastPage; ++page)
+    {
+        const ByteVector before(area.begin() + page * 4, area.begin() + page * 4 + 4);
+        const ByteVector after(erased.begin() + page * 4, erased.begin() + page * 4 + 4);
+        if (after != before)
+        {
+            mfucmd->writePage(4 + static_cast<int>(page), after);
+        }
+    }
 }
 
 int NFCTag2CardService::checkForReservedArea(unsigned int i)
