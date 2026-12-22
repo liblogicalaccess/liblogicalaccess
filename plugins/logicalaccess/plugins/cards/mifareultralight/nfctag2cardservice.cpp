@@ -88,43 +88,21 @@ void NFCTag2CardService::writeData(std::shared_ptr<NfcData> records, int addr)
 
 std::shared_ptr<NdefMessage> NFCTag2CardService::readNDEF()
 {
-    std::shared_ptr<MifareUltralightCommands> mfucmd(
-        getMifareUltralightChip()->getMifareUltralightCommands());
-    std::vector<std::shared_ptr<NfcData>> dataList;
-    ByteVector res;
-    std::shared_ptr<NdefMessage> ret = nullptr;
-
-    ByteVector CC = mfucmd->readPage(3);
-    // Only take care if NDEF is present
-    if (CC.size() >= 4 && CC[0] == 0xE1)
+    // readData() reads the capability container and the data area and skips the
+    // reserved areas. readNDEF() used to carry its own copy of that loop, which stored
+    // the result of checkForReservedArea() (-1 when the position is not in a reserved
+    // area) in an unsigned int and compared it with 0: on every tag with a data area it
+    // added UINT_MAX to the index, which the loop increment turned into "stay on
+    // index 0", so the call never returned.
+    const std::vector<std::shared_ptr<NfcData>> dataList = readData();
+    for (const auto &data : dataList)
     {
-        if (CC[2] > 0)
+        if (data->getType() == NDEF_MESSAGE)
         {
-            // Read all available data from data blocks
-            ByteVector data = mfucmd->readPages(4, 4 + (CC[2] * 2) - 1);
-            //ndef            = NdefMessage::TLVToNdefMessage(data);
-            fillMemoryList(data);
-            unsigned int size = static_cast<unsigned int>(data.size());
-            unsigned int r;
-            for (unsigned int i = 0; i != size; i++)
-            {
-              if ((r = checkForReservedArea(i)) != 0)
-                i += r;
-              else
-                res.push_back(data[i]);
-            }
-            dataList = NfcData::tlvToData(res);
+            return std::dynamic_pointer_cast<NdefMessage>(data);
         }
     }
-    for (unsigned int i = 0; i != dataList.size(); i++)
-    {
-      if (dataList[i]->getType() == NDEF_MESSAGE)
-      {
-        ret = std::dynamic_pointer_cast<NdefMessage>(dataList[i]);
-        break ;
-      }
-    }
-    return  ret;
+    return nullptr;
 }
 
 std::vector<std::shared_ptr<NfcData>> NFCTag2CardService::readData()
@@ -170,7 +148,7 @@ void NFCTag2CardService::eraseNDEF()
 
 int NFCTag2CardService::checkForReservedArea(unsigned int i)
 {
-  unsigned int res = -1;
+  int res = -1;
   unsigned int size = static_cast<unsigned int>(_memoryList.size());
 
   for (unsigned int j = 0; j != size; j++)
@@ -187,16 +165,31 @@ void NFCTag2CardService::fillMemoryList(ByteVector data)
 {
   _memoryList.clear();
   size_t size =  data.size();
-  for (size_t i = 0; i != size; i++)
+  size_t i = 0;
+  // The Lock Control and Memory Control TLVs come first, before the NDEF message TLV.
+  // Walk the TLVs and stop at the first one that is neither of them. Looking for the
+  // byte 0x02 anywhere in the data would also find it inside the NDEF message (a text
+  // record has 0x02 as the length of "en") and invent a reserved area there.
+  while (i < size)
   {
-    if (data[i] == 0x02 && i + 5 < size)
+    if (data[i] == 0x00) // NULL TLV, one byte
+    {
+      i++;
+      continue;
+    }
+    if ((data[i] != 0x01 && data[i] != 0x02) || i + 1 >= size)
+      break;
+    const size_t length = data[i + 1];
+    if (i + 2 + length > size)
+      break;
+    if (data[i] == 0x02 && length == 3)
     {
       MemoryData md;
       md.byteAddr = data[i + 2];
       md.size = data[i + 3];
       _memoryList.push_back(md);
-      i+=4;
     }
+    i += 2 + length;
   }
 }
 }

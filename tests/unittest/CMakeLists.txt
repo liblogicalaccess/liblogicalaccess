@@ -51,6 +51,10 @@ add_gtest_test(test_signature.cpp)
 add_gtest_test(test_tlv.cpp)
 add_gtest_test(test_asn1.cpp)
 add_gtest_test(test_nfc_data_management.cpp)
+add_gtest_test(test_nfctag2cardservice.cpp)
+target_link_libraries(test_nfctag2cardservice PUBLIC mifareultralightcards)
+# A regression of the endless loop must end the test, not the build job.
+set_tests_properties(test_nfctag2cardservice PROPERTIES TIMEOUT 120)
 add_gtest_test(test_desfirecrypto.cpp)
 add_gtest_test(test_desfireauthentication.cpp)
 add_gtest_test(test_samauthentication.cpp)
@@ -136,6 +140,7 @@ if(WIN32)
         COMMAND_EXPAND_LISTS
         VERBATIM
     )
+    add_dependencies(test_nfctag2cardservice unittest_runtime)
     add_dependencies(test_librarymanager unittest_runtime)
     add_dependencies(test_pcscreaderunit unittest_runtime)
     add_dependencies(test_transactionmanagement unittest_runtime)
