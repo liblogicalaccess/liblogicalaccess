@@ -136,6 +136,15 @@ class LLA_CARDS_EPASS_API EPassUtils
     static EPassDG1 parse_dg1(const ByteVector &raw);
 
     /**
+     * Create a timepoint object from the YYMMDD ascii array of a birth date.
+     *
+     * The most recent century that is not in the future is used.
+     */
+    static std::chrono::system_clock::time_point
+    parse_birthdate(const ByteVector &in, std::chrono::system_clock::time_point now =
+                                              std::chrono::system_clock::now());
+
+    /**
      * Create a timepoint object from an YYMMDD ascii array.
      *
      * @param millenium_limit represents highest value for a date

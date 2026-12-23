@@ -235,10 +235,12 @@ EPassDG2::BioInfo EPassUtils::parse_dg2_entry(ByteVector::const_iterator &itr,
     EXCEPTION_ASSERT_WITH_LOG((*itr == 0x5F || *itr == 0x7F) && *(itr + 1) == 0x2E &&
                                   *(itr + 2) == 0x82,
                               LibLogicalAccessException, "Cannot parse DG2 entry 2");
+    // 5F2E: ISO/IEC 19794. 7F2E: ISO/IEC 39794, which is not decoded.
+    const bool iso19794  = *itr == 0x5F;
     uint16_t data_length = *(itr + 3) << 8 | *(itr + 4);
     itr += 5;
     has_enough_byte(data_length, "biometric data");
-    if (bio.format_type_ == ByteVector{0x00, 0x08})
+    if (iso19794 && bio.format_type_ == ByteVector{0x00, 0x08})
     {
         has_enough_byte(46, "Ignoring additional unknown data.");
         bio.facial_record_header_ = ByteVector(itr, itr + 14);
@@ -253,6 +255,8 @@ EPassDG2::BioInfo EPassUtils::parse_dg2_entry(ByteVector::const_iterator &itr,
         itr += 20 + nb_features * 8 + 12;
 
         uint16_t image_offset = static_cast<uint16_t>(14 + 20 + 12 + (8 * nb_features));
+        EXCEPTION_ASSERT_WITH_LOG(data_length >= image_offset, LibLogicalAccessException,
+                                  "Failed to parse DG2 entry: invalid data length.");
         bio.image_data_       = ByteVector(itr, itr + data_length - image_offset);
         itr += data_length - image_offset;
     }
@@ -325,9 +329,15 @@ EPassDG1 EPassUtils::parse_dg1(const ByteVector &raw)
     has_enough_byte(mrz_size, "MRZ");
 
     // all expiration dates are assumed to be 20XX.
-    auto extract_date = [&](int millenium_limit) {
-        has_enough_byte(6, "Date");
-        const auto date = parse_dg1_date(ByteVector(itr, itr + 6), millenium_limit);
+    auto extract_expiration = [&]() {
+        has_enough_byte(6, "Expiration date");
+        const auto date = parse_dg1_date(ByteVector(itr, itr + 6), 100);
+        itr += 6;
+        return date;
+    };
+    auto extract_birthdate = [&]() {
+        has_enough_byte(6, "Birth date");
+        const auto date = parse_birthdate(ByteVector(itr, itr + 6));
         itr += 6;
         return date;
     };
@@ -339,10 +349,10 @@ EPassDG1 EPassUtils::parse_dg1(const ByteVector &raw)
         dg1.doc_no_              = extract_str(9);
         dg1.checksum_doc_no_     = extract_str(1);
         dg1.optional_data_       = extract_str(15);
-        dg1.birthdate_           = extract_date(16);
+        dg1.birthdate_           = extract_birthdate();
         dg1.checksum_birthdate_  = extract_str(1);
         dg1.gender_              = extract_str(1);
-        dg1.expiration_          = extract_date(100);
+        dg1.expiration_          = extract_expiration();
         dg1.checksum_expiration_ = extract_str(1);
         dg1.nationality_         = extract_str(3);
         extract_str(11); // Optional data of the second line.
@@ -359,10 +369,10 @@ EPassDG1 EPassUtils::parse_dg1(const ByteVector &raw)
     dg1.doc_no_              = extract_str(9);
     dg1.checksum_doc_no_     = extract_str(1);
     dg1.nationality_         = extract_str(3);
-    dg1.birthdate_           = extract_date(16);
+    dg1.birthdate_           = extract_birthdate();
     dg1.checksum_birthdate_  = extract_str(1);
     dg1.gender_              = extract_str(1);
-    dg1.expiration_          = extract_date(100);
+    dg1.expiration_          = extract_expiration();
     dg1.checksum_expiration_ = extract_str(1);
     dg1.optional_data_       = extract_str(td3 ? 14 : 7);
     if (td3)
@@ -371,6 +381,13 @@ EPassDG1 EPassUtils::parse_dg1(const ByteVector &raw)
         extend_doc_no(dg1.doc_no_, dg1.checksum_doc_no_, dg1.optional_data_);
     dg1.checksum_ = extract_str(1);
     return dg1;
+}
+
+std::chrono::system_clock::time_point
+EPassUtils::parse_birthdate(const ByteVector &in, std::chrono::system_clock::time_point now)
+{
+    const auto date = parse_dg1_date(in, 100); // 20XX
+    return date > now ? parse_dg1_date(in, -1) : date;
 }
 
 std::chrono::system_clock::time_point EPassUtils::parse_dg1_date(const ByteVector &in,
@@ -396,5 +413,15 @@ std::chrono::system_clock::time_point EPassUtils::parse_dg1_date(const ByteVecto
     else
         date.tm_year = 100 + year;
 
-    return std::chrono::system_clock::from_time_t(mktime(&date));
+    // On Windows, mktime() does not support the dates before 1970. The calendar repeats
+    // itself every 28 years between 1901 and 2099.
+    time_t offset = 0;
+#ifdef _WIN32
+    while (date.tm_year <= 70)
+    {
+        date.tm_year += 28;
+        offset += 10227 * 24 * 3600;
+    }
+#endif
+    return std::chrono::system_clock::from_time_t(mktime(&date) - offset);
 }

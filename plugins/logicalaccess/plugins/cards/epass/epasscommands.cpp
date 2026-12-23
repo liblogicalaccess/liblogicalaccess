@@ -4,7 +4,6 @@
 #include <exception>
 #include <iomanip>
 #include <logicalaccess/bufferhelper.hpp>
-#include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/cards/iso7816/readercardadapters/iso7816readercardadapter.hpp>
 
 using namespace logicalaccess;
@@ -28,6 +27,7 @@ bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
 
     const bool had_session = crypto_->secureMode();
     crypto_->reset();
+    card_access_.clear();
 
     std::exception_ptr pace_error;
     const auto infos = readPACEInfos(had_session);
@@ -44,6 +44,7 @@ bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
             pace_error = std::current_exception();
             crypto_->reset();
             current_app_.clear();
+            card_access_.clear();
         }
     }
 
@@ -58,6 +59,7 @@ bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
     // Also attempted after a PACE failure, as most of the chips support both until 2028.
     try
     {
+        card_access_.clear();
         return authenticateBAC(mrz);
     }
     catch (const std::exception &e)
@@ -92,7 +94,8 @@ std::vector<EPassPACEInfo> EPassCommands::readPACEInfos(bool had_session)
 
     try
     {
-        return EPassPACE::parse_card_access(readCardAccess());
+        card_access_ = readCardAccess();
+        return EPassPACE::parse_card_access(card_access_);
     }
     catch (const LibLogicalAccessException &e)
     {
@@ -103,21 +106,40 @@ std::vector<EPassPACEInfo> EPassCommands::readPACEInfos(bool had_session)
 
 ByteVector EPassCommands::readCardAccess() const
 {
+    const auto data = readFile({0x01, 0x1C});
+    EXCEPTION_ASSERT_WITH_LOG(data[0] == 0x31, LibLogicalAccessException,
+                              "Invalid EF.CardAccess file.");
+    return data;
+}
+
+ByteVector EPassCommands::getSessionCardAccess() const
+{
+    return card_access_;
+}
+
+ByteVector EPassCommands::readDataGroup(unsigned char number) const
+{
+    EXCEPTION_ASSERT_WITH_LOG(number >= 1 && number <= 16, LibLogicalAccessException,
+                              "Invalid data group number.");
+    return readFile({0x01, number});
+}
+
+ByteVector EPassCommands::readFile(const ByteVector &file_id) const
+{
     auto iso7816cmd = getISO7816Commands();
-    iso7816cmd->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI, {0x01, 0x1C});
+    iso7816cmd->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI, file_id);
 
     // Tag, and up to 3 bytes of length.
     auto data = iso7816cmd->readBinary(4, 0);
-    EXCEPTION_ASSERT_WITH_LOG(data.size() == 4 && data[0] == 0x31 && data[1] <= 0x82 &&
-                                  data[1] != 0x80,
-                              LibLogicalAccessException, "Invalid EF.CardAccess file.");
+    EXCEPTION_ASSERT_WITH_LOG(data.size() == 4 && data[1] <= 0x82 && data[1] != 0x80,
+                              LibLogicalAccessException, "Unsupported file header.");
     size_t size = 2 + data[1];
     if (data[1] == 0x81)
         size = 3 + data[2];
     else if (data[1] == 0x82)
         size = 4 + (data[2] << 8 | data[3]);
     EXCEPTION_ASSERT_WITH_LOG(size >= data.size(), LibLogicalAccessException,
-                              "EF.CardAccess is too short.");
+                              "The file is too short.");
     readRemaining(data, size - data.size());
     return data;
 }
@@ -285,23 +307,13 @@ void EPassCommands::setReaderCardAdapter(std::shared_ptr<ReaderCardAdapter> adap
 
 EPassDG1 EPassCommands::readDG1() const
 {
-    getISO7816Commands()->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI,
-                                     {0x01, 0x01});
-    auto raw = readEF(1, 1);
-    return EPassUtils::parse_dg1(raw);
+    return EPassUtils::parse_dg1(readDataGroup(1));
 }
 
 EPassDG2 EPassCommands::readDG2()
 {
     LLA_LOG_CTX("EPassCommands::readDG2");
-    getISO7816Commands()->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI,
-                                     {0x01, 0x02});
-
-    // File tag is 2 bytes and size is 2 bytes too.
-    auto dg2_raw = readEF(2, 2);
-
-    auto dg2 = EPassUtils::parse_dg2(dg2_raw);
-    return dg2;
+    return EPassUtils::parse_dg2(readDataGroup(2));
 }
 
 ByteVector EPassCommands::readEF(uint8_t size_bytes, uint8_t size_offset) const
@@ -331,6 +343,9 @@ void EPassCommands::readRemaining(ByteVector &ef_raw, size_t length) const
     auto iso7816cmd = getISO7816Commands();
     while (length)
     {
+        // The offset of READ BINARY is limited to 15 bits.
+        EXCEPTION_ASSERT_WITH_LOG(ef_raw.size() <= 0x7FFF, LibLogicalAccessException,
+                                  "The file is too large.");
         // Keep the protected response within the short APDU limit.
         const size_t to_read = std::min<size_t>(length, 100);
         const auto data      = iso7816cmd->readBinary(to_read, ef_raw.size());
@@ -343,27 +358,5 @@ void EPassCommands::readRemaining(ByteVector &ef_raw, size_t length) const
 
 ByteVector EPassCommands::readSOD() const
 {
-    auto hash_1 = compute_hash({1, 1});
-    auto hash_2 = compute_hash({1, 2});
-
-    getISO7816Commands()->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI,
-                                     {0x01, 0x1D});
-    auto tmp = readEF(2, 2);
-    return tmp;
-}
-
-ByteVector EPassCommands::compute_hash(const ByteVector &file_id) const
-{
-    getISO7816Commands()->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI,
-                                     file_id);
-
-    ByteVector content;
-    if (file_id == ByteVector{1, 1})
-        content = readEF(1, 1);
-    else if (file_id == ByteVector{1, 2})
-        content = readEF(2, 2);
-
-    // Hash algorithm can vary.
-    return openssl::SHA1Hash(content);
-    // return openssl::SHA256Hash(content);
+    return readFile({0x01, 0x1D});
 }

@@ -323,3 +323,44 @@ TEST(test_epass_utils, test_is_expired)
     ASSERT_FALSE(EPassUtils::is_expired("20510101000000Z", now));
     ASSERT_THROW(EPassUtils::is_expired("", now), LibLogicalAccessException);
 }
+
+TEST(test_epass_utils, test_parse_birthdate)
+{
+    const auto parse = [](const std::string &date) {
+        // 2026-12-23 12:00:00 UTC
+        const auto now = std::chrono::system_clock::from_time_t(1798027200);
+        return EPassUtils::parse_birthdate(ByteVector(date.begin(), date.end()), now);
+    };
+    const auto expected = [](int year, int month, int day) {
+        std::tm date = {};
+        date.tm_year = year - 1900;
+        date.tm_mon  = month - 1;
+        date.tm_mday = day;
+        return std::chrono::system_clock::from_time_t(std::mktime(&date));
+    };
+
+    ASSERT_EQ(expected(2017, 3, 4), parse("170304"));
+    ASSERT_EQ(expected(2026, 12, 1), parse("261201"));
+    ASSERT_EQ(expected(2000, 1, 1), parse("000101"));
+    ASSERT_EQ(expected(1979, 4, 10), parse("790410"));
+
+    // Before 1970, which mktime() does not support on Windows. The time zone rules may
+    // have changed since then.
+    const auto hours = [](std::chrono::system_clock::time_point date) {
+        return std::chrono::duration_cast<std::chrono::hours>(date.time_since_epoch()).count();
+    };
+    ASSERT_NEAR(-1967 * 24, hours(parse("640813")), 15);  // 1964-08-13
+    ASSERT_NEAR(-15714 * 24, hours(parse("261224")), 15); // 1926-12-24
+}
+
+TEST(test_epass_utils, test_parse_dg2_iso_39794)
+{
+    // The data block is not decoded, contrary to the ISO/IEC 19794 one.
+    const auto raw = BufferHelper::fromHexString("758200227F6182001D0201017F60820015"
+                                                 "A1088702010188020008"
+                                                 "7F2E820006A10465020102");
+    const auto dg2 = EPassUtils::parse_dg2(raw);
+    ASSERT_EQ(1, dg2.infos_.size());
+    ASSERT_TRUE(dg2.infos_[0].image_data_.empty());
+    ASSERT_EQ(BufferHelper::fromHexString("A10465020102"), dg2.infos_[0].raw_bio_data_);
+}

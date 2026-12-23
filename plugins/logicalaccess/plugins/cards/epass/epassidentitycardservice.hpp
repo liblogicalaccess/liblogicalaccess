@@ -1,5 +1,6 @@
 #pragma once
 
+#include <logicalaccess/plugins/cards/epass/epasssecurityobject.hpp>
 #include <logicalaccess/plugins/cards/epass/utils.hpp>
 #include <logicalaccess/services/identity/identity_service.hpp>
 
@@ -8,6 +9,7 @@ namespace logicalaccess
 #define IDENTITY_CARDSERVICE_EPASS "EPassIdentity"
 
 class EPassChip;
+class EPassCommands;
 class EPassAccessInfo;
 class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
 {
@@ -26,6 +28,30 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
     int verifyCertificate(ByteVector x509Cert);
     int verifyCertificateWithMasterList(std::string matserlistPath);
     int verifyCertificateWithMasterList(ByteVector derCert, std::string path);
+
+    /**
+     * Perform the Passive Authentication: check that the data of the document is genuine
+     * and unaltered (ICAO Doc 9303-11, 5.1).
+     *
+     * Afterwards, this service object returns the data that has been verified. Get the
+     * data from the same object, as another one would read the chip again. Data obtained
+     * before this call has not been verified.
+     *
+     * @param cscaCertificates The trusted CSCA certificates, DER or PEM encoded.
+     * @param crls The optional certificate revocation lists, DER encoded.
+     */
+    EPassPassiveAuthenticationResult
+    verifyDocument(const std::vector<ByteVector> &cscaCertificates,
+                   const std::vector<ByteVector> &crls = {});
+
+    /**
+     * Same as verifyDocument(), with the CSCA certificates of a master list. The signature
+     * of the master list is not verified: the file has to come from a trusted source.
+     */
+    EPassPassiveAuthenticationResult
+    verifyDocumentWithMasterList(const std::string &masterlistPath,
+                                 const std::vector<ByteVector> &crls = {});
+
     ByteVector getCertificate();
     static std::vector<ByteVector> getCSCACertificatesFromMasterlist(std::string path);
     static ByteVector binaryTo64Certificate(ByteVector derCert);
@@ -48,6 +74,16 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
     std::string getName();
     ByteVector getPicture();
 
+    /**
+     * Authenticate to the document.
+     */
+    std::shared_ptr<EPassCommands> openSession();
+
     std::unique_ptr<EPassDG1> dg1_cache_;
+
+    /**
+     * Only set by the Passive Authentication.
+     */
+    std::unique_ptr<EPassDG2> dg2_cache_;
 };
 }

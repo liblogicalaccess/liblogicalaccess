@@ -40,6 +40,18 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
     ByteVector readCardAccess() const;
 
     /**
+     * Get the content of the EF.CardAccess file that was used to open the current session.
+     * It is empty if the session does not use PACE.
+     */
+    ByteVector getSessionCardAccess() const;
+
+    /**
+     * Read the full content of a data group.
+     * @param number The data group number, from 1 to 16.
+     */
+    ByteVector readDataGroup(unsigned char number) const;
+
+    /**
      * Retrieve the content of the EF.COM file.
      *
      * This is a necessary step because it enumerates the others files
@@ -82,7 +94,11 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
 	virtual std::shared_ptr<ISO7816Commands> getISO7816Commands() const = 0;
 
   private:
-    ByteVector compute_hash(const ByteVector &file_id) const;
+    /**
+     * Select and fully read a file that contains a single data object, with a tag of one
+     * byte.
+     */
+    ByteVector readFile(const ByteVector &file_id) const;
 
     /**
      * Read `length` more bytes of the current file, following the ones in `ef_raw`.
@@ -119,6 +135,8 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
      * on some passport, this cause a failure.
      */
     ByteVector current_app_;
+
+    ByteVector card_access_;
 
     std::shared_ptr<EPassCrypto> crypto_;
 };

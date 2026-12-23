@@ -38,18 +38,7 @@ std::string EPassIdentityCardService::getName()
 ByteVector EPassIdentityCardService::getPicture()
 {
     LLA_LOG_CTX("EPassIdentityCardService::getPicture");
-    auto chip = getEPassChip();
-    EXCEPTION_ASSERT_WITH_LOG(chip, LibLogicalAccessException,
-                              "No or invalid chip object in EPassIdentityCardService");
-
-    auto cmd = chip->getEPassCommands();
-    assert(cmd);
-
-    const auto ai = getEPassAccessInfo();
-    EXCEPTION_ASSERT_WITH_LOG(cmd->authenticate(ai->mrz_, ai->can_),
-                              LibLogicalAccessException,
-                              "Authentication to the document failed.");
-    auto dg2 = cmd->readDG2();
+    const auto dg2 = dg2_cache_ ? *dg2_cache_ : openSession()->readDG2();
 
     if (dg2.infos_.size())
         return dg2.infos_[0].image_data_;
@@ -70,7 +59,7 @@ std::shared_ptr<EPassAccessInfo> EPassIdentityCardService::getEPassAccessInfo() 
     return ai;
 }
 
-EPassDG1 EPassIdentityCardService::getDG1()
+std::shared_ptr<EPassCommands> EPassIdentityCardService::openSession()
 {
     auto chip = getEPassChip();
     EXCEPTION_ASSERT_WITH_LOG(chip, LibLogicalAccessException,
@@ -79,15 +68,83 @@ EPassDG1 EPassIdentityCardService::getDG1()
     auto cmd = chip->getEPassCommands();
     assert(cmd);
 
-    if (dg1_cache_)
-        return *dg1_cache_;
     const auto ai = getEPassAccessInfo();
     EXCEPTION_ASSERT_WITH_LOG(cmd->authenticate(ai->mrz_, ai->can_),
                               LibLogicalAccessException,
                               "Authentication to the document failed.");
-    dg1_cache_ = std::make_unique<EPassDG1>(cmd->readDG1());
+    return cmd;
+}
 
+EPassDG1 EPassIdentityCardService::getDG1()
+{
+    if (!dg1_cache_)
+        dg1_cache_ = std::make_unique<EPassDG1>(openSession()->readDG1());
     return *dg1_cache_;
+}
+
+EPassPassiveAuthenticationResult
+EPassIdentityCardService::verifyDocument(const std::vector<ByteVector> &cscaCertificates,
+                                         const std::vector<ByteVector> &crls)
+{
+    LLA_LOG_CTX("EPassIdentityCardService::verifyDocument");
+    dg1_cache_.reset();
+    dg2_cache_.reset();
+
+    EPassPassiveAuthenticationResult result;
+    const auto cmd = openSession();
+    const EPassSecurityObject sod(cmd->readSOD());
+
+    result.signature_valid_ = sod.verify_signature();
+    if (!result.signature_valid_)
+        result.errors_.push_back("The signature of the Document Security Object is invalid.");
+    else
+        sod.verify_certificate(cscaCertificates, crls, result);
+
+    const auto verify_data_group = [&](unsigned char number) {
+        const auto raw = cmd->readDataGroup(number);
+        if (sod.verify_data_group(number, raw))
+        {
+            result.authentic_data_groups_.push_back(number);
+            return raw;
+        }
+        result.altered_data_groups_.push_back(number);
+        result.errors_.push_back("The data group " + std::to_string(number) +
+                                 " does not match the Document Security Object.");
+        return ByteVector();
+    };
+
+    // Keep what has been verified: the chip could send something else the next time.
+    const auto dg1 = verify_data_group(1);
+    if (!dg1.empty())
+        dg1_cache_ = std::make_unique<EPassDG1>(EPassUtils::parse_dg1(dg1));
+    const auto dg2 = verify_data_group(2);
+    if (!dg2.empty())
+        dg2_cache_ = std::make_unique<EPassDG2>(EPassUtils::parse_dg2(dg2));
+
+    const auto card_access    = cmd->getSessionCardAccess();
+    result.card_access_valid_ = card_access.empty();
+    if (!card_access.empty())
+    {
+        try
+        {
+            const auto dg14 = verify_data_group(14);
+            result.card_access_valid_ =
+                !dg14.empty() && EPassSecurityObject::verify_card_access(card_access, dg14);
+        }
+        catch (const LibLogicalAccessException &e)
+        {
+            LOG(WARNINGS) << "Cannot verify EF.CardAccess: " << e.what();
+        }
+        if (!result.card_access_valid_)
+            result.errors_.push_back("The PACE parameters are not authentic.");
+    }
+    return result;
+}
+
+EPassPassiveAuthenticationResult EPassIdentityCardService::verifyDocumentWithMasterList(
+    const std::string &masterlistPath, const std::vector<ByteVector> &crls)
+{
+    return verifyDocument(getCSCACertificatesFromMasterlist(masterlistPath), crls);
 }
 
 ByteVector EPassIdentityCardService::getData(MetaData what)
@@ -136,6 +193,8 @@ std::vector<ByteVector> EPassIdentityCardService::getCSCACertificatesFromMasterl
     }
     myfile.close();
   }
+  EXCEPTION_ASSERT_WITH_LOG(!stock.empty(), LibLogicalAccessException,
+                            "Cannot read the masterlist.");
   stock.pop_back();
   ByteVector vec;
   vec.insert(vec.begin(), stock.begin(), stock.end());
@@ -240,18 +299,17 @@ int EPassIdentityCardService::verifyCertificateWithMasterList(std::string path)
 }
 
 ByteVector EPassIdentityCardService::getCertificate()
-{;
-  ByteVector stock;
-
+{
   auto chip = getEPassChip();
   EXCEPTION_ASSERT_WITH_LOG(chip, LibLogicalAccessException,
                             "No or invalid chip object in EPassIdentityCardService");
 
   auto cmd = chip->getEPassCommands();
   assert(cmd);
-  stock = cmd->readSOD();
-  stock.erase(stock.begin(), stock.begin() + 4);
-  return stock;
+  const auto sod = TLV::parse_tlvs_der(cmd->readSOD(), true);
+  EXCEPTION_ASSERT_WITH_LOG(sod.size() == 1 && sod[0]->tag() == 0x77,
+                            LibLogicalAccessException, "Invalid EF.SOD file.");
+  return sod[0]->value();
 }
 
 std::string EPassIdentityCardService::getString(MetaData what)

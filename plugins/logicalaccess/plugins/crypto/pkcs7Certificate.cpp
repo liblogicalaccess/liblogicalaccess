@@ -44,12 +44,15 @@ std::string Pkcs7Certificate::getExpiryDate()
 {
   std::string date;
 
-  if (_certificate != nullptr)
+  if (_certificate != nullptr && PKCS7_type_is_signed(_certificate))
   {
     X509 *cert = sk_X509_value(_certificate->d.sign->cert, 0);
-
-    // TODO FIX LATER.
-    date = std::string(reinterpret_cast<const char*>(X509_get_notAfter(cert)));
+    if (cert != nullptr)
+    {
+      const ASN1_TIME *time = X509_get0_notAfter(cert);
+      date = std::string(reinterpret_cast<const char*>(ASN1_STRING_get0_data(time)),
+                         ASN1_STRING_length(time));
+    }
   }
   return date;
 }

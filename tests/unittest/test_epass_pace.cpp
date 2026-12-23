@@ -5,6 +5,8 @@
  * - full reads of a simulated document.
  */
 
+#include "epass_test_signer.hpp"
+
 #include <gtest/gtest.h>
 
 #include <logicalaccess/bufferhelper.hpp>
@@ -75,6 +77,16 @@ class FakeDocument : public DataTransport
     ByteVector card_access = tlv(0x31, pace_info("0202", 13));
     ByteVector oid         = hex(PACE_OID + "0202");
     int parameter          = 13;
+
+    // The protected files, by data group number, and EF.SOD.
+    std::map<unsigned char, ByteVector> files = {{1, dg1()}};
+    ByteVector sod;
+
+    static ByteVector dg1()
+    {
+        const auto mrz = MRZ_LINE_1 + MRZ_LINE_2;
+        return concat(hex("615B5F1F58"), ByteVector(mrz.begin(), mrz.end()));
+    }
 
     int pace_sessions = 0;
     int bac_sessions  = 0;
@@ -239,13 +251,16 @@ class FakeDocument : public DataTransport
             file_ = card_access;
             return hex("9000");
         }
-        if (data == hex("0101") && app_)
+        if (data.size() == 2 && data[0] == 0x01 && app_)
         {
             if (!secure_)
                 return hex("6982");
-            const auto mrz = MRZ_LINE_1 + MRZ_LINE_2;
-            file_ = concat(hex("615B5F1F58"), ByteVector(mrz.begin(), mrz.end()));
-            return hex("9000");
+            const auto file = files.find(data[1]);
+            if (file != files.end())
+                file_ = file->second;
+            else if (data[1] == 0x1D)
+                file_ = sod;
+            return file_.empty() ? hex("6A82") : hex("9000");
         }
         return hex("6A82");
     }
@@ -624,4 +639,119 @@ TEST_F(EPassDocument, identity_service)
     service->setAccessInfo(access_info);
     EXPECT_EQ("DOE  JANE", service->getString(IdentityCardService::MetaData::NAME));
     EXPECT_EQ("T22000129", service->getString(IdentityCardService::MetaData::DOC_NO));
+}
+
+namespace
+{
+class EPassPassiveAuthentication : public EPassDocument
+{
+  protected:
+    const EPassTestSigner signer;
+    const ByteVector image = ByteVector(300, 0xAB);
+    std::shared_ptr<EPassIdentityCardService> service;
+
+    static ByteVector long_do(const std::string &tag, const ByteVector &value)
+    {
+        return concat(concat(hex(tag + "82"), {static_cast<uint8_t>(value.size() >> 8),
+                                               static_cast<uint8_t>(value.size() & 0xFF)}),
+                      value);
+    }
+
+    void SetUp() override
+    {
+        EPassDocument::SetUp();
+        // Facial record header, facial information without feature, image information.
+        const auto face = concat(ByteVector(14 + 20 + 12, 0), image);
+        const auto info =
+            long_do("7F60", concat(hex("A1088702010188020008"), long_do("5F2E", face)));
+        document->files[2]  = long_do("75", long_do("7F61", concat(hex("020101"), info)));
+        document->files[14] = tlv(0x6E, document->card_access);
+        document->sod       = signer.sod(document->files);
+
+        auto access_info  = std::make_shared<EPassAccessInfo>();
+        access_info->mrz_ = MRZ_LINE_2;
+        service           = std::dynamic_pointer_cast<EPassIdentityCardService>(
+            chip->getService(CST_IDENTITY));
+        service->setAccessInfo(access_info);
+    }
+};
+}
+
+TEST_F(EPassPassiveAuthentication, genuine_document)
+{
+    for (const bool pace : {true, false})
+    {
+        document->pace    = pace;
+        const auto result = service->verifyDocument({signer.csca_der()});
+        EXPECT_TRUE(result.is_authentic());
+        EXPECT_TRUE(result.errors_.empty());
+        EXPECT_EQ(pace ? (ByteVector{1, 2, 14}) : (ByteVector{1, 2}),
+                  result.authentic_data_groups_);
+        EXPECT_EQ("UT", result.signer_country_);
+    }
+    EXPECT_FALSE(service->isExpired());
+}
+
+TEST_F(EPassPassiveAuthentication, verified_data_is_not_read_again)
+{
+    ASSERT_TRUE(service->verifyDocument({signer.csca_der()}).is_authentic());
+    // The chip now sends other data.
+    document->files.clear();
+    EXPECT_EQ("DOE  JANE", service->getString(IdentityCardService::MetaData::NAME));
+    EXPECT_EQ(image, service->getData(IdentityCardService::MetaData::PICTURE));
+}
+
+TEST_F(EPassPassiveAuthentication, altered_data)
+{
+    for (const unsigned char number : {1, 2, 14})
+    {
+        SCOPED_TRACE(+number);
+        const auto original = document->files[number];
+        document->files[number].back() ^= 1;
+        const auto result = service->verifyDocument({signer.csca_der()});
+        EXPECT_FALSE(result.is_authentic());
+        EXPECT_TRUE(result.signature_valid_);
+        EXPECT_TRUE(result.certificate_trusted_);
+        EXPECT_EQ(ByteVector{number}, result.altered_data_groups_);
+        EXPECT_EQ(number != 14, result.card_access_valid_);
+        document->files[number] = original;
+    }
+}
+
+TEST_F(EPassPassiveAuthentication, untrusted_signer)
+{
+    const EPassTestSigner forger;
+    document->sod     = forger.sod(document->files);
+    const auto result = service->verifyDocument({signer.csca_der()});
+    EXPECT_TRUE(result.signature_valid_);
+    EXPECT_FALSE(result.certificate_trusted_);
+    EXPECT_FALSE(result.is_authentic());
+
+    EXPECT_FALSE(service->verifyDocumentWithMasterList("masterTest.ml").is_authentic());
+    EXPECT_THROW(service->verifyDocumentWithMasterList("missing.ml"),
+                 LibLogicalAccessException);
+}
+
+TEST_F(EPassPassiveAuthentication, invalid_signature)
+{
+    document->sod.back() ^= 1;
+    const auto result = service->verifyDocument({signer.csca_der()});
+    EXPECT_FALSE(result.signature_valid_);
+    EXPECT_FALSE(result.certificate_trusted_);
+    EXPECT_FALSE(result.is_authentic());
+}
+
+TEST_F(EPassPassiveAuthentication, altered_pace_parameters)
+{
+    // An additional entry, which is not in the signed EF.DG14.
+    document->card_access =
+        tlv(0x31, concat(pace_info("0202", 13), pace_info("0201", 13)));
+    auto result = service->verifyDocument({signer.csca_der()});
+    EXPECT_FALSE(result.card_access_valid_);
+    EXPECT_FALSE(result.is_authentic());
+
+    document->files.erase(14);
+    result = service->verifyDocument({signer.csca_der()});
+    EXPECT_FALSE(result.card_access_valid_);
+    EXPECT_FALSE(result.is_authentic());
 }
