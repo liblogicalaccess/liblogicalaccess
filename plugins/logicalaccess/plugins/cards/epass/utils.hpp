@@ -91,6 +91,23 @@ class LLA_CARDS_EPASS_API EPassUtils
     static uint8_t compute_mrz_checksum(const std::string &in);
 
     /**
+     * Extract the document number, birth date and expiration date from the MRZ, with their
+     * check digits.
+     *
+     * @param mrz The full MRZ of a TD1, TD2 or TD3 document, or the second line of a TD2
+     * or TD3 document. Line breaks are ignored.
+     */
+    static std::string mrz_information(const std::string &mrz);
+
+    /**
+     * Check if an ASN.1 UTCTime (YYMMDDhhmmssZ) or GeneralizedTime (YYYYMMDDhhmmssZ) is
+     * in the past.
+     */
+    static bool is_expired(const std::string &asn1_time,
+                           std::chrono::system_clock::time_point now =
+                               std::chrono::system_clock::now());
+
+    /**
      * Extract Kseed from MRZ.
      */
     static ByteVector seed_from_mrz(const std::string &mrz);

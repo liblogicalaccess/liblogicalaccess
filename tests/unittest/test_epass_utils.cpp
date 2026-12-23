@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <logicalaccess/bufferhelper.hpp>
+#include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
 #include <logicalaccess/plugins/crypto/aes_cipher.hpp>
@@ -230,4 +231,95 @@ TEST(test_epass_utils, test_parse_dg1)
     ASSERT_EQ("<<<<<<<<<<<<<<", dg1.optional_data_);
     ASSERT_EQ("<", dg1.checksum_optional_data_);
     ASSERT_EQ("2", dg1.checksum_);
+}
+TEST(test_epass_utils, test_parse_dg2_entry_header_optional_fields)
+{
+    // Creation date, validity period, 4 bytes creator, and an unknown element.
+    const auto header = BufferHelper::fromHexString(
+        "8002010183072015010203040585080102030405060708"
+        "8604AABBCCDD8901FF8702010188020008");
+    EPassDG2::BioInfo info;
+    auto b = header.cbegin();
+    EPassUtils::parse_dg2_entry_header(info, b, header.cend());
+
+    ASSERT_EQ(b, header.cend());
+    ASSERT_EQ((ByteVector{0x1, 0x1}), info.header_);
+    ASSERT_EQ(BufferHelper::fromHexString("20150102030405"), info.created_at_);
+    ASSERT_EQ(BufferHelper::fromHexString("0102030405060708"), info.valid_);
+    ASSERT_EQ(BufferHelper::fromHexString("AABBCCDD"), info.creator_);
+    ASSERT_EQ((ByteVector{0x1, 0x1}), info.format_owner_);
+    ASSERT_EQ((ByteVector{0x0, 0x8}), info.format_type_);
+
+    const ByteVector truncated = {0x85, 0x08, 0x01};
+    b = truncated.cbegin();
+    ASSERT_THROW(EPassUtils::parse_dg2_entry_header(info, b, truncated.cend()),
+                 LibLogicalAccessException);
+}
+
+// Examples of ICAO Doc 9303-11, appendix D.2.
+TEST(test_epass_utils, test_mrz_information)
+{
+    const std::string long_number  = "D23145890734934071279507122";
+    const std::string short_number = "L898902C<369080619406236";
+
+    // TD1
+    ASSERT_EQ(long_number,
+              EPassUtils::mrz_information("I<UTOD23145890<7349<<<<<<<<<<<\n"
+                                          "3407127M9507122UTO<<<<<<<<<<<2\n"
+                                          "STEVENSON<<PETER<JOHN<<<<<<<<<"));
+    ASSERT_EQ(short_number,
+              EPassUtils::mrz_information("I<UTOL898902C<3<<<<<<<<<<<<<<<"
+                                          "6908061F9406236UTO<<<<<<<<<<<1"
+                                          "ERIKSSON<<ANNA<MARIA<<<<<<<<<<"));
+    // TD2
+    ASSERT_EQ(long_number,
+              EPassUtils::mrz_information("I<UTOSTEVENSON<<PETER<JOHN<<<<<<<<<<\r\n"
+                                          "D23145890<UTO3407127M95071227349<<<8"));
+    ASSERT_EQ(short_number,
+              EPassUtils::mrz_information("L898902C<3UTO6908061F9406236<<<<<<<8"));
+    // TD3
+    const std::string td3 = "L898902C<3UTO6908061F9406236ZE184226B<<<<<14";
+    ASSERT_EQ(short_number, EPassUtils::mrz_information(td3));
+    ASSERT_EQ(short_number, EPassUtils::mrz_information(
+                                "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<" + td3));
+
+    ASSERT_THROW(EPassUtils::mrz_information("L898902C<3UTO"), LibLogicalAccessException);
+}
+
+TEST(test_epass_utils, test_parse_dg1_id_cards)
+{
+    const std::string td1 = "I<UTOD23145890<7349<<<<<<<<<<<"
+                            "3407127M9507122UTO<<<<<<<<<<<2"
+                            "STEVENSON<<PETER<JOHN<<<<<<<<<";
+    ByteVector raw = {0x61, 0x5D, 0x5F, 0x1F, 0x5A};
+    raw.insert(raw.end(), td1.begin(), td1.end());
+    auto dg1 = EPassUtils::parse_dg1(raw);
+    ASSERT_EQ("D23145890734", dg1.doc_no_);
+    ASSERT_EQ("9", dg1.checksum_doc_no_);
+    ASSERT_EQ("UTO", dg1.nationality_);
+    ASSERT_EQ("STEVENSON<<PETER<JOHN<<<<<<<<<", dg1.owner_name_);
+    ASSERT_EQ("M", dg1.gender_);
+    ASSERT_EQ("2", dg1.checksum_);
+
+    const std::string td2 = "I<UTOSTEVENSON<<PETER<JOHN<<<<<<<<<<"
+                            "D23145890<UTO3407127M95071227349<<<8";
+    raw = {0x61, 0x4B, 0x5F, 0x1F, 0x48};
+    raw.insert(raw.end(), td2.begin(), td2.end());
+    dg1 = EPassUtils::parse_dg1(raw);
+    ASSERT_EQ("D23145890734", dg1.doc_no_);
+    ASSERT_EQ("9", dg1.checksum_doc_no_);
+    ASSERT_EQ("STEVENSON<<PETER<JOHN<<<<<<<<<<", dg1.owner_name_);
+    ASSERT_EQ("8", dg1.checksum_);
+}
+
+TEST(test_epass_utils, test_is_expired)
+{
+    // 2026-12-23 12:00:00 UTC
+    const auto now = std::chrono::system_clock::from_time_t(1798027200);
+    ASSERT_TRUE(EPassUtils::is_expired("261223115959Z", now));
+    ASSERT_FALSE(EPassUtils::is_expired("261223120000Z", now));
+    ASSERT_FALSE(EPassUtils::is_expired("360101000000Z", now));
+    ASSERT_TRUE(EPassUtils::is_expired("991231235959Z", now));
+    ASSERT_FALSE(EPassUtils::is_expired("20510101000000Z", now));
+    ASSERT_THROW(EPassUtils::is_expired("", now), LibLogicalAccessException);
 }

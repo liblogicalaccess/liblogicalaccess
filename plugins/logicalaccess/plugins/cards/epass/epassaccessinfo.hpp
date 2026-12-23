@@ -25,5 +25,11 @@ class LLA_CARDS_EPASS_API EPassAccessInfo : public AccessInfo
     std::string getDefaultXmlNodeName() const override;
 
     std::string mrz_;
+
+    /**
+     * The Card Access Number printed on the document. It is only used without MRZ, and
+     * requires a document that supports PACE.
+     */
+    std::string can_;
 };
 }

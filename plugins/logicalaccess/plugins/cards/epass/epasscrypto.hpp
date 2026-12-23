@@ -11,7 +11,26 @@ class LLA_CARDS_EPASS_API EPassCrypto : public ISO24727Crypto
     explicit EPassCrypto();
     explicit EPassCrypto(const std::string &mrz);
 
-	void reset(const std::string &mrz);
+    using ISO24727Crypto::reset;
+
+    /**
+     * Prepare the Basic Access Control authentication.
+     */
+    void reset(const std::string &mrz);
+
+    /**
+     * Start secure messaging with the session keys negotiated by PACE.
+     *
+     * @param cipher "aes" or "3des".
+     */
+    void start_session(const std::string &cipher, const ByteVector &ks_enc,
+                       const ByteVector &ks_mac);
+
+    /**
+     * Key derivation function (ICAO Doc 9303-11, 9.7.1).
+     */
+    static ByteVector derive_key(const ByteVector &secret, unsigned char counter,
+                                 const std::string &cipher, size_t keylen);
 
 	static ByteVector adjust_key_parity(const ByteVector &key);
 
@@ -27,12 +46,12 @@ class LLA_CARDS_EPASS_API EPassCrypto : public ISO24727Crypto
                                 unsigned char keylen        = 16);
 
 	/**
-	 * ISO 9797-1 MAC Algorithm 3
+	 * ISO 9797-1 MAC Algorithm 3, or CMAC truncated to 8 bytes if `cipher` is AES.
 	 *
      * Perform MAC computation on the block `in`.
      *
-     * The computation requires `k_mac`, a 16bytes key that will be split in two
-     * during the computation.
+     * The computation requires `k_mac`. With 3DES, this is a 16bytes key that will be
+     * split in two during the computation.
      *
      * Unless the MAC computation is for the Mutual Authenticate command, SSC (Send
      * Session Counter) is required, otherwise the MAC will be rejected.

@@ -1,5 +1,6 @@
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
 #include <logicalaccess/plugins/cards/epass/utils.hpp>
+#include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/symmetric_key.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/myexception.hpp>
@@ -19,10 +20,36 @@ EPassCrypto::EPassCrypto(const std::string &mrz)
 void EPassCrypto::reset(const std::string &mrz)
 {
     ISO24727Crypto::reset();
+    cipher_ = "3des";
+    hash_   = "sha1";
 
     auto seed = EPassUtils::seed_from_mrz(mrz);
     k_enc_    = compute_enc_key(seed);
     k_mac_    = compute_mac_key(seed);
+}
+
+void EPassCrypto::start_session(const std::string &cipher, const ByteVector &ks_enc,
+                                const ByteVector &ks_mac)
+{
+    ISO24727Crypto::reset();
+    cipher_         = cipher;
+    S_enc_          = ks_enc;
+    S_mac_          = ks_mac;
+    S_send_counter_ = ByteVector(createCipher()->getBlockSize(), 0);
+    step2_success_  = true;
+}
+
+ByteVector EPassCrypto::derive_key(const ByteVector &secret, unsigned char counter,
+                                   const std::string &cipher, size_t keylen)
+{
+    ByteVector data = secret;
+    data.insert(data.end(), {0, 0, 0, counter});
+
+    auto key = hash_data(data, keylen > 16 ? "sha256" : "sha1");
+    EXCEPTION_ASSERT_WITH_LOG(keylen <= key.size(), LibLogicalAccessException,
+                              "Unsupported key length.");
+    key.resize(keylen);
+    return cipher == "3des" ? adjust_key_parity(key) : key;
 }
 
 ByteVector EPassCrypto::adjust_key_parity(const ByteVector &key)
@@ -88,6 +115,13 @@ ByteVector EPassCrypto::compute_mac(std::shared_ptr<openssl::SymmetricCipher> ci
                                     const ByteVector &in, const ByteVector &k_mac,
                                     const ByteVector &iv, const ByteVector &ssc)
 {
+    if (cipher->getBlockSize() == 16)
+    {
+        auto mac = openssl::CMACCrypto::cmac(k_mac, "aes", in);
+        mac.resize(8);
+        return mac;
+    }
+
     EXCEPTION_ASSERT_WITH_LOG(in.size() % cipher->getBlockSize() == 0,
                               LibLogicalAccessException,
                               "Data for checksum computation is of improper length.");

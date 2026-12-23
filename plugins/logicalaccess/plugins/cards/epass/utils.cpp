@@ -50,24 +50,80 @@ uint8_t EPassUtils::compute_mrz_checksum(const std::string &in)
     return static_cast<uint8_t>(sum % 10);
 }
 
+/**
+ * If the document number has more than 9 characters, its check digit is replaced by a
+ * filler and the optional data starts with the remaining characters and the check digit.
+ */
+static void extend_doc_no(std::string &doc_no, std::string &checksum,
+                          const std::string &optional_data)
+{
+    const auto extension = optional_data.substr(0, optional_data.find('<'));
+    if (checksum != "<" || extension.size() < 2)
+        return;
+    doc_no += extension.substr(0, extension.size() - 1);
+    checksum = extension.substr(extension.size() - 1);
+}
+
+std::string EPassUtils::mrz_information(const std::string &in)
+{
+    std::string mrz;
+    for (const auto &c : in)
+    {
+        if (!isspace(static_cast<unsigned char>(c)))
+            mrz += c;
+    }
+
+    const size_t TD1_SIZE = 90;
+    const size_t TD2_LINE = 36;
+    const size_t TD3_LINE = 44;
+
+    std::string doc_no, checksum, birthdate, expiration;
+    if (mrz.size() == TD1_SIZE)
+    {
+        doc_no   = mrz.substr(5, 9);
+        checksum = mrz.substr(14, 1);
+        extend_doc_no(doc_no, checksum, mrz.substr(15, 15));
+        birthdate  = mrz.substr(30, 7);
+        expiration = mrz.substr(38, 7);
+    }
+    else
+    {
+        if (mrz.size() == 2 * TD2_LINE || mrz.size() == 2 * TD3_LINE)
+            mrz = mrz.substr(mrz.size() / 2);
+        EXCEPTION_ASSERT_WITH_LOG(mrz.size() >= 28, LibLogicalAccessException,
+                                  "MRZ is too short.");
+        doc_no   = mrz.substr(0, 9);
+        checksum = mrz.substr(9, 1);
+        if (mrz.size() == TD2_LINE)
+            extend_doc_no(doc_no, checksum, mrz.substr(28, 7));
+        birthdate  = mrz.substr(13, 7);
+        expiration = mrz.substr(21, 7);
+    }
+    return doc_no + checksum + birthdate + expiration;
+}
+
+bool EPassUtils::is_expired(const std::string &asn1_time,
+                            std::chrono::system_clock::time_point now)
+{
+    auto expiration = asn1_time;
+    EXCEPTION_ASSERT_WITH_LOG((expiration.size() == 13 || expiration.size() == 15) &&
+                                  expiration.back() == 'Z',
+                              LibLogicalAccessException, "Invalid expiration date.");
+    expiration.pop_back();
+    if (expiration.size() == 12)
+        expiration.insert(0, expiration[0] >= '5' ? "19" : "20");
+
+    const auto time = std::chrono::system_clock::to_time_t(now);
+    char buf[16];
+    std::strftime(buf, sizeof(buf), "%Y%m%d%H%M%S", std::gmtime(&time));
+    // Same fixed width format: the lexicographical order is the chronological one.
+    return expiration < buf;
+}
+
 ByteVector EPassUtils::seed_from_mrz(const std::string &mrz)
 {
-    ByteVector data;
-    EXCEPTION_ASSERT_WITH_LOG(mrz.size() >= 28, LibLogicalAccessException,
-                              "MRZ is too short.");
-
-    auto itr = mrz.begin();
-    data.insert(data.end(), itr, itr + 10); // docno
-    itr += 10;
-    itr += 3; // skip country code
-
-    data.insert(data.end(), itr, itr + 7); // birth date + checksum
-    itr += 7;
-    itr += 1; // skip don't know what
-
-    data.insert(data.end(), itr, itr + 7); // expiration date + checksum
-
-    auto sha1 = openssl::SHA1Hash(data);
+    const auto information = mrz_information(mrz);
+    auto sha1 = openssl::SHA1Hash(ByteVector(information.begin(), information.end()));
     return ByteVector(sha1.begin(), sha1.begin() + 16);
 }
 
@@ -219,58 +275,28 @@ void EPassUtils::parse_dg2_entry_header(EPassDG2::BioInfo &info,
                                   "Failed to parse DG2 entry's header: " + why);
     };
     // We read all available TLV in the Header.
+    while (itr != end)
+    {
+        has_enough_byte(2, "tag + length");
+        const uint8_t tag = *itr;
+        const uint8_t len = *(itr + 1);
+        itr += 2;
+        has_enough_byte(len, "value");
+        const ByteVector value(itr, itr + len);
+        itr += len;
 
-    ByteVector header(itr, end);
-
-    if (*itr == 0x80)
-    {
-        has_enough_byte(3, "OACI Header: length + content");
-        info.header_ = ByteVector(itr + 2, itr + 4);
-        itr += 4;
-    }
-    if (*itr == 0x81)
-    {
-        has_enough_byte(1, "Element type tag + length");
-        uint8_t len = *(itr + 1);
-        has_enough_byte(len, "Element type value");
-        info.element_type_ = ByteVector(itr + 2, itr + 2 + len);
-        itr += 2 + len;
-    }
-    if (*itr == 0x82)
-    {
-        has_enough_byte(3, "Element subtype: tag + len + value");
-        info.element_subtype_ = ByteVector(itr + 2, itr + 3);
-        itr += 3;
-    }
-    if (*itr == 0x83)
-    {
-        has_enough_byte(9, "Creation time");
-        info.created_at_ = ByteVector(itr + 2, itr + 9);
-        itr += 9;
-    }
-    if (*itr == 0x84)
-    {
-        has_enough_byte(9, "Validity");
-        info.valid_ = ByteVector(itr + 2, itr + 10);
-        itr += 10;
-    }
-    if (*itr == 0x86)
-    {
-        has_enough_byte(3, "Creator");
-        info.header_ = ByteVector(itr + 2, itr + 4);
-        itr += 4;
-    }
-    if (*itr == 0x87)
-    {
-        has_enough_byte(3, "Format owner");
-        info.format_owner_ = ByteVector(itr + 2, itr + 4);
-        itr += 4;
-    }
-    if (*itr == 0x88)
-    {
-        has_enough_byte(3, "Format type");
-        info.format_type_ = ByteVector(itr + 2, itr + 4);
-        itr += 4;
+        switch (tag)
+        {
+        case 0x80: info.header_ = value; break;
+        case 0x81: info.element_type_ = value; break;
+        case 0x82: info.element_subtype_ = value; break;
+        case 0x83: info.created_at_ = value; break;
+        case 0x85: info.valid_ = value; break;
+        case 0x86: info.creator_ = value; break;
+        case 0x87: info.format_owner_ = value; break;
+        case 0x88: info.format_type_ = value; break;
+        default: break;
+        }
     }
 }
 
@@ -292,31 +318,58 @@ EPassDG1 EPassUtils::parse_dg1(const ByteVector &raw)
         return s;
     };
     EPassDG1 dg1;
-    // 88 is content, and 5 are initial bytes whose use is unknown.
-    has_enough_byte(88 + 5, "Minimum data size");
+    // 61 || length || 5F1F || length || MRZ
+    has_enough_byte(5, "Header");
+    const uint8_t mrz_size = *(itr + 4);
     itr += 5;
-
-    dg1.type_            = extract_str(2);
-    dg1.emitter_         = extract_str(3);
-    dg1.owner_name_      = extract_str(39);
-    dg1.doc_no_          = extract_str(9);
-    dg1.checksum_doc_no_ = extract_str(1);
-    dg1.nationality_     = extract_str(3);
-
-    dg1.birthdate_ = parse_dg1_date(ByteVector(itr, itr + 6), 16);
-    itr += 6;
-    dg1.checksum_birthdate_ = extract_str(1);
-
-    dg1.gender_ = extract_str(1);
+    has_enough_byte(mrz_size, "MRZ");
 
     // all expiration dates are assumed to be 20XX.
-    dg1.expiration_ = parse_dg1_date(ByteVector(itr, itr + 6), 100);
-    itr += 6;
-    dg1.checksum_expiration_ = extract_str(1);
+    auto extract_date = [&](int millenium_limit) {
+        has_enough_byte(6, "Date");
+        const auto date = parse_dg1_date(ByteVector(itr, itr + 6), millenium_limit);
+        itr += 6;
+        return date;
+    };
 
-    dg1.optional_data_          = extract_str(14);
-    dg1.checksum_optional_data_ = extract_str(1);
-    dg1.checksum_               = extract_str(1);
+    dg1.type_    = extract_str(2);
+    dg1.emitter_ = extract_str(3);
+    if (mrz_size == 90) // TD1
+    {
+        dg1.doc_no_              = extract_str(9);
+        dg1.checksum_doc_no_     = extract_str(1);
+        dg1.optional_data_       = extract_str(15);
+        dg1.birthdate_           = extract_date(16);
+        dg1.checksum_birthdate_  = extract_str(1);
+        dg1.gender_              = extract_str(1);
+        dg1.expiration_          = extract_date(100);
+        dg1.checksum_expiration_ = extract_str(1);
+        dg1.nationality_         = extract_str(3);
+        extract_str(11); // Optional data of the second line.
+        dg1.checksum_   = extract_str(1);
+        dg1.owner_name_ = extract_str(30);
+        extend_doc_no(dg1.doc_no_, dg1.checksum_doc_no_, dg1.optional_data_);
+        return dg1;
+    }
+
+    EXCEPTION_ASSERT_WITH_LOG(mrz_size == 72 || mrz_size == 88, LibLogicalAccessException,
+                              "Failed to parse DG1: unknown MRZ format.");
+    const bool td3           = mrz_size == 88;
+    dg1.owner_name_          = extract_str(td3 ? 39 : 31);
+    dg1.doc_no_              = extract_str(9);
+    dg1.checksum_doc_no_     = extract_str(1);
+    dg1.nationality_         = extract_str(3);
+    dg1.birthdate_           = extract_date(16);
+    dg1.checksum_birthdate_  = extract_str(1);
+    dg1.gender_              = extract_str(1);
+    dg1.expiration_          = extract_date(100);
+    dg1.checksum_expiration_ = extract_str(1);
+    dg1.optional_data_       = extract_str(td3 ? 14 : 7);
+    if (td3)
+        dg1.checksum_optional_data_ = extract_str(1);
+    else
+        extend_doc_no(dg1.doc_no_, dg1.checksum_doc_no_, dg1.optional_data_);
+    dg1.checksum_ = extract_str(1);
     return dg1;
 }
 

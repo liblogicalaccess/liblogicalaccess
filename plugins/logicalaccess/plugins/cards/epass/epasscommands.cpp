@@ -1,5 +1,7 @@
 #include <logicalaccess/plugins/cards/epass/epasscommands.hpp>
+#include <algorithm>
 #include <cassert>
+#include <exception>
 #include <iomanip>
 #include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/crypto/sha.hpp>
@@ -18,9 +20,184 @@ EPassCommands::EPassCommands(std::string ct)
     crypto_ = std::make_shared<EPassCrypto>();
 }
 
-bool EPassCommands::authenticate(const std::string &mrz)
+bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
 {
     LLA_LOG_CTX("EPassIdentityCardService::authenticate");
+    EXCEPTION_ASSERT_WITH_LOG(!mrz.empty() || !can.empty(), LibLogicalAccessException,
+                              "The MRZ or the CAN is required.");
+
+    const bool had_session = crypto_->secureMode();
+    crypto_->reset();
+
+    std::exception_ptr pace_error;
+    const auto infos = readPACEInfos(had_session);
+    if (EPassPACE::select_info(infos))
+    {
+        try
+        {
+            authenticatePACE(infos, mrz, can);
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            LOG(WARNINGS) << "PACE failed: " << e.what();
+            pace_error = std::current_exception();
+            crypto_->reset();
+            current_app_.clear();
+        }
+    }
+
+    if (mrz.empty())
+    {
+        if (pace_error)
+            std::rethrow_exception(pace_error);
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                 "The CAN requires a chip with a supported PACE protocol.");
+    }
+
+    // Also attempted after a PACE failure, as most of the chips support both until 2028.
+    try
+    {
+        return authenticateBAC(mrz);
+    }
+    catch (const std::exception &e)
+    {
+        if (!pace_error)
+            throw;
+        LOG(WARNINGS) << "Basic Access Control failed too: " << e.what();
+    }
+    std::rethrow_exception(pace_error);
+}
+
+std::vector<EPassPACEInfo> EPassCommands::readPACEInfos(bool had_session)
+{
+    // EF.CardAccess is in the master file, which is the current one after a reset.
+    if (had_session || !current_app_.empty())
+    {
+        current_app_.clear();
+        // The chip refuses the first plain command that follows a session.
+        for (int i = 0; i < (had_session ? 2 : 1); ++i)
+        {
+            try
+            {
+                getISO7816Commands()->selectFile(0x3F00);
+                break;
+            }
+            catch (const CardException &e)
+            {
+                LOG(DEBUGS) << "Cannot select the master file: " << e.what();
+            }
+        }
+    }
+
+    try
+    {
+        return EPassPACE::parse_card_access(readCardAccess());
+    }
+    catch (const LibLogicalAccessException &e)
+    {
+        LOG(INFOS) << "PACE is not available: " << e.what();
+        return {};
+    }
+}
+
+ByteVector EPassCommands::readCardAccess() const
+{
+    auto iso7816cmd = getISO7816Commands();
+    iso7816cmd->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI, {0x01, 0x1C});
+
+    // Tag, and up to 3 bytes of length.
+    auto data = iso7816cmd->readBinary(4, 0);
+    EXCEPTION_ASSERT_WITH_LOG(data.size() == 4 && data[0] == 0x31 && data[1] <= 0x82 &&
+                                  data[1] != 0x80,
+                              LibLogicalAccessException, "Invalid EF.CardAccess file.");
+    size_t size = 2 + data[1];
+    if (data[1] == 0x81)
+        size = 3 + data[2];
+    else if (data[1] == 0x82)
+        size = 4 + (data[2] << 8 | data[3]);
+    EXCEPTION_ASSERT_WITH_LOG(size >= data.size(), LibLogicalAccessException,
+                              "EF.CardAccess is too short.");
+    readRemaining(data, size - data.size());
+    return data;
+}
+
+ByteVector EPassCommands::paceStep(unsigned char command_tag, const ByteVector &data,
+                                   unsigned char response_tag, bool last) const
+{
+    TLV request(ISO7816_DATA_OBJECT_DYNAMIC_AUTHENTICATION_DATA);
+    if (command_tag != 0)
+    {
+        auto object = std::make_shared<TLV>(command_tag);
+        object->value(data);
+        request.value(object);
+    }
+    const auto field = request.compute_der();
+
+    auto rcu =
+        std::dynamic_pointer_cast<ISO7816ReaderCardAdapter>(getReaderCardAdapter());
+    EXCEPTION_ASSERT_WITH_LOG(rcu, LibLogicalAccessException,
+                              "PACE requires an ISO7816 reader card adapter.");
+    // Command chaining links the steps.
+    const auto response =
+        rcu->sendAPDUCommand(last ? 0x00 : 0x10, 0x86, 0x00, 0x00,
+                             static_cast<unsigned char>(field.size()), field, 0x00);
+    EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == 0x90 && response.getSW2() == 0x00,
+                              LibLogicalAccessException, "The chip refused a PACE step.");
+
+    const auto root = TLV::parse_tlvs_der(response.getData(), true);
+    EXCEPTION_ASSERT_WITH_LOG(
+        root.size() == 1 &&
+            root[0]->tag() == ISO7816_DATA_OBJECT_DYNAMIC_AUTHENTICATION_DATA,
+        LibLogicalAccessException, "Invalid PACE response.");
+    return TLV::get_child(TLV::parse_tlvs_der(root[0]->value(), true), response_tag)
+        ->value();
+}
+
+void EPassCommands::authenticatePACE(const std::vector<EPassPACEInfo> &infos,
+                                     const std::string &mrz, const std::string &can)
+{
+    const auto info = EPassPACE::select_info(infos);
+    EPassPACE pace(*info,
+                   mrz.empty() ? EPassPACE::encode_can(can) : EPassPACE::encode_mrz(mrz));
+
+    // MSE:Set AT
+    ByteVector data = {0x80, static_cast<uint8_t>(info->oid_.size())};
+    data.insert(data.end(), info->oid_.begin(), info->oid_.end());
+    data.insert(data.end(), {0x83, 0x01,
+                             static_cast<uint8_t>(mrz.empty() ? EPassPACE::PASSWORD_CAN
+                                                              : EPassPACE::PASSWORD_MRZ)});
+    // The domain parameters are only specified if they are ambiguous.
+    if (std::any_of(infos.begin(), infos.end(), [&](const EPassPACEInfo &other) {
+            return other.parameter_id_ != info->parameter_id_;
+        }))
+        data.insert(data.end(), {0x84, 0x01, static_cast<uint8_t>(info->parameter_id_)});
+
+    auto rcu =
+        std::dynamic_pointer_cast<ISO7816ReaderCardAdapter>(getReaderCardAdapter());
+    EXCEPTION_ASSERT_WITH_LOG(rcu, LibLogicalAccessException,
+                              "PACE requires an ISO7816 reader card adapter.");
+    const auto response = rcu->sendAPDUCommand(
+        0x00, 0x22, 0xC1, 0xA4, static_cast<unsigned char>(data.size()), data);
+    EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == 0x90 && response.getSW2() == 0x00,
+                              LibLogicalAccessException,
+                              "The chip refused the PACE parameters.");
+
+    pace.set_encrypted_nonce(paceStep(0, {}, 0x80));
+    pace.map_nonce(paceStep(0x81, pace.generate_mapping_key(), 0x82));
+    pace.agree(paceStep(0x83, pace.generate_ephemeral_key(), 0x84));
+    EXCEPTION_ASSERT_WITH_LOG(
+        pace.verify_token(paceStep(0x85, pace.get_token(), 0x86, true)),
+        LibLogicalAccessException, "The PACE authentication token of the chip is invalid.");
+
+    crypto_->start_session(pace.get_cipher(), pace.get_session_enc_key(),
+                           pace.get_session_mac_key());
+    current_app_.clear();
+    selectIssuerApplication();
+}
+
+bool EPassCommands::authenticateBAC(const std::string &mrz)
+{
 
     // We perform a classic ISO7816 authenticate. However, there are some caveats.
     //     + Some epassport chip returns an error when we try to authenticate while
@@ -38,6 +215,7 @@ bool EPassCommands::authenticate(const std::string &mrz)
         {
             assert(crypto_);
             crypto_->reset(mrz);
+            selectIssuerApplication();
 
             std::shared_ptr<ISO7816ReaderCardAdapter> rcu =
                 std::dynamic_pointer_cast<ISO7816ReaderCardAdapter>(
@@ -144,20 +322,23 @@ ByteVector EPassCommands::readEF(uint8_t size_bytes, uint8_t size_offset) const
     for (uint64_t i = 0; i < size_bytes; ++i)
         length |= data[size_offset + i] << (size_bytes - i - 1) * 8;
 
-    uint16_t offset = initial_read_len;
+    readRemaining(ef_raw, length);
+    return ef_raw;
+}
+
+void EPassCommands::readRemaining(ByteVector &ef_raw, size_t length) const
+{
+    auto iso7816cmd = getISO7816Commands();
     while (length)
     {
-        // somehow reading more will cause invalid checksum.
-        // todo: investigate.
-        uint8_t to_read = static_cast<uint8_t>(length > 100 ? 100 : length);
-        data            = iso7816cmd->readBinary(to_read, offset);
+        // Keep the protected response within the short APDU limit.
+        const size_t to_read = std::min<size_t>(length, 100);
+        const auto data      = iso7816cmd->readBinary(to_read, ef_raw.size());
         EXCEPTION_ASSERT_WITH_LOG(data.size() == to_read, LibLogicalAccessException,
                                   "Wrong data size");
         ef_raw.insert(ef_raw.end(), data.begin(), data.end());
-        offset += (uint8_t)(data.size());
-        length -= (uint8_t)(data.size());
+        length -= to_read;
     }
-    return ef_raw;
 }
 
 ByteVector EPassCommands::readSOD() const

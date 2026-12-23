@@ -146,28 +146,78 @@ ByteVector ISO24727Crypto::hash_data(const ByteVector &data, const std::string h
     return openssl::SHA1Hash(data);
 }
 
-/**
- * Check whether the APDU contains an LE byte.
- */
-static bool apdu_has_le(const ByteVector &apdu)
+namespace
 {
-    assert(apdu.size() >= 4);
-    if (apdu.size() == 4)
-        return false;
-    auto body_size = distance(apdu.begin() + 4, apdu.end());
-    return body_size != apdu[4] + 1;
+// The TLV class is in the core library, which depends on this one.
+struct DataObject
+{
+    uint8_t tag;
+    ByteVector value;
+};
+
+/**
+ * Append the BER-TLV encoding of a data object.
+ */
+void append_do(ByteVector &out, uint8_t tag, const ByteVector &value)
+{
+    EXCEPTION_ASSERT_WITH_LOG(value.size() <= 0xFFFF, LibLogicalAccessException,
+                              "Data object too long.");
+    out.push_back(tag);
+    if (value.size() > 0xFF)
+        out.insert(out.end(), {0x82, static_cast<uint8_t>(value.size() >> 8)});
+    else if (value.size() > 0x7F)
+        out.push_back(0x81);
+    out.push_back(static_cast<uint8_t>(value.size() & 0xFF));
+    out.insert(out.end(), value.begin(), value.end());
 }
 
 /**
- * Check whether the APDU has any data.
+ * Parse a sequence of BER-TLV data objects.
  */
-static bool apdu_has_data(const ByteVector &apdu)
+std::vector<DataObject> parse_dos(const ByteVector &data)
 {
-    assert(apdu.size() >= 4);
-    if (apdu.size() == 4)
-        return false;
-    auto body_size = distance(apdu.begin() + 4, apdu.end());
-    return body_size >= apdu[4] + 1; // Maybe we also have an LE byte.
+    std::vector<DataObject> objects;
+    size_t pos = 0;
+    auto next  = [&]() {
+        EXCEPTION_ASSERT_WITH_LOG(pos < data.size(), LibLogicalAccessException,
+                                  "RAPDU is too short");
+        return data[pos++];
+    };
+
+    while (pos < data.size())
+    {
+        DataObject object;
+        object.tag    = next();
+        size_t length = next();
+        if (length > 0x7F)
+        {
+            size_t count = length & 0x7F;
+            EXCEPTION_ASSERT_WITH_LOG(count == 1 || count == 2, LibLogicalAccessException,
+                                      "Unsupported data object length.");
+            for (length = 0; count > 0; --count)
+                length = length << 8 | next();
+        }
+        EXCEPTION_ASSERT_WITH_LOG(length <= data.size() - pos, LibLogicalAccessException,
+                                  "RAPDU is too short");
+        object.value.assign(data.begin() + pos, data.begin() + pos + length);
+        pos += length;
+        objects.push_back(object);
+    }
+    return objects;
+}
+
+/**
+ * Get the IV of a protected message. It is null with 3DES, and the encrypted SSC
+ * with AES.
+ */
+ByteVector message_iv(const std::shared_ptr<openssl::SymmetricCipher> &cipher,
+                      const ByteVector &ks_enc, const ByteVector &ssc)
+{
+    ByteVector iv(cipher->getBlockSize(), 0);
+    if (cipher->getBlockSize() == 16)
+        cipher->cipher(ssc, iv, ks_enc);
+    return iv;
+}
 }
 
 ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher> cipher,
@@ -179,6 +229,9 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
 
     LOG(DEBUGS) << "Original command to encrypt: " << apdu;
 
+    EXCEPTION_ASSERT_WITH_LOG(ssc.size() == cipher->getBlockSize(),
+                              LibLogicalAccessException,
+                              "The send sequence counter has an invalid size.");
     auto ssc_incremented = increment_ssc(ssc);
 
     // Bit 3 and 4 should be set.
@@ -186,38 +239,36 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
     cmd_header_nopad.insert(cmd_header_nopad.end(), apdu.begin() + 1, apdu.begin() + 4);
     ByteVector cmd_header = pad(cmd_header_nopad, cipher->getBlockSize());
 
+    // The body is one of: nothing, Le, Lc || data, Lc || data || Le.
     ByteVector do_97;
     ByteVector original_data;
-    if (apdu_has_le(apdu))
+    bool has_le = false;
+    if (apdu.size() == 5)
+        has_le = true;
+    else if (apdu.size() > 5)
     {
-        if (apdu_has_data(apdu))
-        {
-            original_data = ByteVector(apdu.begin() + 4, apdu.end() - 1);
-        }
-        do_97 = {0x97, 0x01, *(apdu.end() - 1)};
+        const size_t lc = apdu[4];
+        EXCEPTION_ASSERT_WITH_LOG(apdu.size() == 5 + lc || apdu.size() == 6 + lc,
+                                  LibLogicalAccessException,
+                                  "Unsupported APDU format for secure messaging.");
+        has_le        = apdu.size() == 6 + lc;
+        original_data = ByteVector(apdu.begin() + 5, apdu.begin() + 5 + lc);
     }
-    else if (apdu_has_data(apdu))
-    {
-        original_data = ByteVector(apdu.begin() + 5, apdu.end());
-    }
-    ByteVector encrypted_data;
-    cipher->cipher(pad(original_data, cipher->getBlockSize()), encrypted_data,
-                   openssl::SymmetricKey(ks_enc));
+    if (has_le)
+        do_97 = {0x97, 0x01, apdu.back()};
 
     ByteVector do_85_or_87;
-    if (apdu_has_data(apdu)) // LC -- do we have any data?
+    if (!original_data.empty())
     {
+        ByteVector encrypted_data;
+        cipher->cipher(pad(original_data, cipher->getBlockSize()), encrypted_data, ks_enc,
+                       message_iv(cipher, ks_enc, ssc_incremented));
+
         // Even INS code uses DO87, while odd uses DO85.
-        if (apdu.at(1) % 2 == 0)
-        {
-            do_85_or_87 = {0x87, static_cast<uint8_t>(encrypted_data.size() + 1), 0x01};
-        }
-        else
-        {
-            do_85_or_87 = {0x85, static_cast<uint8_t>(encrypted_data.size())};
-        }
-        do_85_or_87.insert(do_85_or_87.end(), encrypted_data.begin(),
-                           encrypted_data.end());
+        const bool use_do_87 = apdu.at(1) % 2 == 0;
+        if (use_do_87)
+            encrypted_data.insert(encrypted_data.begin(), 0x01);
+        append_do(do_85_or_87, use_do_87 ? 0x87 : 0x85, encrypted_data);
     }
 
     ByteVector M;
@@ -230,6 +281,9 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
     ByteVector do_8E = {0x8E, 0x08};
     do_8E.insert(do_8E.end(), CC.begin(), CC.end());
 
+    EXCEPTION_ASSERT_WITH_LOG(do_85_or_87.size() + do_97.size() + do_8E.size() <= 0xFF,
+                              LibLogicalAccessException,
+                              "The APDU is too long for secure messaging.");
     ByteVector result;
     result.insert(result.end(), cmd_header_nopad.begin(), cmd_header_nopad.end());
     result.push_back(
@@ -261,40 +315,26 @@ ByteVector ISO24727Crypto::unpad(const ByteVector &in)
 {
     auto out = in;
 
-    while (true)
+    while (!out.empty())
     {
         bool found = (out.back() == 0x80);
         out.pop_back();
         if (found)
-            break;
+            return out;
     }
-    return out;
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Invalid padding.");
 }
 
 ByteVector ISO24727Crypto::increment_ssc(const ByteVector &in)
 {
-    assert(in.size() == 8);
-    ByteVector ret;
-    ret.reserve(8);
-
-    uint64_t counter;
-    for (int i = 0; i < 8; ++i)
-        *(reinterpret_cast<uint8_t *>(&counter) + 7 - i) = in[i];
-    counter++;
-
-    for (int i = 0; i < 8; ++i)
-        ret.push_back((counter >> 8 * (7 - i)) & 0xFF);
+    // Big-endian counter, as long as the cipher block.
+    ByteVector ret = in;
+    for (auto itr = ret.rbegin(); itr != ret.rend(); ++itr)
+    {
+        if (++(*itr) != 0)
+            break;
+    }
     return ret;
-}
-
-static bool rapdu_has_data(const ByteVector &rapdu)
-{
-    EXCEPTION_ASSERT_WITH_LOG(rapdu.size() >= 3, LibLogicalAccessException,
-                              "RAPDU is too short.");
-
-    // We have either a DataObject 87 or DataObject 85. Both are valid way
-    // to wrap the data.
-    return rapdu[0] == 0x87 || rapdu[0] == 0x85;
 }
 
 ByteVector ISO24727Crypto::decrypt_rapdu(std::shared_ptr<openssl::SymmetricCipher> cipher,
@@ -302,57 +342,55 @@ ByteVector ISO24727Crypto::decrypt_rapdu(std::shared_ptr<openssl::SymmetricCiphe
                                          const ByteVector &ks_enc,
                                          const ByteVector &ks_mac, const ByteVector &ssc)
 {
-    ByteVector do85_or_do87;
-    ByteVector do_99;
-    ByteVector do_8E;
-    bool is_do_87;
+    EXCEPTION_ASSERT_WITH_LOG(ssc.size() == cipher->getBlockSize(),
+                              LibLogicalAccessException,
+                              "The send sequence counter has an invalid size.");
+    EXCEPTION_ASSERT_WITH_LOG(rapdu.size() >= 2, LibLogicalAccessException,
+                              "RAPDU is too short");
 
-    auto cpy = ByteVector(rapdu.begin(), rapdu.end() - 2);
-    auto itr = cpy.begin();
+    // [DO85 or DO87] || DO99 || DO8E
+    const auto objects     = parse_dos(ByteVector(rapdu.begin(), rapdu.end() - 2));
+    const bool has_data    = !objects.empty() &&
+                          (objects[0].tag == 0x87 || objects[0].tag == 0x85);
+    const size_t index     = has_data ? 1 : 0;
+    EXCEPTION_ASSERT_WITH_LOG(
+        objects.size() == index + 2 && objects[index].tag == 0x99 &&
+            objects[index].value.size() == 2 && objects[index + 1].tag == 0x8E &&
+            objects[index + 1].value.size() == 8,
+        LibLogicalAccessException, "Invalid secure messaging response.");
+    const auto status = objects[index].value;
 
-    is_do_87 = cpy.at(0) == 0x87;
-    if (rapdu_has_data(cpy))
+    const auto incremented_ssc = increment_ssc(ssc);
+    ByteVector K               = incremented_ssc;
+    for (size_t i = 0; i <= index; ++i)
+        append_do(K, objects[i].tag, objects[i].value);
+
+    const auto CC = compute_mac(cipher, pad(K, cipher->getBlockSize()), ks_mac);
+    EXCEPTION_ASSERT_WITH_LOG(CC == objects[index + 1].value, LibLogicalAccessException,
+                              "Checksum doesn't match");
+
+    ByteVector decrypted_data;
+    if (has_data)
     {
         // When using DO87 instead of DO85 there is an additional
         // "Padding Indicator" byte as the first byte the data object.
-        do85_or_do87.insert(do85_or_do87.end(), itr, itr + 2 + is_do_87);
-        itr += 2 + is_do_87;
-        do85_or_do87.insert(do85_or_do87.end(), itr, itr + cpy[1] - is_do_87);
-        itr += cpy[1] - is_do_87;
-    }
-    EXCEPTION_ASSERT_WITH_LOG(std::distance(itr, cpy.end()) >= 4,
-                              LibLogicalAccessException, "RAPDU is too short");
-    do_99.insert(do_99.end(), itr, itr + 4);
-    itr += 4;
-    EXCEPTION_ASSERT_WITH_LOG(std::distance(itr, cpy.end()) >= 10,
-                              LibLogicalAccessException, "RAPDU is too short");
-    do_8E.insert(do_8E.end(), itr, itr + 10);
-    itr += 10;
-
-    ByteVector K;
-    auto incremented_ssc = increment_ssc(ssc);
-    K.insert(K.end(), incremented_ssc.begin(), incremented_ssc.end());
-    K.insert(K.end(), do85_or_do87.begin(), do85_or_do87.end());
-    K.insert(K.end(), do_99.begin(), do_99.end());
-
-    ByteVector CC;
-    /*bool rep = false;
-    if (rep)
-        CC = compute_mac(cipher, pad(K, cipher->getBlockSize()), ks_mac, {}, ssc);
-    else*/
-    CC = compute_mac(cipher, pad(K, cipher->getBlockSize()), ks_mac);
-    EXCEPTION_ASSERT_WITH_LOG(CC == ByteVector(do_8E.begin() + 2, do_8E.end()),
-                              LibLogicalAccessException, "Checksum doesn't match");
-
-    ByteVector decrypted_data;
-    if (!do85_or_do87.empty())
-    {
-        cipher->decipher(
-            ByteVector(do85_or_do87.begin() + 2 + is_do_87, do85_or_do87.end()),
-            decrypted_data, openssl::SymmetricKey(ks_enc));
+        auto encrypted_data = objects[0].value;
+        if (objects[0].tag == 0x87)
+        {
+            EXCEPTION_ASSERT_WITH_LOG(!encrypted_data.empty() && encrypted_data[0] == 0x01,
+                                      LibLogicalAccessException,
+                                      "Unsupported padding indicator.");
+            encrypted_data.erase(encrypted_data.begin());
+        }
+        EXCEPTION_ASSERT_WITH_LOG(!encrypted_data.empty() &&
+                                      encrypted_data.size() % cipher->getBlockSize() == 0,
+                                  LibLogicalAccessException,
+                                  "Invalid encrypted data length.");
+        cipher->decipher(encrypted_data, decrypted_data, ks_enc,
+                         message_iv(cipher, ks_enc, incremented_ssc));
         decrypted_data = unpad(decrypted_data);
     }
-    decrypted_data.insert(decrypted_data.end(), do_99.begin() + 2, do_99.end());
+    decrypted_data.insert(decrypted_data.end(), status.begin(), status.end());
     return decrypted_data;
 }
 
@@ -366,6 +404,17 @@ ByteVector ISO24727Crypto::encrypt_apdu(const ByteVector &apdu)
 
 ByteVector ISO24727Crypto::decrypt_rapdu(const ByteVector &rapdu)
 {
+    if (rapdu.size() == 2)
+    {
+        // The card only answers without secure messaging to report that it aborted the
+        // session. A successful status cannot be trusted, as it is not authenticated.
+        EXCEPTION_ASSERT_WITH_LOG(rapdu[0] != 0x90 && rapdu[0] != 0x61,
+                                  LibLogicalAccessException,
+                                  "Missing secure messaging in the response.");
+        step2_success_ = false;
+        return rapdu;
+    }
+
     auto ret = decrypt_rapdu(createCipher(), rapdu, S_enc_, S_mac_, S_send_counter_);
     S_send_counter_ = ISO24727Crypto::increment_ssc(S_send_counter_);
 
@@ -376,5 +425,5 @@ void ISO24727Crypto::reset()
 {
     step2_success_ = false;
     k_enc_.clear();
-    k_enc_.clear();
+    k_mac_.clear();
 }

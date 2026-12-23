@@ -1,6 +1,7 @@
 #pragma once
 
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
+#include <logicalaccess/plugins/cards/epass/epasspace.hpp>
 #include <logicalaccess/plugins/cards/epass/utils.hpp>
 #include <logicalaccess/plugins/cards/iso7816/iso7816commands.hpp>
 
@@ -20,7 +21,23 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
     bool selectApplication(const ByteVector &app_id);
 
     bool selectIssuerApplication();
-    bool authenticate(const std::string &mrz);
+
+    /**
+     * Open a secure messaging session, and select the issuer application.
+     *
+     * PACE is used if the chip supports it, otherwise Basic Access Control is. Do not
+     * select the issuer application first: a chip may refuse it before PACE.
+     *
+     * @param mrz The full MRZ, or its second line for TD2 and TD3 documents.
+     * @param can The Card Access Number, used by PACE if there is no MRZ.
+     */
+    bool authenticate(const std::string &mrz, const std::string &can = "");
+
+    /**
+     * Read the EF.CardAccess file, that describes the PACE support. This file is only
+     * present on chips that support PACE.
+     */
+    ByteVector readCardAccess() const;
 
     /**
      * Retrieve the content of the EF.COM file.
@@ -66,6 +83,33 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
 
   private:
     ByteVector compute_hash(const ByteVector &file_id) const;
+
+    /**
+     * Read `length` more bytes of the current file, following the ones in `ef_raw`.
+     */
+    void readRemaining(ByteVector &ef_raw, size_t length) const;
+
+    /**
+     * Perform Basic Access Control.
+     */
+    bool authenticateBAC(const std::string &mrz);
+
+    /**
+     * Get the PACE entries supported by the chip. It is empty if PACE is not available.
+     */
+    std::vector<EPassPACEInfo> readPACEInfos(bool had_session);
+
+    /**
+     * Perform PACE, and select the issuer application.
+     */
+    void authenticatePACE(const std::vector<EPassPACEInfo> &infos, const std::string &mrz,
+                          const std::string &can);
+
+    /**
+     * Send a GENERAL AUTHENTICATE command, and extract the expected data object.
+     */
+    ByteVector paceStep(unsigned char command_tag, const ByteVector &data,
+                        unsigned char response_tag, bool last = false) const;
 
     /**
      * The identifier of the currently selected application.

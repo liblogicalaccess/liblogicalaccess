@@ -45,8 +45,10 @@ ByteVector EPassIdentityCardService::getPicture()
     auto cmd = chip->getEPassCommands();
     assert(cmd);
 
-    cmd->selectIssuerApplication();
-    cmd->authenticate(getEPassAccessInfo()->mrz_);
+    const auto ai = getEPassAccessInfo();
+    EXCEPTION_ASSERT_WITH_LOG(cmd->authenticate(ai->mrz_, ai->can_),
+                              LibLogicalAccessException,
+                              "Authentication to the document failed.");
     auto dg2 = cmd->readDG2();
 
     if (dg2.infos_.size())
@@ -79,8 +81,10 @@ EPassDG1 EPassIdentityCardService::getDG1()
 
     if (dg1_cache_)
         return *dg1_cache_;
-    cmd->selectIssuerApplication();
-    cmd->authenticate(getEPassAccessInfo()->mrz_);
+    const auto ai = getEPassAccessInfo();
+    EXCEPTION_ASSERT_WITH_LOG(cmd->authenticate(ai->mrz_, ai->can_),
+                              LibLogicalAccessException,
+                              "Authentication to the document failed.");
     dg1_cache_ = std::make_unique<EPassDG1>(cmd->readDG1());
 
     return *dg1_cache_;
@@ -294,26 +298,5 @@ std::string EPassIdentityCardService::getExpiryDate()
 
 bool EPassIdentityCardService::isExpired()
 {
-  bool res = false;
-  time_t     now = time(0);
-  struct tm  tstruct;
-  char       buf[80];
-  std::string time;
-  std::string expiryDate = getExpiryDate();
-  long lTime;
-  long lExpiryDate;
-
-  tstruct = *localtime(&now);
-  strftime(buf, sizeof(buf), "%Y-%m-%d.%X", &tstruct);
-  time = std::string(buf);
-  time.erase(time.begin(), time.begin() + 2);                          //YYYYMMDDhhmmss to YYMMDDhhmmss date format
-  time.erase(std::remove(time.begin(), time.end(), '-'), time.end());
-  time.erase(std::remove(time.begin(), time.end(), '.'), time.end());
-  time.erase(std::remove(time.begin(), time.end(), ':'), time.end());
-  expiryDate.pop_back();
-  lTime = std::stol(time);
-  lExpiryDate = std::stol(expiryDate);
-  if (lExpiryDate >= lTime)
-    res = true;
-  return res;
+  return EPassUtils::is_expired(getExpiryDate());
 }
