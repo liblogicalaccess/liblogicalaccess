@@ -30,8 +30,8 @@ struct LLA_CARDS_EPASS_API EPassPACEInfo
 /**
  * Terminal side cryptography of the PACE protocol (ICAO Doc 9303-11, 4.4).
  *
- * Only ECDH with the Generic Mapping, over the standardized domain parameters, is
- * supported.
+ * All the protocols are supported, but only with the standardized domain parameters: the
+ * ones that a chip provides cannot be trusted.
  *
  * The methods have to be called in the order of their declaration. The private keys are
  * randomly generated, unless specified for testing purpose.
@@ -63,6 +63,8 @@ class LLA_CARDS_EPASS_API EPassPACE
 
     /**
      * Get the strongest supported entry, or nullptr if there is none.
+     *
+     * With the same cipher, the Chip Authentication Mapping is preferred, then ECDH.
      */
     static std::shared_ptr<EPassPACEInfo>
     select_info(const std::vector<EPassPACEInfo> &infos);
@@ -89,10 +91,19 @@ class LLA_CARDS_EPASS_API EPassPACE
 
     /**
      * Step 2: map the nonce to a new generator.
-     * @return The mapping public key of the terminal.
+     *
+     * @param secret The private key, or the additional nonce of the Integrated Mapping.
+     * @return The mapping data of the terminal: a public key, or the additional nonce.
      */
-    ByteVector generate_mapping_key(const ByteVector &private_key = {});
-    void map_nonce(const ByteVector &chip_public_key);
+    ByteVector generate_mapping_data(const ByteVector &secret = {});
+
+    /**
+     * @param data The mapping data of the chip: a public key, or nothing with the
+     * Integrated Mapping.
+     */
+    void map_nonce(const ByteVector &data);
+
+    bool has_integrated_mapping() const;
 
     /**
      * Step 3: agree on the session keys.
@@ -106,6 +117,21 @@ class LLA_CARDS_EPASS_API EPassPACE
      */
     ByteVector get_token() const;
     bool verify_token(const ByteVector &chip_token) const;
+
+    /**
+     * Whether the Chip Authentication Mapping is used. In this case, the chip sends
+     * additional data along with its token.
+     */
+    bool has_chip_authentication() const;
+    void set_chip_authentication_data(const ByteVector &encrypted);
+
+    /**
+     * Check that the chip knows the private key of an authentic public key, thanks to the
+     * Chip Authentication Mapping.
+     *
+     * @param chip_public_key The public key, from EF.CardSecurity.
+     */
+    bool verify_chip(const ByteVector &chip_public_key) const;
 
     /**
      * The secure messaging cipher: "aes" or "3des".

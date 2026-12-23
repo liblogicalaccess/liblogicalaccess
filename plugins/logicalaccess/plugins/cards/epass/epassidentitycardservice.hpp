@@ -36,6 +36,10 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
      * The chip is then checked with the Chip Authentication or the Active Authentication,
      * if the document supports one of them, in order to detect the copies.
      *
+     * Otherwise, the PACE Chip Authentication Mapping is used. It proves that the chip is
+     * genuine, but nothing links its key to the data groups: contrary to the other
+     * protocols, it does not detect that the data comes from another genuine document.
+     *
      * Afterwards, this service object returns the data that has been verified. Get the
      * data from the same object, as another one would read the chip again. Data obtained
      * before this call has not been verified.
@@ -88,6 +92,14 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
      */
     void verifyChip(const ByteVector &dg14, const ByteVector &dg15,
                     EPassPassiveAuthenticationResult &result);
+
+    /**
+     * Check the PACE Chip Authentication Mapping, if it was used to open the session, and
+     * the content of EF.CardAccess, thanks to EF.CardSecurity.
+     */
+    void verifyChipMapping(const std::vector<ByteVector> &cscaCertificates,
+                           const std::vector<ByteVector> &crls,
+                           EPassPassiveAuthenticationResult &result);
 
     std::unique_ptr<EPassDG1> dg1_cache_;
 

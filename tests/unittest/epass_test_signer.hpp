@@ -153,8 +153,19 @@ class EPassTestSigner
         Bytes content = {0x02, 0x01, 0x00};
         append(content, tlv(0x30, der(OBJ_nid2obj(EVP_MD_get_type(md)), i2d_ASN1_OBJECT)));
         append(content, tlv(0x30, hashes));
-        content = tlv(0x30, content);
+        return tlv(0x77, sign(tlv(0x30, content), content_type));
+    }
 
+    /**
+     * Create EF.CardSecurity for a SET of SecurityInfo.
+     */
+    Bytes card_security(const Bytes &infos) const
+    {
+        return sign(infos, "0.4.0.127.0.7.3.2.1");
+    }
+
+    Bytes sign(const Bytes &content, const char *content_type) const
+    {
         std::shared_ptr<BIO> bio(BIO_new_mem_buf(content.data(), static_cast<int>(content.size())),
                                  BIO_free);
         const unsigned flags = CMS_BINARY | CMS_NOSMIMECAP | CMS_PARTIAL;
@@ -164,6 +175,6 @@ class EPassTestSigner
         check(cms && CMS_set1_eContentType(cms.get(), type.get()) == 1 &&
               CMS_add1_signer(cms.get(), ds.get(), ds_key.get(), EVP_sha256(), flags) &&
               CMS_final(cms.get(), bio.get(), nullptr, flags) == 1);
-        return tlv(0x77, der(cms.get(), i2d_CMS_ContentInfo));
+        return der(cms.get(), i2d_CMS_ContentInfo);
     }
 };

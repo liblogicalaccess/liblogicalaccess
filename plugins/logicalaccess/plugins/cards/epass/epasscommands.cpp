@@ -28,6 +28,7 @@ bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
     const bool had_session = crypto_->secureMode();
     crypto_->reset();
     card_access_.clear();
+    chip_mapping_.reset();
 
     std::exception_ptr pace_error;
     const auto infos = readPACEInfos(had_session);
@@ -45,6 +46,7 @@ bool EPassCommands::authenticate(const std::string &mrz, const std::string &can)
             crypto_->reset();
             current_app_.clear();
             card_access_.clear();
+            chip_mapping_.reset();
         }
     }
 
@@ -110,6 +112,22 @@ ByteVector EPassCommands::readCardAccess() const
     EXCEPTION_ASSERT_WITH_LOG(data[0] == 0x31, LibLogicalAccessException,
                               "Invalid EF.CardAccess file.");
     return data;
+}
+
+ByteVector EPassCommands::readCardSecurity()
+{
+    current_app_.clear();
+    getISO7816Commands()->selectFile(0x3F00);
+    const auto data = readFile({0x01, 0x1D});
+    selectIssuerApplication();
+    return data;
+}
+
+std::shared_ptr<const EPassPACE>
+EPassCommands::getChipAuthenticationMapping(int &key_id) const
+{
+    key_id = chip_key_id_;
+    return chip_mapping_;
 }
 
 ByteVector EPassCommands::getSessionCardAccess() const
@@ -239,8 +257,8 @@ ByteVector EPassCommands::signChallenge(const ByteVector &challenge,
     return sendSecured(0x88, 0x00, 0x00, challenge, signature_size);
 }
 
-ByteVector EPassCommands::paceStep(unsigned char command_tag, const ByteVector &data,
-                                   unsigned char response_tag, bool last) const
+std::vector<TLVPtr> EPassCommands::paceStep(unsigned char command_tag,
+                                            const ByteVector &data, bool last) const
 {
     TLV request(ISO7816_DATA_OBJECT_DYNAMIC_AUTHENTICATION_DATA);
     if (command_tag != 0)
@@ -256,9 +274,17 @@ ByteVector EPassCommands::paceStep(unsigned char command_tag, const ByteVector &
     EXCEPTION_ASSERT_WITH_LOG(rcu, LibLogicalAccessException,
                               "PACE requires an ISO7816 reader card adapter.");
     // Command chaining links the steps.
+    const unsigned char cla = last ? 0x00 : 0x10;
+    // Only the DH keys of 2048 bits need the extended length. The key of the chip has the
+    // same size, but the leading zeros are removed from both.
+    const unsigned short long_response = 4 + 4 + 256;
     const auto response =
-        rcu->sendAPDUCommand(last ? 0x00 : 0x10, 0x86, 0x00, 0x00,
-                             static_cast<unsigned char>(field.size()), field, 0x00);
+        field.size() > 200
+            ? rcu->sendExtendedAPDUCommand(cla, 0x86, 0x00, 0x00,
+                                           static_cast<unsigned short>(field.size()), field,
+                                           long_response)
+            : rcu->sendAPDUCommand(cla, 0x86, 0x00, 0x00,
+                                   static_cast<unsigned char>(field.size()), field, 0x00);
     EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == 0x90 && response.getSW2() == 0x00,
                               LibLogicalAccessException, "The chip refused a PACE step.");
 
@@ -267,16 +293,16 @@ ByteVector EPassCommands::paceStep(unsigned char command_tag, const ByteVector &
         root.size() == 1 &&
             root[0]->tag() == ISO7816_DATA_OBJECT_DYNAMIC_AUTHENTICATION_DATA,
         LibLogicalAccessException, "Invalid PACE response.");
-    return TLV::get_child(TLV::parse_tlvs_der(root[0]->value(), true), response_tag)
-        ->value();
+    return TLV::parse_tlvs_der(root[0]->value(), true);
 }
 
 void EPassCommands::authenticatePACE(const std::vector<EPassPACEInfo> &infos,
                                      const std::string &mrz, const std::string &can)
 {
     const auto info = EPassPACE::select_info(infos);
-    EPassPACE pace(*info,
-                   mrz.empty() ? EPassPACE::encode_can(can) : EPassPACE::encode_mrz(mrz));
+    const auto protocol = std::make_shared<EPassPACE>(
+        *info, mrz.empty() ? EPassPACE::encode_can(can) : EPassPACE::encode_mrz(mrz));
+    auto &pace = *protocol;
 
     // MSE:Set AT
     ByteVector data = {0x80, static_cast<uint8_t>(info->oid_.size())};
@@ -300,12 +326,31 @@ void EPassCommands::authenticatePACE(const std::vector<EPassPACEInfo> &infos,
                               LibLogicalAccessException,
                               "The chip refused the PACE parameters.");
 
-    pace.set_encrypted_nonce(paceStep(0, {}, 0x80));
-    pace.map_nonce(paceStep(0x81, pace.generate_mapping_key(), 0x82));
-    pace.agree(paceStep(0x83, pace.generate_ephemeral_key(), 0x84));
+    pace.set_encrypted_nonce(TLV::get_child(paceStep(0, {}), 0x80)->value());
+    const auto mapping = paceStep(0x81, pace.generate_mapping_data());
+    // The chip has nothing to send with the Integrated Mapping.
+    pace.map_nonce(pace.has_integrated_mapping()
+                       ? ByteVector()
+                       : TLV::get_child(mapping, 0x82)->value());
+    pace.agree(TLV::get_child(paceStep(0x83, pace.generate_ephemeral_key()), 0x84)->value());
+    const auto last = paceStep(0x85, pace.get_token(), true);
     EXCEPTION_ASSERT_WITH_LOG(
-        pace.verify_token(paceStep(0x85, pace.get_token(), 0x86, true)),
-        LibLogicalAccessException, "The PACE authentication token of the chip is invalid.");
+        pace.verify_token(TLV::get_child(last, 0x86)->value()), LibLogicalAccessException,
+        "The PACE authentication token of the chip is invalid.");
+    if (pace.has_chip_authentication())
+    {
+        try
+        {
+            pace.set_chip_authentication_data(TLV::get_child(last, 0x8A)->value());
+        }
+        catch (const LibLogicalAccessException &e)
+        {
+            // The session is still secure, but the chip will not be considered as genuine.
+            LOG(WARNINGS) << "Invalid Chip Authentication Data: " << e.what();
+        }
+        chip_mapping_ = protocol;
+        chip_key_id_  = info->parameter_id_;
+    }
 
     crypto_->start_session(pace.get_cipher(), pace.get_session_enc_key(),
                            pace.get_session_mac_key());

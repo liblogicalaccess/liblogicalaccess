@@ -35,7 +35,7 @@ struct LLA_CARDS_EPASS_API EPassPassiveAuthenticationResult
 
     /**
      * The PACE parameters read from the unprotected EF.CardAccess file are the ones of
-     * the signed EF.DG14 file. Always true if PACE was not used.
+     * the signed EF.DG14 or EF.CardSecurity file. Always true if PACE was not used.
      */
     bool card_access_valid_ = false;
 
@@ -47,8 +47,8 @@ struct LLA_CARDS_EPASS_API EPassPassiveAuthenticationResult
     std::vector<unsigned char> altered_data_groups_;
 
     /**
-     * Whether the chip has proved that it is not a copy, with the Chip Authentication or
-     * the Active Authentication.
+     * Whether the chip has proved that it is not a copy, with the Chip Authentication, the
+     * Active Authentication or the PACE Chip Authentication Mapping.
      */
     enum class ChipStatus
     {
@@ -93,34 +93,15 @@ struct LLA_CARDS_EPASS_API EPassPassiveAuthenticationResult
 };
 
 /**
- * The Document Security Object (EF.SOD): the signed hashes of the data groups.
- *
- * See ICAO Doc 9303-10, 4.6.2 and Doc 9303-11, 5.1.
+ * A file that is signed by a Document Signer.
  */
-class LLA_CARDS_EPASS_API EPassSecurityObject
+class LLA_CARDS_EPASS_API EPassSignedObject
 {
   public:
-    /**
-     * @param raw The content of EF.SOD, with or without the 0x77 tag.
-     */
-    explicit EPassSecurityObject(const ByteVector &raw);
-    ~EPassSecurityObject();
+    virtual ~EPassSignedObject();
 
-    EPassSecurityObject(const EPassSecurityObject &) = delete;
-    EPassSecurityObject &operator=(const EPassSecurityObject &) = delete;
-
-    /**
-     * The hashes of the data groups, by data group number.
-     *
-     * They cannot be trusted without checking the signature and the certificate.
-     */
-    const std::map<unsigned char, ByteVector> &get_hashes() const;
-
-    /**
-     * Check the hash of a data group.
-     * @param raw The full content of the file.
-     */
-    bool verify_data_group(unsigned char number, const ByteVector &raw) const;
+    EPassSignedObject(const EPassSignedObject &) = delete;
+    EPassSignedObject &operator=(const EPassSignedObject &) = delete;
 
     /**
      * Check the signature with the embedded Document Signer certificate.
@@ -141,13 +122,79 @@ class LLA_CARDS_EPASS_API EPassSecurityObject
                             std::chrono::system_clock::time_point now =
                                 std::chrono::system_clock::now()) const;
 
+  protected:
+    /**
+     * @param raw The signed message.
+     * @param content_type The expected object identifier of the content.
+     */
+    EPassSignedObject(const ByteVector &raw, const std::string &content_type);
+
+    ByteVector get_content() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * The Document Security Object (EF.SOD): the signed hashes of the data groups.
+ *
+ * See ICAO Doc 9303-10, 4.6.2 and Doc 9303-11, 5.1.
+ */
+class LLA_CARDS_EPASS_API EPassSecurityObject : public EPassSignedObject
+{
+  public:
+    /**
+     * @param raw The content of EF.SOD, with or without the 0x77 tag.
+     */
+    explicit EPassSecurityObject(const ByteVector &raw);
+
+    /**
+     * The hashes of the data groups, by data group number.
+     *
+     * They cannot be trusted without checking the signature and the certificate.
+     */
+    const std::map<unsigned char, ByteVector> &get_hashes() const;
+
+    /**
+     * Check the hash of a data group.
+     * @param raw The full content of the file.
+     */
+    bool verify_data_group(unsigned char number, const ByteVector &raw) const;
+
     /**
      * Check that the EF.DG14 file contains everything that EF.CardAccess announces.
      */
     static bool verify_card_access(const ByteVector &card_access, const ByteVector &dg14);
 
   private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
+    int digest_ = 0; // OpenSSL identifier
+    std::map<unsigned char, ByteVector> hashes_;
+};
+
+/**
+ * The EF.CardSecurity file: the signed public keys of the PACE Chip Authentication Mapping.
+ *
+ * See ICAO Doc 9303-10, 3.11.4.
+ */
+class LLA_CARDS_EPASS_API EPassCardSecurity : public EPassSignedObject
+{
+  public:
+    explicit EPassCardSecurity(const ByteVector &raw);
+
+    /**
+     * Get the elliptic curve point of a Chip Authentication public key, or an empty array
+     * if it is absent.
+     *
+     * It cannot be trusted without checking the signature and the certificate.
+     *
+     * @param key_id The identifier of the domain parameters used by PACE.
+     */
+    ByteVector get_public_key(int key_id) const;
+
+    /**
+     * Check that the file contains everything that EF.CardAccess announces.
+     */
+    bool verify_card_access(const ByteVector &card_access) const;
 };
 }

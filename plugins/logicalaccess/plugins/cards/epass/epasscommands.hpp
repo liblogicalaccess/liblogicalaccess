@@ -41,6 +41,18 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
     ByteVector readCardAccess() const;
 
     /**
+     * Read the EF.CardSecurity file, which is present on the chips that support the PACE
+     * Chip Authentication Mapping. The issuer application is selected again afterwards.
+     */
+    ByteVector readCardSecurity();
+
+    /**
+     * Get the PACE protocol that opened the session if it used the Chip Authentication
+     * Mapping, or nullptr. key_id receives the identifier of the key of the chip.
+     */
+    std::shared_ptr<const EPassPACE> getChipAuthenticationMapping(int &key_id) const;
+
+    /**
      * Get the content of the EF.CardAccess file that was used to open the current session.
      * It is empty if the session does not use PACE.
      */
@@ -144,10 +156,10 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
                            const ByteVector &data, size_t response_size) const;
 
     /**
-     * Send a GENERAL AUTHENTICATE command, and extract the expected data object.
+     * Send a GENERAL AUTHENTICATE command, and get the data objects of the response.
      */
-    ByteVector paceStep(unsigned char command_tag, const ByteVector &data,
-                        unsigned char response_tag, bool last = false) const;
+    std::vector<TLVPtr> paceStep(unsigned char command_tag, const ByteVector &data,
+                                 bool last = false) const;
 
     /**
      * The identifier of the currently selected application.
@@ -159,6 +171,9 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
     ByteVector current_app_;
 
     ByteVector card_access_;
+
+    std::shared_ptr<EPassPACE> chip_mapping_;
+    int chip_key_id_ = -1;
 
     std::shared_ptr<EPassCrypto> crypto_;
 };

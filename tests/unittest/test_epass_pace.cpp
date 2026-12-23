@@ -1,6 +1,6 @@
 /**
  * Host side PACE and secure messaging of the electronic documents, without a card:
- * - the worked example of ICAO Doc 9303-11, appendix G.1,
+ * - the worked examples of ICAO Doc 9303-11, appendices F to I,
  * - AES secure messaging, with reference values computed with the OpenSSL command line,
  * - full reads of a simulated document, including the detection of its copies.
  */
@@ -72,6 +72,24 @@ const std::string CHIP_KEY = "049E880F842905B8B3181F7AF7CAA9F0EFB743847F44A306D2
                              "F6DB7764B22277A2EDDC3C265A9F018F9CB852E111B768B326904B59A01937"
                              "76F094";
 
+using PKeyPtr = EPassTestSigner::KeyPtr;
+
+PKeyPtr generate(int type, int parameter, const char *group = nullptr)
+{
+    std::shared_ptr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(type, nullptr), EVP_PKEY_CTX_free);
+    EVP_PKEY *key = nullptr;
+    EPassTestSigner::check(ctx && EVP_PKEY_keygen_init(ctx.get()) == 1);
+    if (type == EVP_PKEY_RSA)
+        EPassTestSigner::check(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.get(), parameter) == 1);
+    else if (type == EVP_PKEY_EC)
+        EPassTestSigner::check(
+            EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx.get(), parameter) == 1);
+    else
+        EPassTestSigner::check(EVP_PKEY_CTX_set_group_name(ctx.get(), group) == 1);
+    EPassTestSigner::check(EVP_PKEY_keygen(ctx.get(), &key) == 1);
+    return PKeyPtr(key, EVP_PKEY_free);
+}
+
 /**
  * A document that implements the chip side of the protocols.
  */
@@ -94,6 +112,11 @@ class FakeDocument : public DataTransport
         const auto mrz = MRZ_LINE_1 + MRZ_LINE_2;
         return concat(hex("615B5F1F58"), ByteVector(mrz.begin(), mrz.end()));
     }
+
+    // EF.CardSecurity and the private key of the PACE Chip Authentication Mapping.
+    ByteVector card_security;
+    EPassTestSigner::KeyPtr cam_key;
+    ByteVector chip_data; // Overrides the genuine value.
 
     // The private keys of the chip, for the Chip and the Active Authentication.
     EPassTestSigner::KeyPtr ca_key;
@@ -321,6 +344,13 @@ class FakeDocument : public DataTransport
             app_ = false;
             return hex("9000");
         }
+        if (data == hex("011D") && !app_)
+        {
+            if (!secure_)
+                return hex("6982");
+            file_ = card_security;
+            return file_.empty() ? hex("6A82") : hex("9000");
+        }
         if (data == hex("011C") && !app_ && pace)
         {
             file_ = card_access;
@@ -453,6 +483,27 @@ class FakeDocument : public DataTransport
         return hex("9000");
     }
 
+    /**
+     * Mapping key / static key, modulo the order of the curve.
+     */
+    void compute_chip_data(const ByteVector &mapping_key)
+    {
+        BIGNUM *key = nullptr, *order = nullptr;
+        EVP_PKEY_get_bn_param(cam_key.get(), OSSL_PKEY_PARAM_PRIV_KEY, &key);
+        EVP_PKEY_get_bn_param(cam_key.get(), OSSL_PKEY_PARAM_EC_ORDER, &order);
+        BIGNUM *mapping =
+            BN_bin2bn(mapping_key.data(), static_cast<int>(mapping_key.size()), nullptr);
+        BN_CTX *ctx = BN_CTX_new();
+        BN_mod_inverse(key, key, order, ctx);
+        BN_mod_mul(key, key, mapping, order, ctx);
+        chip_data_.resize(BN_num_bytes(order));
+        BN_bn2binpad(key, chip_data_.data(), static_cast<int>(chip_data_.size()));
+        BN_CTX_free(ctx);
+        BN_free(mapping);
+        BN_free(order);
+        BN_free(key);
+    }
+
     ByteVector general_authenticate(uint8_t cla, const ByteVector &data)
     {
         const auto objects =
@@ -460,14 +511,22 @@ class FakeDocument : public DataTransport
         ByteVector answer;
         if (objects.empty())
         {
-            const auto nonce = hex("95A3A016522EE98D01E76CB6B98B42C3");
+            // The nonces of the Integrated Mapping are longer with AES-192 and AES-256.
+            auto nonce = hex("95A3A016522EE98D01E76CB6B98B42C3");
+            if (oid.back() > 2)
+                nonce = concat(nonce, nonce);
             chip_->set_encrypted_nonce(nonce);
             answer = tlv(0x80, nonce);
         }
         else if (objects[0]->tag() == 0x81)
         {
-            answer = tlv(0x82, chip_->generate_mapping_key());
+            const auto mapping_key = ByteVector(20, 0x5A);
+            answer                 = tlv(0x82, chip_->has_integrated_mapping()
+                                                   ? ByteVector()
+                                                   : chip_->generate_mapping_data(mapping_key));
             chip_->map_nonce(objects[0]->value());
+            if (cam_key)
+                compute_chip_data(mapping_key);
         }
         else if (objects[0]->tag() == 0x83)
         {
@@ -483,6 +542,18 @@ class FakeDocument : public DataTransport
             if (wrong_token)
                 token[0] ^= 1;
             answer = tlv(0x86, token);
+            if (!chip_data_.empty())
+            {
+                ByteVector encryption_iv, encrypted;
+                const auto key = chip_->get_session_enc_key();
+                const std::shared_ptr<openssl::SymmetricCipher> aes =
+                    std::make_shared<openssl::AESCipher>();
+                aes->cipher(ByteVector(16, 0xFF), encryption_iv, key);
+                aes->cipher(
+                    ISO24727Crypto::pad(chip_data.empty() ? chip_data_ : chip_data, 16),
+                    encrypted, key, encryption_iv);
+                answer = concat(answer, tlv(0x8A, encrypted));
+            }
             open(chip_->get_cipher(), chip_->get_session_enc_key(),
                  chip_->get_session_mac_key(), {});
             ++pace_sessions;
@@ -526,6 +597,7 @@ class FakeDocument : public DataTransport
     ByteVector ca_secret_;
     ByteVector file_;
     std::unique_ptr<EPassPACE> chip_;
+    ByteVector chip_data_;
     std::shared_ptr<openssl::SymmetricCipher> cipher_;
     ByteVector ks_enc_;
     ByteVector ks_mac_;
@@ -590,7 +662,28 @@ TEST(test_epass_pace, select_strongest_supported_info)
     EXPECT_EQ(hex(PACE_OID + "0204"), best->oid_);
     EXPECT_EQ(16, best->parameter_id_);
 
-    EXPECT_EQ(nullptr, EPassPACE::select_info({infos[0], infos[4]}));
+    // With the same cipher.
+    const auto select = [](const std::vector<ByteVector> &entries) {
+        ByteVector set;
+        for (const auto &entry : entries)
+            set = concat(set, entry);
+        const auto selected =
+            EPassPACE::select_info(EPassPACE::parse_card_access(tlv(0x31, set)));
+        return selected ? selected->oid_.at(8) : 0;
+    };
+    const auto dh_gm = pace_info("0102", 2), ecdh_gm = pace_info("0202", 13),
+               dh_im = pace_info("0302", 2), ecdh_im = pace_info("0402", 13),
+               cam = pace_info("0602", 13);
+    EXPECT_EQ(6, select({dh_gm, ecdh_gm, dh_im, ecdh_im, cam}));
+    EXPECT_EQ(2, select({dh_gm, ecdh_gm, dh_im, ecdh_im}));
+    EXPECT_EQ(4, select({dh_gm, dh_im, ecdh_im}));
+    EXPECT_EQ(1, select({dh_im, dh_gm}));
+    EXPECT_EQ(3, select({dh_im}));
+
+    // An unknown protocol, the wrong kind of domain parameters, a curve that does not have
+    // an Integrated Mapping, and 3DES with the Chip Authentication Mapping.
+    EXPECT_EQ(0, select({unknown, pace_info("0102", 13), pace_info("0202", 2),
+                         pace_info("0402", 10), pace_info("0601", 13), pace_info("0502", 13)}));
 }
 
 TEST(test_epass_pace, icao_worked_example)
@@ -606,7 +699,7 @@ TEST(test_epass_pace, icao_worked_example)
     pace.set_encrypted_nonce(hex("95A3A016522EE98D01E76CB6B98B42C3"));
     EXPECT_EQ(hex("047ACF3EFC982EC45565A4B155129EFBC74650DCBFA6362D896FC70262E0C2CC5E"
                   "544552DCB6725218799115B55C9BAA6D9F6BC3A9618E70C25AF71777A9C4922D"),
-              pace.generate_mapping_key(hex(
+              pace.generate_mapping_data(hex(
                   "7F4EF07B9EA82FD78AD689B38D0BC78CF21F249D953BC46F4C6E19259C010F99")));
     pace.map_nonce(hex(CHIP_MAP_KEY));
     EXPECT_EQ(hex("042DB7A64C0355044EC9DF190514C625CBA2CEA48754887122F3A5EF0D5EDD301C"
@@ -624,6 +717,215 @@ TEST(test_epass_pace, icao_worked_example)
     EXPECT_FALSE(pace.verify_token({}));
 }
 
+// ICAO Doc 9303-11, appendix G.2.
+TEST(test_epass_pace, icao_dh_generic_mapping)
+{
+    EPassPACE pace(EPassPACE::parse_card_access(tlv(0x31, pace_info("0102", 0))).at(0),
+                   EPassPACE::encode_mrz(MRZ_LINE_2));
+    pace.set_encrypted_nonce(hex("854D8DF5827FA6852D1A4FA701CDDDCA"));
+    EXPECT_EQ(
+        hex("23FB3749EA030D2A25B278D2A562047ADE3F01B74F17A15402CB7352CA7D2B3E"
+            "B71C343DB13D1DEBCE9A3666DBCFC920B49174A602CB47965CAA73DC702489A4"
+            "4D41DB914DE9613DC5E98C94160551C0DF86274B9359BC0490D01B03AD54022D"
+            "CB4F57FAD6322497D7A1E28D46710F461AFE710FBBBC5F8BA166F4311975EC6C"),
+        pace.generate_mapping_data(hex("5265030F751F4AD18B08AC565FC7AC952E41618D")));
+    pace.map_nonce(hex(
+        "78879F57225AA8080D52ED0FC890A4B25336F699AA89A2D3A189654AF70729E6"
+        "23EA5738B26381E4DA19E004706FACE7B235C2DBF2F38748312F3C98C2DD4882"
+        "A41947B324AA1259AC22579DB93F7085655AF30889DBB845D9E6783FE42C9F24"
+        "49400306254C8AE8EE9DD812A804C0B66E8CAFC14F84D8258950A91B44126EE6"));
+    EXPECT_EQ(
+        hex("907D89E2D425A178AA81AF4A7774EC8E388C115CAE67031E85EECE520BD91155"
+            "1B9AE4D04369F29A02626C86FBC6747CC7BC352645B6161A2A42D44EDA80A08F"
+            "A8D61B76D3A154AD8A5A51786B0BC07147057871A922212C5F67F43173172236"
+            "B7747D1671E6D692A3C7D40A0C3C5CE397545D015C175EB5130551EDBC2EE5D4"),
+        pace.generate_ephemeral_key(hex("89CCD99B0E8D3B1F11E1296DCA68EC53411CF2CA")));
+    pace.agree(hex(
+        "075693D9AE941877573E634B6E644F8E60AF17A0076B8B123D9201074D36152B"
+        "D8B3A213F53820C42ADC79AB5D0AEEC3AEFB91394DA476BD97B9B14D0A65C1FC"
+        "71A0E019CB08AF55E1F729005FBA7E3FA5DC41899238A250767A6D46DB974064"
+        "386CD456743585F8E5D90CC8B4004B1F6D866C79CE0584E49687FF61BC29AEA1"));
+    EXPECT_EQ(hex("2F7F46ADCC9E7E521B45D192FAFA9126"), pace.get_session_enc_key());
+    EXPECT_EQ(hex("805A1D27D45A5116F73C54469462B7D8"), pace.get_session_mac_key());
+    EXPECT_EQ(hex("B46DD9BD4D98381F"), pace.get_token());
+    EXPECT_TRUE(pace.verify_token(hex("917F37B5C0E6D8D1")));
+}
+
+namespace
+{
+// The examples of the appendix H use the key of an unknown password: encrypt their nonce
+// with the one of the test document.
+ByteVector encrypt_nonce(const std::string &nonce)
+{
+    const std::shared_ptr<openssl::SymmetricCipher> aes =
+        std::make_shared<openssl::AESCipher>();
+    ByteVector encrypted;
+    aes->cipher(hex(nonce), encrypted,
+                EPassCrypto::derive_key(EPassPACE::encode_mrz(MRZ_LINE_2), 3, "aes", 16));
+    return encrypted;
+}
+}
+
+// ICAO Doc 9303-11, appendix H.1.
+TEST(test_epass_pace, icao_ecdh_integrated_mapping)
+{
+    EPassPACE pace(EPassPACE::parse_card_access(tlv(0x31, pace_info("0402", 13))).at(0),
+                   EPassPACE::encode_mrz(MRZ_LINE_2));
+    pace.set_encrypted_nonce(encrypt_nonce("2923BE84E16CD6AE529049F1F1BBE9EB"));
+    const auto nonce = hex("5DD4CBFC96F5453B130D890A1CDBAE32");
+    EXPECT_EQ(nonce, pace.generate_mapping_data(nonce));
+    pace.map_nonce({});
+    EXPECT_EQ(
+        hex("0489CBA23FFE96AA18D824627C3E934E54A9FD0B87A95D1471DC1C0ABFDCD640"
+            "D46755DE9B7B778280B6BEBD57439ADFEB0E21FD4ED6DF42578C13418A59B34C"
+            "37"),
+        pace.generate_ephemeral_key(
+            hex("A73FB703AC1436A18E0CFA5ABB3F7BEC7A070E7A6788486BEE230C4A22762595")));
+    pace.agree(hex("0467F78E5F7F7686082B293E8D087E056916D0F74BC01A5F8957D0DE45691E51E8"
+                   "932B69A962B52A0985AD2C0A271EE6A13A8ADDDCD1A3A994B9DED257F4D22753"));
+    EXPECT_EQ(hex("0D3FEB33251A6370893D62AE8DAAF51B"), pace.get_session_enc_key());
+    EXPECT_EQ(hex("B01E89E3D9E8719E586B50B4A7506E0B"), pace.get_session_mac_key());
+    EXPECT_EQ(hex("450F02B86F6A0909"), pace.get_token());
+    EXPECT_TRUE(pace.verify_token(hex("75D4D96E8D5B0308")));
+}
+
+// ICAO Doc 9303-11, appendix H.2.
+TEST(test_epass_pace, icao_dh_integrated_mapping)
+{
+    EPassPACE pace(EPassPACE::parse_card_access(tlv(0x31, pace_info("0302", 0))).at(0),
+                   EPassPACE::encode_mrz(MRZ_LINE_2));
+    pace.set_encrypted_nonce(encrypt_nonce("FA5B7E3E49753A0DB9178B7B9BD898C8"));
+    pace.generate_mapping_data(hex("B3A6DB3C870C3E99245E0D1C06B747DE"));
+    pace.map_nonce({});
+    // The private key of the example, modulo the order of the group.
+    EXPECT_EQ(
+        hex("0F0CC62945A8029251FB7EF3C094E12EC68E4EF07F27CB9D9CD04C5C4250FAE0"
+            "E4F8A951557E929AEB48E5C6DD47F2F5CD7C351A9BD2CD722C07EDE166770F08"
+            "FFCB370262CF308DD7B07F2E0DA9CAAA1492344C852906919538C98A4BA4187E"
+            "76CE9D87832386D319CE2E043C3343AEAE6EDBA1A9894DC5094D22F7FE1351D5"),
+        pace.generate_ephemeral_key(hex("89CCD99B0E8D3B1F11E1296DCA68EC53411CF2CA")));
+    pace.agree(hex(
+        "928D9A0F9DBA450F13FC859C6F290D1D36E42431138A4378500BEB4E0401854C"
+        "FF111F71CB6DC1D0335807A11388CC8EAA87B07907AAD9FBA6B169AF6D8C26AF"
+        "8DDDC39ADC3AD2E3FF882B84D23E9768E95A80E4746FB07A9767679FE92133B4"
+        "D379935C771BD7FBED6C7BB4B1708B275EA75679524CDC9C6A91370CC662A2F3"));
+    EXPECT_EQ(hex("01AFC10CF87BE36D8179E87370171F07"), pace.get_session_enc_key());
+    EXPECT_EQ(hex("23F0FBD05FD6C7B8B88F4C8309669061"), pace.get_session_mac_key());
+    EXPECT_EQ(hex("55D61977CBF5307E"), pace.get_token());
+    EXPECT_TRUE(pace.verify_token(hex("C2F04230187E1525")));
+}
+
+// The ICAO examples only use AES-128. These values come from another implementation.
+TEST(test_epass_pace, integrated_mapping_with_other_ciphers)
+{
+    const std::vector<std::string> expected = {
+        // 3DES
+        "043E126C1595AF2C04D503F6861829E4C4941B50D6D5BAB0B963B75FAF6275C5"
+        "087B32AD8ECA3E562DB8430D30EF7691E82811A7DB6C02C6247F5BAC94056C00"
+        "D5",
+        // AES-192
+        "0495A97B0C2B2CBDB8ADA28DD69F415851FE4636CA6E06336F20F3EE528DF9D3"
+        "4A651C4EA055B6FB970216921C33EC0A8FF6F9857EF21F955E3BCEB08B4A8414"
+        "41",
+        // AES-256
+        "048BFD910DAECD7C8FE8A43B218D3387038FE7D92B74D4FC14DE4A80E01876D1"
+        "0746406F81CF9463320DBD78F65497EFC19E1E1A9A713FBEB3D758630ABC3539"
+        "75"};
+    const auto range = [](uint8_t first, size_t size) {
+        ByteVector data(size);
+        std::iota(data.begin(), data.end(), first);
+        return data;
+    };
+    size_t index = 0;
+    for (const uint8_t cipher : {1, 3, 4})
+    {
+        SCOPED_TRACE(+cipher);
+        const std::string name = cipher == 1 ? "3des" : "aes";
+        const size_t length    = cipher == 1 ? 16 : 8 * cipher;
+        const auto password    = EPassPACE::encode_mrz(MRZ_LINE_2);
+        const auto key         = EPassCrypto::derive_key(password, 3, name, length);
+        const auto nonce       = range(0, cipher == 1 ? 16 : 32);
+        ByteVector encrypted;
+        std::shared_ptr<openssl::SymmetricCipher> algorithm =
+            std::make_shared<openssl::AESCipher>();
+        if (cipher == 1)
+            algorithm = std::make_shared<openssl::DESCipher>();
+        algorithm->cipher(nonce, encrypted, key);
+
+        EPassPACE pace(EPassPACE::parse_card_access(
+                           tlv(0x31, pace_info("040" + std::to_string(cipher), 13)))
+                           .at(0),
+                       password);
+        pace.set_encrypted_nonce(encrypted);
+        pace.generate_mapping_data(range(0x20, length));
+        pace.map_nonce({});
+        EXPECT_EQ(hex(expected[index++]),
+                  pace.generate_ephemeral_key(hex(
+                      "A73FB703AC1436A18E0CFA5ABB3F7BEC7A070E7A6788486BEE230C4A22762595")));
+    }
+}
+
+// ICAO Doc 9303-11, appendix I.
+TEST(test_epass_pace, icao_chip_authentication_mapping)
+{
+    EPassPACE pace(EPassPACE::parse_card_access(tlv(0x31, pace_info("0602", 13))).at(0),
+                   hex("894D03F148C6265E89845B218856EA34D00EF8E8"));
+    pace.set_encrypted_nonce(hex("CB60E8E0D85B76A9BD304747C2AD42E2"));
+    pace.generate_mapping_data(
+        hex("5D8BB87BD74D985A4B7D4325B9F7B976FE835122773400798914AA22738135CC"));
+    pace.map_nonce(hex("04A234236AA9B9621E8EFB73B5245C0E09D2576E5277183C1208BDD55280CAE8B3"
+                       "04F365713A356E65A451E165ECC9AC0AC46E3771342C8FE5AEDD092685338E23"));
+    pace.generate_ephemeral_key(
+        hex("76ECFDAA9841C323A3F5FC5E88B88DB3EFF7E35EBF57A7E6946CB630006C2120"));
+    pace.agree(hex("0402AD566F3C6EC7F9324509AD50A51FA52030782A4968FCFEDF737DAEA9933331"
+                   "11C3B9B4C2287789BD137E7F8AA882E2A3C633CCD6ECC2C63C57AD401A09C2E1"));
+    EXPECT_EQ(hex("0A9DA4DB03BDDE39FC5202BC44B2E89E"), pace.get_session_enc_key());
+    EXPECT_EQ(hex("E86BD06018A1CD3B"), pace.get_token());
+    EXPECT_TRUE(pace.verify_token(hex("8596CF055C67C1A3")));
+
+    const auto infos =
+        tlv(0x31, hex("3062060904007F000702020102305230"
+                      "0C060704007F0007010202010D034200"
+                      "041872709494399E7470A6431BE25E83"
+                      "EEE24FEA568C2ED28DB48E05DB3A610D"
+                      "C884D256A40E35EFCB59BF6753D3A489"
+                      "D28C7A4D973C2DA138A6E7A4A08F68E1"
+                      "6F02010D"));
+    const EPassCardSecurity file(EPassTestSigner().card_security(infos));
+    EXPECT_TRUE(file.verify_signature());
+    EXPECT_TRUE(file.get_public_key(12).empty());
+    const auto key = file.get_public_key(13);
+    ASSERT_EQ(65, key.size());
+
+    EXPECT_FALSE(pace.verify_chip(key));
+    pace.set_chip_authentication_data(hex("1EEA964DAAE372AC990E3EFDE6333353BFC89A6704D93DA8"
+                                          "798CF77F5B7A54BD10CBA372B42BE0B9B5F28AA8DE2F4F92"));
+    EXPECT_TRUE(pace.verify_chip(key));
+    EXPECT_FALSE(pace.verify_chip(hex(CHIP_KEY)));
+}
+
+TEST(test_epass_pace, invalid_dh_public_keys_are_rejected)
+{
+    const auto password = EPassPACE::encode_can(CAN);
+    const auto info = EPassPACE::parse_card_access(tlv(0x31, pace_info("0102", 1))).at(0);
+    EPassPACE pace(info, password);
+    pace.set_encrypted_nonce(ByteVector(16, 1));
+    pace.generate_mapping_data();
+
+    BIGNUM *p = nullptr;
+    EVP_PKEY_get_bn_param(generate(EVP_PKEY_DHX, 0, "dh_2048_224").get(),
+                          OSSL_PKEY_PARAM_FFC_P, &p);
+    ByteVector prime(BN_num_bytes(p));
+    BN_bn2bin(p, prime.data());
+    BN_free(p);
+    auto minus_one = prime;
+    --minus_one.back();
+    // 2 is not in the subgroup.
+    for (const auto &key : {ByteVector(), hex("00"), hex("01"), hex("02"), minus_one, prime,
+                            ByteVector(256, 0xFF)})
+        EXPECT_THROW(pace.map_nonce(key), LibLogicalAccessException);
+}
+
 TEST(test_epass_pace, invalid_chip_data_is_rejected)
 {
     const auto info = EPassPACE::parse_card_access(tlv(0x31, pace_info("0202", 13))).at(0);
@@ -631,7 +933,7 @@ TEST(test_epass_pace, invalid_chip_data_is_rejected)
     EXPECT_THROW(pace.set_encrypted_nonce(hex("0102")), LibLogicalAccessException);
     EXPECT_THROW(pace.map_nonce(hex(CHIP_MAP_KEY)), LibLogicalAccessException);
     pace.set_encrypted_nonce(ByteVector(16, 1));
-    const auto own = pace.generate_mapping_key();
+    const auto own = pace.generate_mapping_data();
 
     auto off_curve = hex(CHIP_MAP_KEY);
     off_curve.back() ^= 1;
@@ -728,6 +1030,33 @@ TEST_F(EPassDocument, every_cipher_and_curve)
             ASSERT_NO_THROW(ASSERT_TRUE(commands->authenticate(MRZ_LINE_2)));
             expectReadable();
             EXPECT_EQ(++sessions, document->pace_sessions);
+        }
+    }
+}
+
+TEST_F(EPassDocument, every_mapping)
+{
+    document->bac = false;
+    int sessions  = 0;
+    for (const int mapping : {1, 3, 4, 6})
+    {
+        const bool dh = mapping == 1 || mapping == 3;
+        for (int cipher = mapping == 6 ? 2 : 1; cipher <= 4; ++cipher)
+        {
+            for (uint8_t parameter = dh ? 0 : 8; parameter <= (dh ? 2 : 18); ++parameter)
+            {
+                if (mapping == 4 && parameter == 10)
+                    continue; // secp224r1
+                SCOPED_TRACE(testing::Message() << "mapping " << mapping << " cipher "
+                                                << cipher << " parameter " << +parameter);
+                const auto suffix = "0" + std::to_string(mapping) + "0" + std::to_string(cipher);
+                document->oid         = hex(PACE_OID + suffix);
+                document->parameter   = parameter;
+                document->card_access = tlv(0x31, pace_info(suffix, parameter));
+                ASSERT_NO_THROW(ASSERT_TRUE(commands->authenticate(MRZ_LINE_2)));
+                expectReadable();
+                EXPECT_EQ(++sessions, document->pace_sessions);
+            }
         }
     }
 }
@@ -933,24 +1262,6 @@ TEST_F(EPassPassiveAuthentication, altered_pace_parameters)
 
 namespace
 {
-using PKeyPtr = EPassTestSigner::KeyPtr;
-
-PKeyPtr generate(int type, int parameter, const char *group = nullptr)
-{
-    std::shared_ptr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(type, nullptr), EVP_PKEY_CTX_free);
-    EVP_PKEY *key = nullptr;
-    EPassTestSigner::check(ctx && EVP_PKEY_keygen_init(ctx.get()) == 1);
-    if (type == EVP_PKEY_RSA)
-        EPassTestSigner::check(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.get(), parameter) == 1);
-    else if (type == EVP_PKEY_EC)
-        EPassTestSigner::check(
-            EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx.get(), parameter) == 1);
-    else
-        EPassTestSigner::check(EVP_PKEY_CTX_set_group_name(ctx.get(), group) == 1);
-    EPassTestSigner::check(EVP_PKEY_keygen(ctx.get(), &key) == 1);
-    return PKeyPtr(key, EVP_PKEY_free);
-}
-
 ByteVector public_key(const PKeyPtr &key)
 {
     return EPassTestSigner::der(key.get(), i2d_PUBKEY);
@@ -1208,4 +1519,112 @@ TEST(test_epass_active_authentication, unsupported_or_invalid_keys)
     EXPECT_TRUE(EPassChipAuthentication::create(hex("6E023100")) == nullptr);
     const auto dh = generate(EVP_PKEY_DHX, 0, "dh_1024_160");
     EXPECT_TRUE(EPassActiveAuthentication::create(tlv(0x6F, public_key(dh))) == nullptr);
+}
+
+namespace
+{
+class EPassChipMapping : public EPassChipVerification
+{
+  protected:
+    PKeyPtr key = EPassTestSigner::generate_key();
+
+    void SetUp() override
+    {
+        EPassChipVerification::SetUp();
+        document->bac         = false;
+        document->oid         = hex(PACE_OID + "0602");
+        document->card_access = tlv(0x31, pace_info("0602", 13));
+        document->cam_key     = key;
+        // With this protocol, EF.DG14 is optional.
+        document->files.erase(14);
+        sign();
+        document->card_security = signer.card_security(infos(key));
+    }
+
+    ByteVector infos(const PKeyPtr &static_key, const std::string &key_id = "02010D") const
+    {
+        const auto spki = TLV::parse_tlvs_der(
+            TLV::parse_tlvs_der(public_key(static_key), true).at(0)->value(), true);
+        const auto algorithm = tlv(0x30, hex("060704007F0007010202010D"));
+        const auto encoded = tlv(0x30, concat(algorithm, spki.at(1)->compute_der()));
+        const auto info    = tlv(0x30, concat(concat(tlv(0x06, hex(PK_OID + "02")), encoded),
+                                              hex(key_id)));
+        return tlv(0x31, concat(pace_info("0602", 13), info));
+    }
+
+    void expectFailure(bool card_access_valid)
+    {
+        const auto result = verify();
+        EXPECT_EQ(card_access_valid, result.card_access_valid_);
+        EXPECT_EQ(ChipStatus::FAILED, result.chip_status_);
+        EXPECT_FALSE(result.is_chip_genuine());
+        EXPECT_FALSE(result.errors_.empty());
+    }
+};
+}
+
+TEST_F(EPassChipMapping, genuine_chip)
+{
+    const auto result = verify();
+    EXPECT_TRUE(result.is_chip_genuine());
+    EXPECT_TRUE(result.errors_.empty());
+    expectReadable();
+}
+
+TEST_F(EPassChipMapping, copies_are_detected)
+{
+    document->cam_key = EPassTestSigner::generate_key();
+    expectFailure(true);
+
+    document->cam_key = key;
+    for (const auto &data : {ByteVector(32, 0), ByteVector(32, 0xFF), ByteVector(32, 0x11)})
+    {
+        document->chip_data = data;
+        expectFailure(true);
+    }
+}
+
+TEST_F(EPassChipMapping, missing_chip_data)
+{
+    document->cam_key.reset();
+    expectFailure(true);
+}
+
+TEST_F(EPassChipMapping, untrusted_card_security)
+{
+    document->card_security.clear();
+    expectFailure(false);
+
+    document->card_security = EPassTestSigner().card_security(infos(key));
+    expectFailure(false);
+
+    document->card_security = signer.card_security(infos(key));
+    document->card_security.back() ^= 1;
+    expectFailure(false);
+
+    // The key of other domain parameters.
+    document->card_security = signer.card_security(infos(key, "02010C"));
+    expectFailure(true);
+
+    // Signed by another trusted country.
+    const EPassTestSigner other("XX");
+    document->card_security = other.card_security(infos(key));
+    const auto result = service->verifyDocument({signer.csca_der(), other.csca_der()});
+    EXPECT_EQ(ChipStatus::FAILED, result.chip_status_);
+}
+
+TEST_F(EPassChipMapping, does_not_hide_the_failure_of_another_protocol)
+{
+    // The data of a document, with the chip of another genuine one.
+    setSignatureKey(generate(EVP_PKEY_EC, NID_brainpoolP256r1));
+    const auto genuine = verify();
+    EXPECT_TRUE(genuine.is_chip_genuine());
+    EXPECT_TRUE(genuine.errors_.empty());
+    EXPECT_EQ(1, document->aa_signatures);
+
+    document->aa_key = generate(EVP_PKEY_EC, NID_brainpoolP256r1);
+    EXPECT_EQ(ChipStatus::FAILED, verify().chip_status_);
+
+    document->files.erase(15);
+    EXPECT_EQ(ChipStatus::FAILED, verify().chip_status_);
 }

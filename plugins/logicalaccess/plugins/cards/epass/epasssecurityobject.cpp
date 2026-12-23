@@ -55,6 +55,10 @@ using BioPtr      = std::unique_ptr<BIO, BioDeleter>;
 using SignersPtr  = std::unique_ptr<STACK_OF(X509), SignersDeleter>;
 
 const char *const LDS_SECURITY_OBJECT_OID = "2.23.136.1.1.1";
+const char *const SECURITY_OBJECT_OID     = "0.4.0.127.0.7.3.2.1";
+
+// id-PK-ECDH: 0.4.0.127.0.7.2.2.1.2
+const ByteVector ID_PK_ECDH = {0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x01, 0x02};
 
 void check(bool ok, const char *message)
 {
@@ -97,7 +101,7 @@ int accept_explicit_curves(int ok, X509_STORE_CTX *ctx)
 /**
  * Get the hash algorithm of an AlgorithmIdentifier.
  */
-const EVP_MD *load_digest(const TLVPtr &algorithm)
+int load_digest(const TLVPtr &algorithm)
 {
     const auto fields = TLV::parse_tlvs_der(algorithm->value(), true);
     check(!fields.empty() && fields[0]->tag() == 0x06,
@@ -107,16 +111,51 @@ const EVP_MD *load_digest(const TLVPtr &algorithm)
     ObjectPtr object(d2i_ASN1_OBJECT(nullptr, &ptr, static_cast<long>(encoded.size())));
     switch (object ? OBJ_obj2nid(object.get()) : NID_undef)
     {
-    case NID_sha1: return EVP_sha1(); // Only for the oldest documents.
-    case NID_sha224: return EVP_sha224();
-    case NID_sha256: return EVP_sha256();
-    case NID_sha384: return EVP_sha384();
-    case NID_sha512: return EVP_sha512();
+    case NID_sha1: return NID_sha1; // Only for the oldest documents.
+    case NID_sha224: return NID_sha224;
+    case NID_sha256: return NID_sha256;
+    case NID_sha384: return NID_sha384;
+    case NID_sha512: return NID_sha512;
     default:
         THROW_EXCEPTION_WITH_LOG(
             LibLogicalAccessException,
             "Unsupported hash algorithm in the Document Security Object.");
     }
+}
+
+/**
+ * Get the entries of a SET of SecurityInfo.
+ */
+std::vector<TLVPtr> parse_security_infos(const ByteVector &data)
+{
+    const auto set = TLV::parse_tlvs_der(data, true);
+    if (set.size() != 1 || set[0]->tag() != 0x31)
+        return {};
+    return TLV::parse_tlvs_der(set[0]->value(), true);
+}
+
+/**
+ * Check that all the entries of EF.CardAccess are in a signed file.
+ */
+bool contains_card_access(const ByteVector &signed_infos, const ByteVector &card_access)
+{
+    const auto announced = parse_security_infos(card_access);
+    const auto trusted   = parse_security_infos(signed_infos);
+    return !announced.empty() &&
+           std::all_of(announced.begin(), announced.end(), [&](const TLVPtr &info) {
+               return std::any_of(trusted.begin(), trusted.end(), [&](const TLVPtr &other) {
+                   return other->compute_der() == info->compute_der();
+               });
+           });
+}
+
+ByteVector remove_sod_tag(const ByteVector &raw)
+{
+    if (raw.empty() || raw[0] != 0x77)
+        return raw;
+    const auto root = TLV::parse_tlvs_der(raw, true);
+    check(root.size() == 1, "Invalid EF.SOD file.");
+    return root[0]->value();
 }
 }
 
@@ -136,11 +175,9 @@ bool EPassPassiveAuthenticationResult::is_chip_genuine() const
     return is_authentic() && chip_status_ == ChipStatus::GENUINE;
 }
 
-struct EPassSecurityObject::Impl
+struct EPassSignedObject::Impl
 {
     CmsPtr cms;
-    const EVP_MD *digest = nullptr;
-    std::map<unsigned char, ByteVector> hashes;
 
     /**
      * Get the Document Signer certificates. OpenSSL only knows them once the signature is
@@ -159,42 +196,43 @@ struct EPassSecurityObject::Impl
     }
 };
 
-EPassSecurityObject::EPassSecurityObject(const ByteVector &raw)
+EPassSignedObject::EPassSignedObject(const ByteVector &raw, const std::string &content_type)
     : impl_(new Impl)
 {
-    auto data = raw;
-    if (!raw.empty() && raw[0] == 0x77)
-    {
-        const auto root = TLV::parse_tlvs_der(raw, true);
-        check(root.size() == 1, "Invalid EF.SOD file.");
-        data = root[0]->value();
-    }
-
-    const unsigned char *ptr = data.data();
-    impl_->cms.reset(d2i_CMS_ContentInfo(nullptr, &ptr, static_cast<long>(data.size())));
+    const unsigned char *ptr = raw.data();
+    impl_->cms.reset(d2i_CMS_ContentInfo(nullptr, &ptr, static_cast<long>(raw.size())));
     ERR_clear_error();
     check(impl_->cms && OBJ_obj2nid(CMS_get0_type(impl_->cms.get())) == NID_pkcs7_signed,
-          "The Document Security Object is not a signed message.");
+          "The security object is not a signed message.");
 
     char oid[32] = {};
     OBJ_obj2txt(oid, sizeof(oid), CMS_get0_eContentType(impl_->cms.get()), 1);
-    check(std::string(oid) == LDS_SECURITY_OBJECT_OID,
-          "Unexpected content type in the Document Security Object.");
-    auto content = CMS_get0_content(impl_->cms.get());
-    check(content != nullptr && *content != nullptr,
-          "The Document Security Object is empty.");
+    check(oid == content_type, "Unexpected content type in the security object.");
+    const auto content = CMS_get0_content(impl_->cms.get());
+    check(content != nullptr && *content != nullptr, "The security object is empty.");
+}
 
+EPassSignedObject::~EPassSignedObject() = default;
+
+ByteVector EPassSignedObject::get_content() const
+{
+    const auto content         = *CMS_get0_content(impl_->cms.get());
+    const unsigned char *bytes = ASN1_STRING_get0_data(content);
+    return ByteVector(bytes, bytes + ASN1_STRING_length(content));
+}
+
+EPassSecurityObject::EPassSecurityObject(const ByteVector &raw)
+    : EPassSignedObject(remove_sod_tag(raw), LDS_SECURITY_OBJECT_OID)
+{
     // SEQUENCE { version, hashAlgorithm, dataGroupHashValues, ldsVersionInfo OPTIONAL }
-    const unsigned char *bytes = ASN1_STRING_get0_data(*content);
-    const auto root            = TLV::parse_tlvs_der(
-        ByteVector(bytes, bytes + ASN1_STRING_length(*content)), true);
+    const auto root = TLV::parse_tlvs_der(get_content(), true);
     check(root.size() == 1 && root[0]->tag() == 0x30,
           "Invalid Document Security Object.");
     const auto fields = TLV::parse_tlvs_der(root[0]->value(), true);
     check(fields.size() >= 3 && fields[0]->tag() == 0x02 && fields[1]->tag() == 0x30 &&
               fields[2]->tag() == 0x30,
           "Invalid Document Security Object.");
-    impl_->digest = load_digest(fields[1]);
+    digest_ = load_digest(fields[1]);
     for (const auto &entry : TLV::parse_tlvs_der(fields[2]->value(), true))
     {
         const auto hash = TLV::parse_tlvs_der(entry->value(), true);
@@ -202,39 +240,38 @@ EPassSecurityObject::EPassSecurityObject(const ByteVector &raw)
               "Invalid data group hash.");
         const auto number = hash[0]->value_u1();
         check(number >= 1 && number <= 16 &&
-                  impl_->hashes.emplace(number, hash[1]->value()).second,
+                  hashes_.emplace(number, hash[1]->value()).second,
               "Invalid data group number.");
     }
 }
 
-EPassSecurityObject::~EPassSecurityObject() = default;
-
 const std::map<unsigned char, ByteVector> &EPassSecurityObject::get_hashes() const
 {
-    return impl_->hashes;
+    return hashes_;
 }
 
 bool EPassSecurityObject::verify_data_group(unsigned char number,
                                             const ByteVector &raw) const
 {
-    const auto expected = impl_->hashes.find(number);
-    if (expected == impl_->hashes.end())
+    const auto expected = hashes_.find(number);
+    if (expected == hashes_.end())
         return false;
 
     ByteVector hash(EVP_MAX_MD_SIZE);
     unsigned int size = 0;
-    check(EVP_Digest(raw.data(), raw.size(), hash.data(), &size, impl_->digest, nullptr) == 1,
+    check(EVP_Digest(raw.data(), raw.size(), hash.data(), &size, EVP_get_digestbynid(digest_),
+                     nullptr) == 1,
           "Cannot hash the data group.");
     hash.resize(size);
     return hash == expected->second;
 }
 
-bool EPassSecurityObject::verify_signature() const
+bool EPassSignedObject::verify_signature() const
 {
     return impl_->verify() != nullptr;
 }
 
-void EPassSecurityObject::verify_certificate(
+void EPassSignedObject::verify_certificate(
     const std::vector<ByteVector> &csca_certificates, const std::vector<ByteVector> &crls,
     EPassPassiveAuthenticationResult &result,
     std::chrono::system_clock::time_point now) const
@@ -321,20 +358,37 @@ bool EPassSecurityObject::verify_card_access(const ByteVector &card_access,
     if (file.size() != 1 || file[0]->tag() != 0x6E)
         return false;
 
-    const auto security_infos = [](const ByteVector &data) {
-        std::vector<ByteVector> infos;
-        const auto set = TLV::parse_tlvs_der(data, true);
-        if (set.size() == 1 && set[0]->tag() == 0x31)
-        {
-            for (const auto &info : TLV::parse_tlvs_der(set[0]->value(), true))
-                infos.push_back(info->compute_der());
-        }
-        return infos;
-    };
-    const auto announced = security_infos(card_access);
-    const auto trusted   = security_infos(file[0]->value());
-    return !announced.empty() &&
-           std::all_of(announced.begin(), announced.end(), [&](const ByteVector &info) {
-               return std::find(trusted.begin(), trusted.end(), info) != trusted.end();
-           });
+    return contains_card_access(file[0]->value(), card_access);
+}
+
+EPassCardSecurity::EPassCardSecurity(const ByteVector &raw)
+    : EPassSignedObject(raw, SECURITY_OBJECT_OID)
+{
+}
+
+ByteVector EPassCardSecurity::get_public_key(int key_id) const
+{
+    for (const auto &info : parse_security_infos(get_content()))
+    {
+        // SEQUENCE { protocol, chipAuthenticationPublicKey, keyId }
+        const auto fields = TLV::parse_tlvs_der(info->value(), true);
+        if (fields.size() != 3 || fields[0]->tag() != 0x06 ||
+            fields[0]->value() != ID_PK_ECDH || fields[1]->tag() != 0x30 ||
+            fields[2]->tag() != 0x02 ||
+            fields[2]->value() != ByteVector{static_cast<uint8_t>(key_id)})
+            continue;
+        // SubjectPublicKeyInfo. The domain parameters are the ones of PACE.
+        const auto key = TLV::parse_tlvs_der(fields[1]->value(), true);
+        if (key.size() != 2 || key[1]->tag() != 0x03)
+            continue;
+        const auto bits = key[1]->value();
+        if (bits.size() > 1 && bits[0] == 0)
+            return ByteVector(bits.begin() + 1, bits.end());
+    }
+    return {};
+}
+
+bool EPassCardSecurity::verify_card_access(const ByteVector &card_access) const
+{
+    return contains_card_access(get_content(), card_access);
 }

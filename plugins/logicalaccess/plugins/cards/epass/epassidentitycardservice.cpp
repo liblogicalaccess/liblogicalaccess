@@ -148,14 +148,74 @@ EPassIdentityCardService::verifyDocument(const std::vector<ByteVector> &cscaCert
     result.card_access_valid_ =
         card_access.empty() ||
         (!dg14.empty() && EPassSecurityObject::verify_card_access(card_access, dg14));
-    if (!result.card_access_valid_)
-        result.errors_.push_back("The PACE parameters are not authentic.");
 
     if (missing_file)
         result.chip_status_ = EPassPassiveAuthenticationResult::ChipStatus::FAILED;
     else if (result.signature_valid_)
+    {
         verifyChip(dg14, dg15, result);
+        verifyChipMapping(cscaCertificates, crls, result);
+    }
+
+    if (!result.card_access_valid_)
+        result.errors_.push_back("The PACE parameters are not authentic.");
     return result;
+}
+
+void EPassIdentityCardService::verifyChipMapping(
+    const std::vector<ByteVector> &cscaCertificates, const std::vector<ByteVector> &crls,
+    EPassPassiveAuthenticationResult &result)
+{
+    using ChipStatus = EPassPassiveAuthenticationResult::ChipStatus;
+    // The mapping is not used to recover from a failure of the other protocols, as it is
+    // not linked to the data groups.
+    const bool verify_chip = result.chip_status_ == ChipStatus::NOT_VERIFIED;
+    if (!verify_chip && result.card_access_valid_)
+        return;
+
+    auto cmd           = getEPassChip()->getEPassCommands();
+    int key_id         = -1;
+    const auto mapping = cmd->getChipAuthenticationMapping(key_id);
+    if (!mapping)
+        return;
+
+    if (verify_chip)
+        result.chip_status_ = ChipStatus::FAILED;
+    try
+    {
+        const EPassCardSecurity file(cmd->readCardSecurity());
+        EXCEPTION_ASSERT_WITH_LOG(file.verify_signature(), LibLogicalAccessException,
+                                  "Invalid signature of EF.CardSecurity.");
+        EPassPassiveAuthenticationResult signer;
+        file.verify_certificate(cscaCertificates, crls, signer);
+        const auto reason =
+            signer.errors_.empty() ? std::string() : signer.errors_.front();
+        EXCEPTION_ASSERT_WITH_LOG(signer.certificate_trusted_, LibLogicalAccessException,
+                                  "EF.CardSecurity: " + reason);
+        EXCEPTION_ASSERT_WITH_LOG(signer.signer_country_ == result.signer_country_,
+                                  LibLogicalAccessException,
+                                  "EF.CardSecurity comes from another country.");
+        result.revocation_checked_ =
+            result.revocation_checked_ && signer.revocation_checked_;
+
+        // EF.DG14 is optional with this protocol.
+        if (!result.card_access_valid_)
+            result.card_access_valid_ =
+                file.verify_card_access(cmd->getSessionCardAccess());
+        if (!verify_chip)
+            return;
+        const auto key = file.get_public_key(key_id);
+        EXCEPTION_ASSERT_WITH_LOG(!key.empty(), LibLogicalAccessException,
+                                  "EF.CardSecurity does not contain the key of the chip.");
+        EXCEPTION_ASSERT_WITH_LOG(mapping->verify_chip(key), LibLogicalAccessException,
+                                  "Invalid Chip Authentication Data.");
+        result.chip_status_ = ChipStatus::GENUINE;
+    }
+    catch (const std::exception &e)
+    {
+        result.errors_.push_back(
+            std::string("The PACE Chip Authentication Mapping failed: ") + e.what());
+    }
 }
 
 void EPassIdentityCardService::verifyChip(const ByteVector &dg14, const ByteVector &dg15,
