@@ -38,11 +38,33 @@ namespace logicalaccess
      m_type = type;
    }
 
+   bool NfcData::readTlvLength(const ByteVector &tlv, size_t &index, size_t &length)
+   {
+      if (index >= tlv.size())
+      {
+        return false;
+      }
+      if (tlv[index] != 0xFF)
+      {
+        length = tlv[index];
+        index += 1;
+        return true;
+      }
+      // 0xFF is the marker of the three byte form: two bytes follow.
+      if (tlv.size() - index < 3)
+      {
+        return false;
+      }
+      length = (static_cast<size_t>(tlv[index + 1]) << 8) | tlv[index + 2];
+      index += 3;
+      return true;
+   }
+
     std::vector<std::shared_ptr<NfcData> > NfcData::tlvToData(ByteVector tlv)
    {
       std::vector<std::shared_ptr<NfcData> > messageList;
 
-      unsigned short i = 0;
+      size_t i = 0;
 
       while (i + 1u < tlv.size())
       {
@@ -71,17 +93,31 @@ namespace logicalaccess
             break;
           }
           case 0xFD: // Proprietary
-              i += tlv[i];
-              break;
-          case 0x03: // Ndef message
-              if (tlv.size() >= i + 1u + tlv[i])
+          {
+              // Skip the whole TLV: the length field and the value.
+              size_t length = 0;
+              if (!readTlvLength(tlv, i, length) || length > tlv.size() - i)
               {
-                  ByteVector msgdata(tlv.begin() + i + 1, tlv.begin() + i + 1 + tlv[i]);
-                  std::shared_ptr<NdefMessage> ndef = std::make_shared<NdefMessage>(msgdata);
-                  messageList.push_back(ndef);
-                  i += tlv[i] + 1;
+                  i = tlv.size(); // truncated, nothing more can be read
+                  break;
               }
+              i += length;
               break;
+          }
+          case 0x03: // Ndef message
+          {
+              size_t length = 0;
+              if (!readTlvLength(tlv, i, length) || length > tlv.size() - i)
+              {
+                  i = tlv.size(); // truncated, nothing more can be read
+                  break;
+              }
+              ByteVector msgdata(tlv.begin() + i, tlv.begin() + i + length);
+              std::shared_ptr<NdefMessage> ndef = std::make_shared<NdefMessage>(msgdata);
+              messageList.push_back(ndef);
+              i += length;
+              break;
+          }
           case 0xFE: // Terminator
               i = static_cast<unsigned short>(tlv.size());
               break;

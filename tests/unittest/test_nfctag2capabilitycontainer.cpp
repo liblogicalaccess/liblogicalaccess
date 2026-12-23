@@ -306,3 +306,143 @@ TEST(NfcTag2CapabilityContainer, EraseNdefOfATagWithoutNdefWritesNothing)
 
     EXPECT_TRUE(tag.commands->writes().empty());
 }
+
+namespace
+{
+
+/// A message of exactly this many bytes: one MIME record whose payload makes up the rest.
+std::shared_ptr<NdefMessage> mimeMessageOfSize(size_t size)
+{
+    for (size_t payload = size; payload > 0; --payload)
+    {
+        auto message = std::make_shared<NdefMessage>();
+        message->addMimeMediaRecord("a/b", ByteVector(payload, 0x5A));
+        if (message->encode().size() == size)
+        {
+            return message;
+        }
+    }
+    return nullptr;
+}
+
+/// The TLV that is expected on the tag. The length field is written here, by hand: one
+/// byte up to 254, 0xFF and two bytes (big endian) from 255 on.
+ByteVector expectedTlv(const ByteVector &message)
+{
+    ByteVector tlv = {0x03};
+    if (message.size() < 255)
+    {
+        tlv.push_back(static_cast<unsigned char>(message.size()));
+    }
+    else
+    {
+        tlv.push_back(0xFF);
+        tlv.push_back(static_cast<unsigned char>(message.size() >> 8));
+        tlv.push_back(static_cast<unsigned char>(message.size() & 0xFF));
+    }
+    tlv.insert(tlv.end(), message.begin(), message.end());
+    tlv.push_back(0xFE);
+    return tlv;
+}
+
+ByteVector dataArea(const Tag &tag, size_t size)
+{
+    return ByteVector(tag.commands->memory().begin() + 16,
+                      tag.commands->memory().begin() + 16 + size);
+}
+
+} // namespace
+
+class NfcTag2LongMessage : public ::testing::TestWithParam<size_t>
+{
+};
+
+// A message of 255 bytes or more needs the three byte TLV length. The old code wrote the
+// low byte only (255 bytes gave `03 FF`, which is the marker of the long form, and 256
+// bytes gave `03 00`), and could not read a long message at all.
+TEST_P(NfcTag2LongMessage, IsWrittenWithTheRightLengthAndReadBackWhole)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, {0x03, 0x04, 0xD8, 0x00, 0x00, 0x00, 0xFE});
+    auto message = mimeMessageOfSize(GetParam());
+    ASSERT_NE(nullptr, message);
+    const ByteVector encoded  = message->encode();
+    const ByteVector expected = expectedTlv(encoded);
+
+    tag.service->writeNDEF(message);
+
+    EXPECT_EQ(expected, dataArea(tag, expected.size()));
+    auto back = tag.service->readNDEF();
+    ASSERT_NE(nullptr, back);
+    EXPECT_EQ(encoded, back->encode());
+    EXPECT_EQ(NTAG215_CC, tag.page(3));
+    EXPECT_EQ(0u, tag.commands->writesToPage(3));
+}
+
+// What a phone writes: the bytes are not made by the library.
+TEST_P(NfcTag2LongMessage, IsReadFromATagThatAnotherProgramWrote)
+{
+    auto message = mimeMessageOfSize(GetParam());
+    ASSERT_NE(nullptr, message);
+    const ByteVector encoded = message->encode();
+    Tag tag = makeTag(NTAG215_CC, 126, expectedTlv(encoded));
+
+    auto back = tag.service->readNDEF();
+
+    ASSERT_NE(nullptr, back);
+    EXPECT_EQ(encoded, back->encode());
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, NfcTag2LongMessage,
+                         ::testing::Values(254u, 255u, 256u, 300u, 489u));
+
+// The data area of an NTAG215 is 496 bytes (0x3E * 8). The TLV adds its tag, the three
+// length bytes and the terminator.
+TEST(NfcTag2LongMessageBounds, TheLargestMessageThatFitsIsWritten)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, {0x03, 0x04, 0xD8, 0x00, 0x00, 0x00, 0xFE});
+    auto message = mimeMessageOfSize(491);
+    ASSERT_NE(nullptr, message);
+
+    tag.service->writeNDEF(message);
+
+    auto back = tag.service->readNDEF();
+    ASSERT_NE(nullptr, back);
+    EXPECT_EQ(message->encode(), back->encode());
+}
+
+TEST(NfcTag2LongMessageBounds, AMessageOneByteTooLongIsRefusedBeforeAnythingIsWritten)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, {0x03, 0x04, 0xD8, 0x00, 0x00, 0x00, 0xFE});
+    auto message = mimeMessageOfSize(492);
+    ASSERT_NE(nullptr, message);
+
+    EXPECT_THROW(tag.service->writeNDEF(message), LibLogicalAccessException);
+
+    EXPECT_TRUE(tag.commands->writes().empty());
+}
+
+// The bytes of the long message behind the new terminator stay on the tag, and no reader
+// looks at them.
+TEST(NfcTag2LongMessageBounds, AShortMessageReplacesALongOne)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, NdefMessage::NdefMessageToTLV(mimeMessageOfSize(400)));
+    auto shortMessage = textMessage("hello");
+
+    tag.service->writeNDEF(shortMessage);
+
+    auto back = tag.service->readNDEF();
+    ASSERT_NE(nullptr, back);
+    EXPECT_EQ(shortMessage->encode(), back->encode());
+}
+
+TEST(NfcTag2LongMessageBounds, EraseNdefEmptiesALongMessage)
+{
+    Tag tag = makeTag(NTAG215_CC, 126, NdefMessage::NdefMessageToTLV(mimeMessageOfSize(300)));
+
+    tag.service->eraseNDEF();
+
+    const auto list = tag.service->readData();
+    ASSERT_EQ(1u, list.size());
+    EXPECT_TRUE(std::dynamic_pointer_cast<NdefMessage>(list[0])->getRecords().empty());
+    EXPECT_EQ(NTAG215_CC, tag.page(3));
+}
