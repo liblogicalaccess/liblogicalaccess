@@ -91,7 +91,7 @@ target_link_libraries(test_mifareultralight PUBLIC mifareultralightcards iso7816
 add_gtest_test(test_mifareplus.cpp)
 target_link_libraries(test_mifareplus PUBLIC mifarepluscards mifarecards iso7816readers)
 add_gtest_test(test_iso15693.cpp)
-target_link_libraries(test_iso15693 PUBLIC tagitcards iso15693cards iso7816readers)
+target_link_libraries(test_iso15693 PUBLIC icode2cards tagitcards iso15693cards iso7816readers)
 add_gtest_test(test_librarymanager.cpp)
 # Logs and copied plugins go to the build tree, never to a publicly writable temp directory
 # (the test loads libraries from there).

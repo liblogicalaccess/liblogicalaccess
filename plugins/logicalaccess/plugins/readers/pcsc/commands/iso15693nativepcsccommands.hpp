@@ -34,6 +34,10 @@ class LLA_READERS_PCSC_API ISO15693NativePCSCCommands : public ISO15693PCSCComma
 
     unsigned char getSecurityStatus(size_t block) override;
 
+    ByteVector sendCustomCommand(unsigned char command, unsigned char manufacturer,
+                                 const ByteVector &parameters = {}, bool option = false,
+                                 bool addressed = true) override;
+
   protected:
     /**
      * \brief Pass a frame to the card through the reader.
@@ -58,6 +62,9 @@ class LLA_READERS_PCSC_API ISO15693NativePCSCCommands : public ISO15693PCSCComma
                         const ByteVector &parameters = {}, bool option = false);
 
   private:
+    /** \brief Send a frame, and check the answer of the card. */
+    ByteVector exchangeFrame(const ByteVector &frame);
+
     /** \brief Send a command that writes or locks something. */
     void change(unsigned char command, const ByteVector &parameters = {});
 };

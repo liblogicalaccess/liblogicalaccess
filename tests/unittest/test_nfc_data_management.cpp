@@ -79,6 +79,36 @@ TEST(test_nfc_data, test_tlv_to_memorycontrol)
   ASSERT_EQ(tlv[4] >> 4, mem->getBytesPerPage());
 }
 
+// NDEF specification: type, identifier, then payload.
+TEST(test_nfc_data, test_ndef_record_with_an_id)
+{
+  using namespace logicalaccess;
+  NdefRecord record;
+  record.init(TNF::TNF_MIME_MEDIA, {'t'}, {'i'}, {'p'});
+  const std::vector<uint8_t> encoded = record.encode(true, true);
+  ASSERT_EQ((std::vector<uint8_t>{0xDA, 0x01, 0x01, 0x01, 't', 'i', 'p'}), encoded);
+  ASSERT_EQ(encoded, NdefMessage(encoded).encode());
+}
+
+// The message of a formatted tag that is empty can be a record of 3 bytes.
+TEST(test_nfc_data, test_empty_ndef_record)
+{
+  const std::vector<uint8_t> empty = {0xD0, 0x00, 0x00};
+  ASSERT_EQ(1u, logicalaccess::NdefMessage(empty).getRecords().size());
+  ASSERT_THROW(logicalaccess::NdefMessage({0xD0, 0x00}), std::exception);
+}
+
+// The value of an unknown TLV (here 04) looks like a message.
+TEST(test_nfc_data, test_unknown_tlv_is_skipped_as_a_whole)
+{
+  const std::vector<uint8_t> tlv = {0x04, 0x02, 0x03, 0x00, 0x03, 0x03, 0xD0, 0x00, 0x00, 0xFE};
+  const auto list = logicalaccess::NfcData::tlvToData(tlv);
+  ASSERT_EQ(1u, list.size());
+  const auto message = logicalaccess::NdefMessage::TLVToNdefMessage(tlv);
+  ASSERT_NE(nullptr, message);
+  ASSERT_EQ(1u, message->getRecords().size());
+}
+
 TEST(test_nfc_data, test_multiple_ndef_messages)
 {
   std::vector<uint8_t> testVec = {0xD1, 0x01, 0x04, 0x01, 'T', 'e', 's', 't'};
@@ -276,6 +306,7 @@ TEST(test_nfc_data, test_ndef_message_with_a_long_record_that_has_an_id)
   ASSERT_EQ(std::vector<uint8_t>({'I', 'D'}), record->getId());
   ASSERT_EQ(300u, record->getPayload().size());
   ASSERT_EQ(std::vector<uint8_t>(bytes.end() - 300, bytes.end()), record->getPayload());
+  ASSERT_EQ(bytes, message.encode());
 }
 
 TEST(test_nfc_data, test_ndef_message_with_a_long_record_and_a_short_one)

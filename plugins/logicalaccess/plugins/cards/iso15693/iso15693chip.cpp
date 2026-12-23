@@ -12,6 +12,7 @@
 
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693storagecardservice.hpp>
+#include <logicalaccess/plugins/cards/iso15693/nfctag5cardservice.hpp>
 #include <logicalaccess/cards/locationnode.hpp>
 
 namespace logicalaccess
@@ -85,6 +86,7 @@ std::shared_ptr<CardService> ISO15693Chip::getService(CardServiceType serviceTyp
     case CST_STORAGE:
         service.reset(new ISO15693StorageCardService(shared_from_this()));
         break;
+    case CST_NFC_TAG: service.reset(new NFCTag5CardService(shared_from_this())); break;
     default: break;
     }
 

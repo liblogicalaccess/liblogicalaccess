@@ -5,11 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 
 #include <logicalaccess/cards/locationnode.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/cards/icode2/icode2commands.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693location.hpp>
 #include <logicalaccess/plugins/cards/tagit/tagitcommands.hpp>
@@ -22,6 +24,9 @@
 #include <logicalaccess/plugins/readers/pcsc/readers/acsacrreaderunit.hpp>
 #include <logicalaccess/plugins/readers/pcsc/readers/springcardreaderunit.hpp>
 #include <logicalaccess/plugins/readers/pcsc/readercardadapters/pcscreadercardadapter.hpp>
+#include <logicalaccess/services/nfctag/ndefmessage.hpp>
+#include <logicalaccess/services/nfctag/ndefrecord.hpp>
+#include <logicalaccess/services/nfctag/nfctagcardservice.hpp>
 #include <logicalaccess/services/storage/storagecardservice.hpp>
 
 #include "fake_datatransport.hpp"
@@ -465,4 +470,341 @@ TEST(ISO15693, CommandsDependOnTheReader)
         commands(std::make_shared<SpringCardReaderUnit>("SpringCard"))));
     EXPECT_TRUE(std::dynamic_pointer_cast<ISO15693ACSACRCommands>(
         commands(std::make_shared<ACSACRReaderUnit>("ACS ACR1552"))));
+}
+
+namespace
+{
+std::shared_ptr<NFCTagCardService> ndef(const Card &card)
+{
+    return std::dynamic_pointer_cast<NFCTagCardService>(card.chip->getService(CST_NFC_TAG));
+}
+
+std::shared_ptr<NdefMessage> text(size_t size)
+{
+    auto message = std::make_shared<NdefMessage>();
+    message->addTextRecord(std::string(size, 'a'), "en");
+    return message;
+}
+}
+
+TEST(NFCTag5, FormatsWritesAndReads)
+{
+    for (const size_t size : {1, 3, 100, 247, 248, 260})
+    {
+        SCOPED_TRACE(size);
+        Card card(80);
+        card.memory.assign(card.memory.size(), 0x00);
+        EXPECT_FALSE(ndef(card)->readNDEF());
+        const auto message = text(size);
+        ndef(card)->writeNDEF(message);
+        EXPECT_EQ((ByteVector{0xE1, 0x40, 39, 0x00}), card.block(0));
+        const ByteVector tlv = NdefMessage::NdefMessageToTLV(message);
+        EXPECT_EQ(tlv, ByteVector(card.memory.begin() + 4, card.memory.begin() + 4 + tlv.size()));
+        const auto read = ndef(card)->readNDEF();
+        ASSERT_TRUE(read);
+        EXPECT_EQ(message->encode(), read->encode());
+
+        ndef(card)->eraseNDEF();
+        EXPECT_EQ((ByteVector{0xE1, 0x40, 39, 0x00}), card.block(0));
+        ASSERT_TRUE(ndef(card)->readNDEF());
+        EXPECT_TRUE(ndef(card)->readNDEF()->getRecords().empty());
+    }
+}
+
+TEST(NFCTag5, OnlyWritesOnNdefCards)
+{
+    Card card; // Other data
+    ByteVector before = card.memory;
+    EXPECT_FALSE(ndef(card)->readNDEF());
+    EXPECT_THROW(ndef(card)->writeNDEF(text(1)), LibLogicalAccessException);
+    ndef(card)->eraseNDEF();
+    EXPECT_EQ(before, card.memory);
+
+    // Read only
+    std::copy_n(ByteVector{0xE1, 0x43, 13, 0x01}.begin(), 4, card.memory.begin());
+    before = card.memory;
+    EXPECT_THROW(ndef(card)->writeNDEF(text(1)), LibLogicalAccessException);
+    EXPECT_THROW(ndef(card)->eraseNDEF(), LibLogicalAccessException);
+    EXPECT_EQ(before, card.memory);
+
+    // Too long for the card, even if the container gives its whole size
+    card.memory[1] = 0x40;
+    card.memory[2] = 14;
+    before         = card.memory;
+    EXPECT_THROW(ndef(card)->writeNDEF(text(98)), LibLogicalAccessException);
+    EXPECT_EQ(before, card.memory);
+    ndef(card)->writeNDEF(text(94)); // 104 bytes: all that fits
+    EXPECT_EQ(text(94)->encode(), ndef(card)->readNDEF()->encode());
+}
+
+TEST(NFCTag5, ReadsTheLongCapabilityContainer)
+{
+    Card card;
+    const ByteVector start = {0xE2, 0x40, 0x00, 0x01, 0x00, 0x00, 0x00, 13,
+                              0x00, 0x03, 0x03, 0xD0, 0x00, 0x00, 0xFE};
+    std::copy(start.begin(), start.end(), card.memory.begin());
+    const auto message = ndef(card)->readNDEF();
+    ASSERT_TRUE(message);
+    EXPECT_EQ(1u, message->getRecords().size());
+}
+
+namespace
+{
+/// A simulated iCode SLIX2 on a SpringCard reader (SL2S2602 data sheet).
+struct Slix2
+{
+    Slix2()
+    {
+        transport = std::make_shared<FakeDataTransport>([this](const ByteVector &apdu) {
+            ByteVector ret;
+            if (apdu[1] == 0xCA)
+                ret = ByteVector(uid.rbegin(), uid.rend());
+            else
+                ret = answer(ByteVector(apdu.begin() + 5, apdu.end()));
+            // No answer from the card
+            const ByteVector sw =
+                ret.empty() ? ByteVector{0x6F, 0x01} : ByteVector{0x90, 0x00};
+            ret.insert(ret.end(), sw.begin(), sw.end());
+            return ret;
+        });
+        auto adapter = std::make_shared<PCSCReaderCardAdapter>();
+        adapter->setDataTransport(transport);
+        adapter->setResultChecker(std::make_shared<ISO7816ResultChecker>());
+        commands = std::make_shared<ISO15693SpringCardCommands>();
+        commands->setReaderCardAdapter(adapter);
+    }
+
+    bool isPassword(unsigned char type, const ByteVector &xored)
+    {
+        for (size_t i = 0; i < 4; ++i)
+            if ((xored[i] ^ random[i % 2]) != ((passwords[type] >> (8 * i)) & 0xFF))
+                return false;
+        return true;
+    }
+
+    ByteVector answer(const ByteVector &frame)
+    {
+        const ByteVector ok = {0x00}, refused = {0x01, 0x0F}, silent = {};
+        const bool addressed = (frame[0] & 0x20) != 0;
+        const bool option    = (frame[0] & 0x40) != 0;
+        EXPECT_EQ(0x04, frame[2]);
+        if (destroyed || mute)
+            return silent;
+        if (addressed && !std::equal(uid.begin(), uid.end(), frame.begin() + 3))
+            return silent;
+        const ByteVector p(frame.begin() + (addressed ? 11 : 3), frame.end());
+        if (privacy && frame[1] != 0xB2 && frame[1] != 0xB3)
+            return silent;
+
+        switch (frame[1])
+        {
+        case 0xB2:
+            random[0] = static_cast<unsigned char>(random[0] + 0x11);
+            random[1] = static_cast<unsigned char>(random[1] + 0x35);
+            return {0x00, random[0], random[1]};
+        case 0xB3:
+            EXPECT_EQ(5u, p.size());
+            EXPECT_TRUE(addressed || p[0] == 0x04);
+            if (!isPassword(p[0], ByteVector(p.begin() + 1, p.end())))
+            {
+                mute = true;
+                return silent;
+            }
+            given |= p[0];
+            if (p[0] == 0x04)
+                privacy = false;
+            return ok;
+        case 0xB4:
+            EXPECT_EQ(5u, p.size());
+            if (!(given & p[0]))
+                return refused;
+            passwords[p[0]] = p[1] | (p[2] << 8) | (p[3] << 16) |
+                              (static_cast<uint32_t>(p[4]) << 24);
+            return ok;
+        case 0xB9:
+        case 0xBA:
+            EXPECT_EQ(4u, p.size());
+            if (!isPassword(frame[1] == 0xB9 ? 0x08 : 0x04, p))
+                return refused;
+            (frame[1] == 0xB9 ? destroyed : privacy) = true;
+            return ok;
+        case 0xA2: eas = true; return ok;
+        case 0xA3: eas = false; return ok;
+        case 0xA5:
+            if (!eas)
+                return silent;
+            EXPECT_FALSE(option);
+            return bytes(32, 0xEA);
+        case 0xBD: return bytes(32, 0x51);
+        case 0xAB: return {0x00, 20, 0x21, 0x08, 0x7F, 0x35, 0x00, 0x00};
+        default: return ok;
+        }
+    }
+
+    static ByteVector bytes(size_t size, unsigned char value)
+    {
+        ByteVector ret(size + 1, value);
+        ret[0] = 0x00;
+        return ret;
+    }
+
+    ByteVector uid    = {0x01, 0x02, 0x03, 0x04, 0x05, 0x01, 0x04, 0xE0};
+    ByteVector random = {0x12, 0x34};
+    std::map<unsigned char, uint32_t> passwords = {
+        {0x01, 0}, {0x02, 0}, {0x04, 0x0F0F0F0F}, {0x08, 0x0F0F0F0F}, {0x10, 0}};
+    int given      = 0;
+    bool mute      = false;
+    bool privacy   = false;
+    bool destroyed = false;
+    bool eas       = false;
+    std::shared_ptr<FakeDataTransport> transport;
+    std::shared_ptr<ISO15693SpringCardCommands> commands;
+};
+
+/// What a chip receives, without the header of the reader.
+ByteVector lastFrame(const std::shared_ptr<FakeDataTransport> &transport)
+{
+    const ByteVector &apdu = transport->sent.back();
+    return ByteVector(apdu.begin() + 5, apdu.end());
+}
+
+/// An addressed iCode command.
+ByteVector icode(unsigned char flags, unsigned char command, const ByteVector &parameters)
+{
+    ByteVector ret = {flags, command, 0x04, 0x01, 0x02, 0x03, 0x04, 0x05, 0x01, 0x04, 0xE0};
+    ret.insert(ret.end(), parameters.begin(), parameters.end());
+    return ret;
+}
+}
+
+TEST(ICode2, Frames)
+{
+    Slix2 card;
+    ICode2Commands icode2(card.commands);
+    const auto expect = [&](unsigned char flags, unsigned char command,
+                            const ByteVector &parameters) {
+        EXPECT_EQ(icode(flags, command, parameters), lastFrame(card.transport));
+    };
+    icode2.lockPassword(ICode2Commands::PASSWORD_DESTROY);
+    expect(0x22, 0xB5, {0x08});
+    icode2.enable64BitProtection();
+    expect(0x22, 0xBB, {});
+    icode2.protectPages(20, ICode2Commands::PROTECT_LOW_WRITE |
+                                ICode2Commands::PROTECT_HIGH_READ);
+    expect(0x22, 0xB6, {20, 0x12});
+    icode2.lockPagesProtection(20);
+    expect(0x22, 0xB7, {20});
+    icode2.lockEAS();
+    expect(0x22, 0xA4, {});
+    icode2.writeEASID(0x1234);
+    expect(0x22, 0xA7, {0x34, 0x12});
+    icode2.protectEAS();
+    expect(0x22, 0xA6, {});
+    icode2.protectAFI();
+    expect(0x62, 0xA6, {});
+    EXPECT_THROW(icode2.protectPages(79, 0), std::invalid_argument);
+    EXPECT_THROW(icode2.protectPages(0, 0x04), std::invalid_argument);
+    EXPECT_THROW(icode2.presetCounter(1, false), std::invalid_argument);
+}
+
+TEST(ICode2, InformationSignatureAndEAS)
+{
+    Slix2 card;
+    ICode2Commands icode2(card.commands);
+    EXPECT_EQ(ByteVector(32, 0x51), icode2.readSignature());
+    const auto info = icode2.getNXPSystemInformation();
+    EXPECT_EQ(20, info.protectionPointer);
+    EXPECT_EQ(0x21, info.protection);
+    EXPECT_EQ(0x08, info.lockBits);
+    EXPECT_EQ(0x357Fu, info.features);
+
+    EXPECT_ANY_THROW(icode2.getEASSequence());
+    icode2.setEAS();
+    EXPECT_EQ(ByteVector(32, 0xEA), icode2.getEASSequence());
+    icode2.resetEAS();
+    EXPECT_ANY_THROW(icode2.getEASSequence());
+}
+
+TEST(ICode2, Passwords)
+{
+    Slix2 card;
+    ICode2Commands icode2(card.commands);
+    EXPECT_THROW(icode2.changePassword(ICode2Commands::PASSWORD_READ, 0x12345678),
+                 CardException);
+    icode2.setPassword(ICode2Commands::PASSWORD_READ, 0);
+    icode2.changePassword(ICode2Commands::PASSWORD_READ, 0x12345678);
+    EXPECT_EQ(icode(0x22, 0xB4, {0x01, 0x78, 0x56, 0x34, 0x12}), lastFrame(card.transport));
+    icode2.setPassword(ICode2Commands::PASSWORD_READ, 0x12345678);
+    EXPECT_ANY_THROW(icode2.setPassword(ICode2Commands::PASSWORD_READ, 0x12345679));
+}
+
+// Privacy, destroy and kill are only for simulated cards: never add them to the tests that
+// use a real reader.
+TEST(ICode2, SimulatedPrivacy)
+{
+    Slix2 card;
+    ICode2Commands icode2(card.commands);
+    EXPECT_THROW(icode2.enablePrivacy(0x12345678), CardException);
+    EXPECT_FALSE(card.privacy);
+    icode2.enablePrivacy(0x0F0F0F0F);
+    EXPECT_TRUE(card.privacy);
+    EXPECT_ANY_THROW(icode2.readSignature());
+
+    // The identifier can't be read in this mode.
+    const size_t before = card.transport->sent.size();
+    icode2.disablePrivacy(0x0F0F0F0F);
+    EXPECT_FALSE(card.privacy);
+    ASSERT_EQ(before + 2, card.transport->sent.size());
+    EXPECT_EQ((ByteVector{0xFF, 0xFE, 0x04, 0x08, 0x03, 0x02, 0xB2, 0x04}),
+              card.transport->sent[before]);
+    EXPECT_EQ(8u, lastFrame(card.transport).size());
+    EXPECT_EQ(0x02, lastFrame(card.transport)[0]);
+    icode2.readSignature();
+}
+
+TEST(ICode2, SimulatedDestroy)
+{
+    Slix2 card;
+    ICode2Commands icode2(card.commands);
+    EXPECT_THROW(icode2.destroy(0x12345678), CardException);
+    EXPECT_FALSE(card.destroyed);
+    icode2.destroy(0x0F0F0F0F);
+    EXPECT_TRUE(card.destroyed);
+    EXPECT_ANY_THROW(icode2.readSignature());
+}
+
+TEST(TagIt, SimulatedKillAndPasswordWrite)
+{
+    // Examples of the TI document SLOA141, 5.18 and 5.19 (one subcarrier here)
+    NativeCard<ISO15693SpringCardCommands> card;
+    const std::shared_ptr<ISO15693Commands> commands(&card.commands, [](void *) {});
+    card.uid = {0xA8, 0x47, 0xC2, 0x09, 0xA5, 0xC4, 0x07, 0xE0};
+    TagItCommands::kill(commands, 0x12345678);
+    EXPECT_EQ((ByteVector{0x62, 0xA4, 0x07, 0xA8, 0x47, 0xC2, 0x09, 0xA5, 0xC4, 0x07, 0xE0,
+                          0x78, 0x56, 0x34, 0x12}),
+              lastFrame(card.transport));
+    TagItCommands::writeBlockWithPassword(commands, 2, 0x12345678, {1, 2, 3, 4});
+    EXPECT_EQ((ByteVector{0x62, 0xA5, 0x07, 0xA8, 0x47, 0xC2, 0x09, 0xA5, 0xC4, 0x07, 0xE0,
+                          0x78, 0x56, 0x34, 0x12, 0x02, 1, 2, 3, 4}),
+              lastFrame(card.transport));
+    EXPECT_THROW(TagItCommands::writeBlockWithPassword(commands, 2, 0, {1, 2, 3}),
+                 std::invalid_argument);
+}
+
+TEST(ISO15693, CustomCommandsAreOnlySentToTheirChips)
+{
+    // A4h locks the EAS mode of an iCode, but kills a Tag-it.
+    NativeCard<ISO15693ACSACRCommands> tagit;
+    tagit.uid[6] = 0x07;
+    const std::shared_ptr<ISO15693Commands> commands(&tagit.commands, [](void *) {});
+    EXPECT_THROW(ICode2Commands(commands).lockEAS(), CardException);
+    ASSERT_EQ(1u, tagit.transport->sent.size()); // Only the identifier
+    EXPECT_EQ(0xCA, tagit.transport->sent[0][1]);
+    EXPECT_THROW(commands->sendCustomCommand(0x21, 0x07), std::invalid_argument);
+
+    // Omnikey readers can't send them.
+    Card card;
+    EXPECT_THROW(ICode2Commands(card.commands).setEAS(), LibLogicalAccessException);
+    EXPECT_THROW(TagItCommands::kill(card.commands, 0), LibLogicalAccessException);
+    EXPECT_TRUE(card.transport->sent.empty());
 }

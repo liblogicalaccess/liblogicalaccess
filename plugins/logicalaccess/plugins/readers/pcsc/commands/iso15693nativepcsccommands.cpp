@@ -73,7 +73,34 @@ ByteVector ISO15693NativePCSCCommands::exchange(const ByteVector &uid,
     ByteVector frame = {static_cast<unsigned char>(option ? 0x62 : 0x22), command};
     frame.insert(frame.end(), uid.begin(), uid.end());
     frame.insert(frame.end(), parameters.begin(), parameters.end());
+    return exchangeFrame(frame);
+}
 
+ByteVector ISO15693NativePCSCCommands::sendCustomCommand(unsigned char command,
+                                                         unsigned char manufacturer,
+                                                         const ByteVector &parameters,
+                                                         bool option, bool addressed)
+{
+    EXCEPTION_ASSERT_WITH_LOG(command >= 0xA0 && command <= 0xDF, std::invalid_argument,
+                              "This isn't the code of a custom command.");
+
+    ByteVector uid;
+    if (addressed)
+    {
+        uid = getUID();
+        EXCEPTION_ASSERT_WITH_LOG(uid[6] == manufacturer, CardException,
+                                  "The card is from another manufacturer.");
+    }
+    // High data rate, addressed flag, option flag
+    const int flags  = 0x02 | (addressed ? 0x20 : 0x00) | (option ? 0x40 : 0x00);
+    ByteVector frame = {static_cast<unsigned char>(flags), command, manufacturer};
+    frame.insert(frame.end(), uid.begin(), uid.end());
+    frame.insert(frame.end(), parameters.begin(), parameters.end());
+    return exchangeFrame(frame);
+}
+
+ByteVector ISO15693NativePCSCCommands::exchangeFrame(const ByteVector &frame)
+{
     const ISO7816Response response = sendFrame(frame);
     EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == 0x90 && response.getSW2() == 0x00,
                               CardException, "The reader refused the command.");

@@ -66,6 +66,22 @@ class LLA_CARDS_ISO15693_API ISO15693Commands : public Commands
     virtual SystemInformation getSystemInformation() = 0;
 
     virtual unsigned char getSecurityStatus(size_t block) = 0;
+
+    /**
+     * \brief Send a command that is specific to the chips of a manufacturer. Only some
+     * readers can do it, the other ones throw.
+     * \param command The command code, A0h to DFh.
+     * \param manufacturer The manufacturer code. The card must be from this manufacturer:
+     * the same code can be harmless for a chip and destroy another one.
+     * \param parameters What follows the identifier in the command.
+     * \param option The option flag of the command.
+     * \param addressed Send the command to this card only. If not, the identifier isn't
+     * read nor checked: all the cards of the manufacturer receive the command.
+     * \return The answer of the card. The reader can have removed its flags.
+     */
+    virtual ByteVector sendCustomCommand(unsigned char command, unsigned char manufacturer,
+                                         const ByteVector &parameters = {},
+                                         bool option = false, bool addressed = true);
 };
 }
 

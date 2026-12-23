@@ -23,7 +23,7 @@ NdefMessage::NdefMessage(const ByteVector &data) : NfcData(NDEF_MESSAGE )
 
     while (index < data.size())
     {
-        EXCEPTION_ASSERT((index + 3) < data.size(), std::invalid_argument,
+        EXCEPTION_ASSERT((index + 3) <= data.size(), std::invalid_argument,
                          "The buffer size is too small (1).");
         std::shared_ptr<NdefRecord> record(new NdefRecord());
 
@@ -221,9 +221,7 @@ std::shared_ptr<NdefMessage> NdefMessage::TLVToNdefMessage(ByteVector tlv)
         {
         case 0x00: // Null: one byte, no length
             break;
-        case 0x01: // Lock
-        case 0x02: // Memory control
-        case 0xFD: // Proprietary
+        default: // Lock control, memory control, proprietary or unknown
         {
             // Skip the whole TLV: the length field and the value.
             size_t length = 0;
@@ -246,7 +244,6 @@ std::shared_ptr<NdefMessage> NdefMessage::TLVToNdefMessage(ByteVector tlv)
         }
         case 0xFE: // Terminator
             return nullptr;
-        default:;
         }
     }
     return nullptr;

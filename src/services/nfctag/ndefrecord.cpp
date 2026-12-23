@@ -55,10 +55,8 @@ ByteVector NdefRecord::encode(bool firstRecord, bool lastRecord)
         data.push_back(static_cast<unsigned char>(m_id.size()));
 
     data.insert(data.end(), m_type.begin(), m_type.end());
+    data.insert(data.end(), m_id.begin(), m_id.end());
     data.insert(data.end(), m_payload.begin(), m_payload.end());
-
-    if (m_id.size())
-        data.insert(data.end(), m_id.begin(), m_id.end());
     return data;
 }
 

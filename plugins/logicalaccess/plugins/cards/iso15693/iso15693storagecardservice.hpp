@@ -82,6 +82,12 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
     ByteVector readDataHeader(std::shared_ptr<Location> location,
                               std::shared_ptr<AccessInfo> aiToUse) override;
 
+    /**
+     * \brief Get the size of the blocks of the card.
+     * \param block A block to read if the card doesn't give its memory size.
+     */
+    size_t getBlockSize(size_t block);
+
   protected:
     std::shared_ptr<ISO15693Chip> getISO15693Chip() const
     {
@@ -97,12 +103,6 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
      * \brief Get the block of a location. Throws if it isn't the location of a block.
      */
     static size_t getFirstBlock(std::shared_ptr<Location> location);
-
-    /**
-     * \brief Get the size of the blocks of the card.
-     * \param block A block to read if the card doesn't give its memory size.
-     */
-    size_t getBlockSize(size_t block);
 
     ByteVector readBlock(size_t block, size_t blockSize);
 

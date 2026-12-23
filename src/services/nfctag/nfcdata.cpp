@@ -92,7 +92,7 @@ namespace logicalaccess
             }
             break;
           }
-          case 0xFD: // Proprietary
+          default: // Proprietary or unknown
           {
               // Skip the whole TLV: the length field and the value.
               size_t length = 0;
@@ -119,9 +119,8 @@ namespace logicalaccess
               break;
           }
           case 0xFE: // Terminator
-              i = static_cast<unsigned short>(tlv.size());
+              i = tlv.size();
               break;
-          default:;
           }
       }
      return messageList;
