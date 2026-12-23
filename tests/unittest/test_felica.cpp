@@ -11,6 +11,7 @@
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/felicaacsacrcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/felicascmcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/felicaspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/readercardadapters/pcscreadercardadapter.hpp>
 
 #include "fake_datatransport.hpp"
@@ -374,4 +375,93 @@ TEST(FeliCaACS, CardIsRecognized)
               ATRParser::guessCardType("3B8F8001804F0CA00000030603F011000000008A"));
     EXPECT_EQ("FeliCa",
               ATRParser::guessCardType("3B8F8001804F0CA00000030603F0120000000089"));
+}
+
+namespace
+{
+/// A SpringCard reader with a card that gives a fixed answer to native commands.
+struct SpringCardReader
+{
+    SpringCardReader()
+    {
+        transport = std::make_shared<FakeDataTransport>([this](const ByteVector &apdu) {
+            switch (apdu[1])
+            {
+            case 0xCA: return concat({IDM, {0x90, 0x00}});
+            case 0xB0: return concat({ByteVector(16, apdu[3]), {0x90, 0x00}});
+            case 0xFE: return concat({answer, {0x90, 0x00}});
+            default: return ByteVector{0x90, 0x00};
+            }
+        });
+        auto adapter = std::make_shared<PCSCReaderCardAdapter>();
+        adapter->setDataTransport(transport);
+        springcard.setReaderCardAdapter(adapter);
+    }
+
+    /// Prepare the answer of the card.
+    void cardAnswers(unsigned char code, const ByteVector &body)
+    {
+        answer = concat(
+            {{static_cast<unsigned char>(10 + body.size()), code}, IDM, body});
+    }
+
+    ByteVector answer;
+    std::shared_ptr<FakeDataTransport> transport;
+    FeliCaSpringCardCommands springcard;
+    FeliCaCommands &commands = springcard;
+};
+}
+
+TEST(FeliCaSpringCard, Read)
+{
+    // H663 developer's manual (PMD2271), sections 3.3.6 and 4.6.1.
+    SpringCardReader reader;
+    EXPECT_EQ(concat({ByteVector(16, 0x01), ByteVector(16, 0x02)}),
+              reader.commands.read(0x000B, std::vector<unsigned short>{1, 0x0102}));
+    EXPECT_EQ((std::vector<ByteVector>{{0xFF, 0xFB, 0xFC, 0x01, 0x02, 0x00, 0x0B},
+                                       {0xFF, 0xB0, 0x00, 0x01, 0x10},
+                                       {0xFF, 0xB0, 0x01, 0x02, 0x10}}),
+              reader.transport->sent);
+}
+
+TEST(FeliCaSpringCard, WriteSendsWholeBlocks)
+{
+    SpringCardReader reader;
+    reader.commands.write(0x0009, std::vector<unsigned short>{1, 0x0102},
+                          ByteVector(21, 0xAB));
+    EXPECT_EQ((std::vector<ByteVector>{
+                  {0xFF, 0xFB, 0xFC, 0x02, 0x02, 0x00, 0x09},
+                  concat({{0xFF, 0xD6, 0x00, 0x01, 0x10}, ByteVector(16, 0xAB)}),
+                  concat({{0xFF, 0xD6, 0x01, 0x02, 0x10},
+                          ByteVector(5, 0xAB),
+                          ByteVector(11, 0x00)})}),
+              reader.transport->sent);
+
+    reader.transport->sent.clear();
+    EXPECT_THROW(reader.commands.write(0x0009, 1, ByteVector(17, 0xAB)),
+                 std::invalid_argument);
+    EXPECT_TRUE(reader.transport->sent.empty());
+}
+
+TEST(FeliCaSpringCard, NativeCommands)
+{
+    SpringCardReader reader;
+    reader.cardAnswers(0x0D, {0x02, 0x12, 0xFC, 0x00, 0x03});
+    EXPECT_EQ((std::vector<unsigned short>{0x12FC, 0x0003}),
+              reader.commands.getSystemCodes());
+    // ENCAPSULATE, JIS X 6319-4 protocol: the reader adds the CRC.
+    EXPECT_EQ(concat({{0xFF, 0xFE, 0x07, 0x08, 0x0A, 0x0A, 0x0C}, IDM}),
+              reader.transport->sent.back());
+
+    reader.cardAnswers(0x03, {0x01, 0x34, 0x12});
+    EXPECT_EQ(std::vector<unsigned short>{0x1234},
+              reader.commands.requestServices(std::vector<unsigned short>{0x000B}));
+    EXPECT_EQ(concat({{0xFF, 0xFE, 0x07, 0x08, 0x0D, 0x0D, 0x02}, IDM, {0x01, 0x0B, 0x00}}),
+              reader.transport->sent.back());
+
+    reader.cardAnswers(0x05, {0x02});
+    EXPECT_EQ(0x02, reader.commands.requestResponse());
+
+    reader.answer = {};
+    EXPECT_THROW(reader.commands.requestResponse(), CardException);
 }

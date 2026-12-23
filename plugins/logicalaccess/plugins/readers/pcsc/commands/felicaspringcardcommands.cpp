@@ -17,12 +17,12 @@
 namespace logicalaccess
 {
 FeliCaSpringCardCommands::FeliCaSpringCardCommands()
-    : FeliCaCommands(CMD_FELICASPRINGCARD)
+    : FeliCaNativePCSCCommands(CMD_FELICASPRINGCARD)
 {
 }
 
 FeliCaSpringCardCommands::FeliCaSpringCardCommands(std::string ct)
-    : FeliCaCommands(ct)
+    : FeliCaNativePCSCCommands(ct)
 {
 }
 
@@ -30,39 +30,42 @@ FeliCaSpringCardCommands::~FeliCaSpringCardCommands()
 {
 }
 
-std::vector<unsigned short> FeliCaSpringCardCommands::getSystemCodes()
+namespace
 {
-    return std::vector<unsigned short>();
+ByteVector serviceCode(unsigned short code)
+{
+    return {static_cast<unsigned char>(code >> 8),
+            static_cast<unsigned char>(code & 0xff)};
+}
 }
 
-std::vector<unsigned short>
-FeliCaSpringCardCommands::requestServices(const std::vector<unsigned short> &)
+ByteVector FeliCaSpringCardCommands::sendFrame(const ByteVector &frame)
 {
-    return std::vector<unsigned short>();
-}
-
-unsigned char FeliCaSpringCardCommands::requestResponse()
-{
-    return 0x00;
+    // ENCAPSULATE. Protocol 07h is FeliCa on every SpringCard reader: at 424 kbit/s on
+    // the H663 family, at 212 kbit/s on the SpringCore one. The card can use both.
+    // The timeout is 125 ms.
+    return getPCSCReaderCardAdapter()
+        ->sendAPDUCommand(0xFF, 0xFE, 0x07, 0x08,
+                          static_cast<unsigned char>(frame.size()), frame)
+        .getData();
 }
 
 ByteVector FeliCaSpringCardCommands::read(const std::vector<unsigned short> &codes,
                                           const std::vector<unsigned short> &blocks)
 {
     ByteVector data;
-    for (unsigned int i = 0; i < codes.size(); ++i)
+    for (const unsigned short code : codes)
     {
-        ByteVector cmd;
-        // Set FeliCa Service Code to use
-        cmd.push_back(static_cast<unsigned char>((codes[i] >> 8) & 0xff));
-        cmd.push_back(static_cast<unsigned char>(codes[i] & 0xff));
-        getPCSCReaderCardAdapter()->sendAPDUCommand(
-            0xFF, 0xFB, 0xFC, 0x01, static_cast<unsigned char>(cmd.size()), cmd);
-
-        for (unsigned int b = 0; b < blocks.size(); ++b)
+        // Set the service code READ BINARY uses
+        getPCSCReaderCardAdapter()->sendAPDUCommand(0xFF, 0xFB, 0xFC, 0x01, 0x02,
+                                                    serviceCode(code));
+        for (const unsigned short block : blocks)
         {
-            ByteVector result = getPCSCReaderCardAdapter()->sendAPDUCommand(
-                0xFF, 0xB0, 0x00, static_cast<unsigned char>(blocks[b] & 0xff), 16).getData();
+            const ByteVector result =
+                getPCSCReaderCardAdapter()
+                    ->sendAPDUCommand(0xFF, 0xB0, static_cast<unsigned char>(block >> 8),
+                                      static_cast<unsigned char>(block & 0xff), 16)
+                    .getData();
             data.insert(data.end(), result.begin(), result.end());
         }
     }
@@ -73,32 +76,19 @@ void FeliCaSpringCardCommands::write(const std::vector<unsigned short> &codes,
                                      const std::vector<unsigned short> &blocks,
                                      const ByteVector &data)
 {
-    unsigned int offset = 0;
-    for (unsigned int i = 0; i < codes.size(); ++i)
+    EXCEPTION_ASSERT_WITH_LOG(codes.size() == 1, std::invalid_argument,
+                              "Exactly one service code is expected.");
+    const ByteVector blocksData = completeBlocks(blocks, data);
+
+    // Set the service code UPDATE BINARY uses
+    getPCSCReaderCardAdapter()->sendAPDUCommand(0xFF, 0xFB, 0xFC, 0x02, 0x02,
+                                                serviceCode(codes[0]));
+    for (size_t i = 0; i < blocks.size(); ++i)
     {
-        ByteVector cmd;
-        // Set FeliCa Service Code to use
-        cmd.push_back(static_cast<unsigned char>((codes[i] >> 8) & 0xff));
-        cmd.push_back(static_cast<unsigned char>(codes[i] & 0xff));
         getPCSCReaderCardAdapter()->sendAPDUCommand(
-            0xFF, 0xFB, 0xFC, 0x02, static_cast<unsigned char>(cmd.size()), cmd);
-
-        for (unsigned int b = 0; b < blocks.size(); ++b)
-        {
-            if (offset >= data.size())
-                break;
-
-            unsigned char len = static_cast<unsigned char>(
-                (offset + 16 <= data.size()) ? 16 : data.size() - offset);
-            cmd = ByteVector(data.begin() + offset, data.begin() + offset + len);
-            if (len != 16)
-            {
-                cmd.resize(16, 0x00);
-            }
-            getPCSCReaderCardAdapter()->sendAPDUCommand(
-                0xFF, 0xD6, 0x00, static_cast<unsigned char>(blocks[b] & 0xff), len, cmd);
-            offset += 16;
-        }
+            0xFF, 0xD6, static_cast<unsigned char>(blocks[i] >> 8),
+            static_cast<unsigned char>(blocks[i] & 0xff), 16,
+            ByteVector(blocksData.begin() + 16 * i, blocksData.begin() + 16 * (i + 1)));
     }
 }
 }
