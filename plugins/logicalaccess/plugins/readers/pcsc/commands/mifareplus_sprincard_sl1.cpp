@@ -93,13 +93,3 @@ ByteVector EncapsulateGuard::Adapter::adaptAnswer(const ByteVector &answer)
     ByteVector ret(answer.begin(), answer.end() - 2);
     return ret;
 }
-
-void MifarePlusSpringcardSL1Commands::authenticate(unsigned char /*blockno*/,
-                                                   unsigned char /*keyno*/,
-                                                   MifareKeyType /*keytype*/)
-{
-    mscc_.setChip(getChip());
-    mscc_.setReaderCardAdapter(getReaderCardAdapter());
-
-    // mscc_.authenticate(blockno, keyno, keytype);
-}

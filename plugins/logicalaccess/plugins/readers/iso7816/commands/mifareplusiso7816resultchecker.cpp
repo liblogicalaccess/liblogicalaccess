@@ -43,7 +43,8 @@ bool logicalaccess::MifarePlusISO7816ResultChecker::checkByte(uint8_t t)
             CardException,
             "General Manipulation Error: Failure in the operation of the PICC");
     case 0x90: return true;
-    default:;
+    default:
+        // Also the status word of a reader that could not reach the card.
+        THROW_EXCEPTION_WITH_LOG(CardException, "Unknown MifarePlus status code");
     }
-    return false;
 }

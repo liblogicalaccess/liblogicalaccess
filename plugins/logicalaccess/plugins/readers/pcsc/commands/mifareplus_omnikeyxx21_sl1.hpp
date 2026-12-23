@@ -11,7 +11,7 @@
 namespace logicalaccess
 {
 class LLA_READERS_PCSC_API MifarePlusOmnikeyXX21SL1Commands
-    : public MifarePlusSL1PCSCCommands
+    : public MifarePlusSL1Commands
 {
   public:
     /**

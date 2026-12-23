@@ -1,20 +1,26 @@
 #pragma once
 
-#include <logicalaccess/plugins/cards/mifare/mifarechip.hpp>
+#include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
 
 namespace logicalaccess
 {
-class MifarePlusSL3Chip : public MifarePlusChip, public Chip
+class LLA_CARDS_MIFAREPLUS_API MifarePlusSL3Chip : public MifarePlusChip, public Chip
 {
   public:
-    explicit MifarePlusSL3Chip(int is_2k)
-        : Chip(is_2k ? "MifarePlus_SL3_2K" : "MifarePlus_SL3_4K")
-    {
-    }
+    explicit MifarePlusSL3Chip(int is_2k);
 
     int getSecurityLevel() const override
     {
         return 3;
+    }
+
+    /**
+     * 32 sectors for a 2K card, 40 for a 4K one.
+     */
+    int getNbSectors() const
+    {
+        return nb_sectors_;
     }
 
     const std::string &getCardType() const override
@@ -37,9 +43,15 @@ class MifarePlusSL3Chip : public MifarePlusChip, public Chip
         return Chip::getChipIdentifier();
     }
 
-    std::shared_ptr<CardService> getService(CardServiceType serviceType) override
-    {
-        return Chip::getService(serviceType);
-    }
+    std::shared_ptr<LocationNode> getRootLocationNode() override;
+
+    std::shared_ptr<AccessInfo> createAccessInfo() const override;
+
+    std::shared_ptr<Location> createLocation() const override;
+
+    std::shared_ptr<CardService> getService(CardServiceType serviceType) override;
+
+  private:
+    int nb_sectors_;
 };
 }

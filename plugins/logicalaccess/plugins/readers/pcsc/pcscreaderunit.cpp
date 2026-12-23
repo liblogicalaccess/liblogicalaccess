@@ -1238,9 +1238,9 @@ void PCSCReaderUnit::configure_mifareplus_chip(
         case PCSC_RUT_OMNIKEY_XX23: // TODO: check it is really the same APDU for Omnikey 5022-CL and 5023-CL
             commands = std::make_shared<MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands, MifareOmnikeyXX21Commands>>();
             break;
-        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusACSACR1222L_SL1Commands>(); break;
+        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusACSACR1222L_SL1Commands, MifarePCSCCommands>>(); break;
         case PCSC_RUT_SPRINGCARD:
-            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSpringcardAES_SL1_Auth, MifareSpringCardCommands>>();
+            commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSpringcardSL1Commands, MifareSpringCardCommands>>();
             break;
         default: commands = std::make_shared<MifarePlusSL1PCSCCommands>(); break;
         }
@@ -1284,14 +1284,14 @@ void PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
 
         if (mfp_utils->probeLevel3())
         {
-            d_insertedChip = createChip("MifarePlus_SL3_2K");
+            d_insertedChip = createChip(mfp_utils->probeLevel3_4K() ? "MifarePlus_SL3_4K"
+                                                                    : "MifarePlus_SL3_2K");
         }
-        else if (mfp_utils->isLevel0()) // a bit dangerous as it overwrite data on card
+        else
         {
-            if (mfp_utils->is4K())
-                d_insertedChip = createChip("MifarePlus_SL0_4K");
-            else
-                d_insertedChip = createChip("MifarePlus_SL0_2K");
+            // Level 0 can only be recognized by writing to the card. This is left to the
+            // application, with MifarePlusSL0Commands::isLevel0().
+            LOG(LogLevel::WARNINGS) << "The security level of the mifare plus is unknown.";
         }
     }
 }

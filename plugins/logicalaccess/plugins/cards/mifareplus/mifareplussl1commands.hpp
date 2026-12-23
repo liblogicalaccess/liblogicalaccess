@@ -92,6 +92,9 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL1Commands : public MifareCommands
 *
 * The MifarePlusSL1Policy is templated with the concrete
 * implementation class for commands.
+*
+* `MifareSL1Impl` must not be a MifarePlusSL1Policy when it overrides AESAuthenticate():
+* the policy would forward the calls that use it to its own implementation.
 */
 template <typename MifareSL1Impl, typename MifareClassicImpl>
 class MifarePlusSL1Policy : public MifarePlusSL1Commands
@@ -114,6 +117,24 @@ class MifarePlusSL1Policy : public MifarePlusSL1Commands
     {
         fixup();
         return sl1_impl_.AESAuthenticateSL1(key);
+    }
+
+    bool AESAuthenticate(std::shared_ptr<AES128Key> key, uint16_t keyslot) override
+    {
+        fixup();
+        return sl1_impl_.AESAuthenticate(key, keyslot);
+    }
+
+    bool switchLevel2(std::shared_ptr<AES128Key> key) override
+    {
+        fixup();
+        return sl1_impl_.switchLevel2(key);
+    }
+
+    bool switchLevel3(std::shared_ptr<AES128Key> key) override
+    {
+        fixup();
+        return sl1_impl_.switchLevel3(key);
     }
 
     void authenticate(unsigned char blockno, unsigned char keyno,

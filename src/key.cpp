@@ -307,7 +307,8 @@ bool Key::isEqual(const Key &key) const
         return false;
     }
 
-    return std::equal(getData().begin(), getData().end(), key.getData().begin());
+    // getData() returns a copy: iterators must come from the same one.
+    return getData() == key.getData();
 }
 
 bool Key::operator==(const Key &key) const

@@ -25,18 +25,6 @@ MifarePlusSL1_4kChip::MifarePlusSL1_4kChip()
 {
 }
 
-std::shared_ptr<LocationNode> MifarePlusSL1_4kChip::getRootLocationNode()
-{
-    std::shared_ptr<LocationNode> rootNode = MifareChip::getRootLocationNode();
-
-    for (int i = 16; i < 40; i++)
-    {
-        addSectorNode(rootNode, i);
-    }
-
-    return rootNode;
-}
-
 std::shared_ptr<CardService> MifarePlusSL1Chip::getService(CardServiceType serviceType)
 {
     std::shared_ptr<CardService> service;

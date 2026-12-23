@@ -14,14 +14,15 @@
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 #include <logicalaccess/cards/locationnode.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarestoragecardservice.hpp>
-#include <cassert>
-
-#define MIFARE_PLUS_2K_SECTOR_NB 32
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
 namespace logicalaccess
 {
 uint16_t MifarePlusChip::key_number_from_sector(int sector, MifareKeyType type)
 {
+    EXCEPTION_ASSERT_WITH_LOG(sector >= 0 && sector < 40, std::invalid_argument,
+                              "The sector does not exist.");
     int offset = sector * 2;
     if (type == KT_KEY_B)
         offset++;
@@ -31,9 +32,6 @@ uint16_t MifarePlusChip::key_number_from_sector(int sector, MifareKeyType type)
     pos |= offset & 0xFF;
 
     LOG(DEBUGS) << "Pos = " << std::hex << pos;
-
-    assert(pos >= 0x4000);
-    assert(pos <= 0x403F);
     return pos;
 }
 

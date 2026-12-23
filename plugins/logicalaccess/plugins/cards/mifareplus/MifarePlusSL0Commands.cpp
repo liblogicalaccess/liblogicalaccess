@@ -4,6 +4,7 @@
 
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifareaccessinfo.hpp>
 #include <cassert>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
@@ -26,8 +27,18 @@ int MifarePlusSL0Commands::detectSecurityLevel() const
 
 bool MifarePlusSL0Commands::probeLevel3() const
 {
-    // Attempt to auth with the AES key 0
-    ByteVector cmd = {0x70, 0x00, 0x40, 0x01, 0x00};
+    return probeKey(MifarePlusChip::key_number_from_sector(0, KT_KEY_A));
+}
+
+bool MifarePlusSL0Commands::probeLevel3_4K() const
+{
+    return probeKey(MifarePlusChip::key_number_from_sector(32, KT_KEY_A));
+}
+
+bool MifarePlusSL0Commands::probeKey(uint16_t key_number) const
+{
+    ByteVector cmd = {0x70, static_cast<uint8_t>(key_number & 0xFF),
+                      static_cast<uint8_t>(key_number >> 8), 0x01, 0x00};
     try
     {
         getReaderCardAdapter()->sendCommand(cmd);

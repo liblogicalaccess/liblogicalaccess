@@ -68,19 +68,15 @@ bool MifareAccessInfo::SectorAccessBits::fromArray(ByteVector data)
     sab.d_data_blocks_access_bits[0].c2 = ((data[2] & 0x01) != 0);
     sab.d_data_blocks_access_bits[0].c3 = ((data[2] & 0x10) != 0);
 
-    ByteVector test(3);
-
-    if (sab.toArray().size() > 0)
+    // Every bit is stored twice, once inverted: the array is valid if it can be rebuilt.
+    const ByteVector expected = sab.toArray();
+    if (!std::equal(expected.begin(), expected.end(), data.begin()))
     {
-        if (std::equal(test.begin(), test.end(), data.begin()))
-        {
-            operator=(sab);
-
-            return true;
-        }
+        return false;
     }
 
-    return false;
+    operator=(sab);
+    return true;
 }
 
 void MifareAccessInfo::SectorAccessBits::setTransportConfiguration()

@@ -151,8 +151,8 @@ void MifareCommands::setSectorToMAD(long aid, unsigned int sector,
         }
 
         sector -= 16;
-        madbuf[sector * 2]       = (aid & 0xff00) >> 8;
-        madbuf[(sector * 2) + 1] = aid & 0xff;
+        madbuf[sector * 2]       = aid & 0xff;
+        madbuf[(sector * 2) + 1] = (aid & 0xff00) >> 8;
         madbuf[0]                = calculateMADCrc(&madbuf[0], madbuf.size());
 
         writeSector(16, 0, madbuf, madKeyA, madKeyB, sab);
@@ -188,8 +188,9 @@ unsigned int MifareCommands::findReferencedSector(long aid, unsigned char *madbu
 {
     unsigned int sector = static_cast<unsigned int>(-1);
 
-    for (unsigned int i = 1; i < madbuflen && (sector == static_cast<unsigned int>(-1));
-         ++i)
+    // Each entry is two bytes long.
+    for (unsigned int i = 1;
+         i < madbuflen / 2 && (sector == static_cast<unsigned int>(-1)); ++i)
     {
         long paid = 0;
         paid      = madbuf[(i * 2)] | (madbuf[i * 2 + 1] << 8);
@@ -220,9 +221,13 @@ MifareKeyType MifareCommands::getKeyType(const MifareAccessInfo::SectorAccessBit
         {
             virtualblock = 1;
         }
-        else
+        else if (block < 15)
         {
             virtualblock = 2;
+        }
+        else
+        {
+            virtualblock = 3;
         }
     }
     else
@@ -248,6 +253,12 @@ MifareKeyType MifareCommands::getKeyType(const MifareAccessInfo::SectorAccessBit
         {
             wkt = KT_KEY_B;
         }
+        // Keys can't be changed, but the access bits can.
+        if (sab.d_sector_trailer_access_bits.c1 && !sab.d_sector_trailer_access_bits.c2 &&
+            sab.d_sector_trailer_access_bits.c3)
+        {
+            wkt = KT_KEY_B;
+        }
     }
     else
     {
@@ -265,8 +276,7 @@ MifareKeyType MifareCommands::getKeyType(const MifareAccessInfo::SectorAccessBit
             {
                 wkt = KT_KEY_A;
             }
-            else if (sab.d_data_blocks_access_bits[virtualblock].c1 &&
-                     !sab.d_data_blocks_access_bits[virtualblock].c2)
+            else if (sab.d_data_blocks_access_bits[virtualblock].c1)
             {
                 wkt = KT_KEY_B;
             }

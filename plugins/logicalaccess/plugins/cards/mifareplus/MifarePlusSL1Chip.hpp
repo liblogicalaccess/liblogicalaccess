@@ -64,12 +64,6 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL1_4kChip : public MifarePlusSL1Chip
 {
   public:
     MifarePlusSL1_4kChip();
-
-    /**
-     * \brief Get the root location node.
-     * \return The root location node.
-     */
-    std::shared_ptr<LocationNode> getRootLocationNode() override;
 };
 }
 

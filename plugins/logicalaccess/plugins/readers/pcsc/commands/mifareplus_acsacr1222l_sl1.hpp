@@ -9,7 +9,7 @@
 namespace logicalaccess
 {
 class LLA_READERS_PCSC_API MifarePlusACSACR1222L_SL1Commands
-    : public MifarePlusSL1PCSCCommands
+    : public MifarePlusSL1Commands
 {
   public:
     bool AESAuthenticate(std::shared_ptr<AES128Key> ptr, uint16_t keyslot) override;

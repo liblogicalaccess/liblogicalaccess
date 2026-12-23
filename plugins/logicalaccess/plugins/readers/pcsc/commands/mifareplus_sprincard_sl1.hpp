@@ -43,20 +43,8 @@ class LLA_READERS_PCSC_API EncapsulateGuard
 };
 
 
-class MifarePlusSpringcardAES_SL1_Auth : public MifarePlusSL1PCSCCommands
-{
-
-  public:
-    bool AESAuthenticateSL1(std::shared_ptr<AES128Key> key) override
-    {
-        EncapsulateGuard eg(this, true);
-        return MifarePlusSL1Commands::AESAuthenticateSL1(key);
-    }
-};
-
 class LLA_READERS_PCSC_API MifarePlusSpringcardSL1Commands
-    : public MifarePlusSL1PCSCCommands
-// public MifareSpringCardCommands
+    : public MifarePlusSL1Commands
 {
   public:
     bool AESAuthenticate(std::shared_ptr<AES128Key> ptr, uint16_t keyslot) override;
@@ -64,11 +52,5 @@ class LLA_READERS_PCSC_API MifarePlusSpringcardSL1Commands
     bool AESAuthenticateSL1(std::shared_ptr<AES128Key> ptr) override;
 
     bool switchLevel3(std::shared_ptr<AES128Key> key) override;
-
-  protected:
-    void authenticate(unsigned char blockno, unsigned char keyno,
-                      MifareKeyType keytype) override;
-
-    MifareSpringCardCommands mscc_;
 };
 }

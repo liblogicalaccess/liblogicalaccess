@@ -42,6 +42,10 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL0Commands : public Commands
     virtual ~MifarePlusSL0Commands()
     {
     }
+
+    /**
+     * @warning Uses isLevel0(), which writes to the card.
+     */
     int detectSecurityLevel() const;
 
     /**
@@ -53,6 +57,12 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL0Commands : public Commands
      * otherwise it will fail.
      */
     bool probeLevel3() const;
+
+    /**
+     * Check whether a level 3 card is a 4K one. Like probeLevel3() this only starts an
+     * authentication, with a key that 2K cards do not have.
+     */
+    bool probeLevel3_4K() const;
 
     /**
      * Attempt to WRITE PERSO on the card to check if it is a level 0 card.
@@ -87,6 +97,11 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL0Commands : public Commands
     bool is4K() const;
 
   protected:
+    /**
+     * Start an authentication with an AES key and tell if the card accepts to.
+     */
+    bool probeKey(uint16_t key_number) const;
+
     /**
      * Check whether or not this block is a sector trailer block.
      */

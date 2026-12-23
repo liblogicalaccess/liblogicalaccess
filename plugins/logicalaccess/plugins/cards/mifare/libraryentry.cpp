@@ -52,7 +52,7 @@ LLA_CARDS_MIFARE_API bool getChipInfoAt(unsigned int index, char *chipname,
         break;
         case 1:
         {
-            *getterfct = (void *)&getMifare1KChip;
+            *getterfct = (void *)&getMifare4KChip;
             sprintf(chipname, CHIP_MIFARE4K);
             ret = true;
         }

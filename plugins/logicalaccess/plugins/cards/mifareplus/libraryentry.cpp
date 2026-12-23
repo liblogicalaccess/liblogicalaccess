@@ -138,7 +138,7 @@ LLA_CARDS_MIFAREPLUS_API bool getChipInfoAt(unsigned int index, char *chipname,
 
         case 4:
         {
-            *getterfct = (void *)&getMifarePlus_SL1_4KChip;
+            *getterfct = (void *)&getMifarePlus_SL3_4KChip;
             sprintf(chipname, "MifarePlus_SL3_4K");
             ret = true;
             break;
