@@ -142,7 +142,12 @@ std::vector<ByteVector> EPassIdentityCardService::extractCertificatesFromMasterL
 {
   std::vector<ByteVector> certificates;
   std::vector<TLVPtr> tmp;
-  size_t i = 0;
+  // The masterlist is DER encoded: most lengths do not fit in a single byte.
+  auto parse_child = [&tmp](size_t index) {
+    EXCEPTION_ASSERT_WITH_LOG(index < tmp.size(), LibLogicalAccessException,
+                              "Unexpected masterlist structure.");
+    tmp = TLV::parse_tlvs_der(tmp[index]->value());
+  };
 
   /*
   **  TLV tags of the masterlist doesn't help us at finding certficates but
@@ -150,15 +155,15 @@ std::vector<ByteVector> EPassIdentityCardService::extractCertificatesFromMasterL
   **  we can search it manually;
   */
 
-  tmp = TLV::parse_tlvs(bytes, i);
-  tmp = TLV::parse_tlvs(tmp[0]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[1]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[0]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[2]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[1]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[0]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[0]->value(), i);
-  tmp = TLV::parse_tlvs(tmp[1]->value(), i);
+  tmp = TLV::parse_tlvs_der(bytes);
+  parse_child(0);
+  parse_child(1);
+  parse_child(0);
+  parse_child(2);
+  parse_child(1);
+  parse_child(0);
+  parse_child(0);
+  parse_child(1);
   for (size_t j = 0; j != tmp.size(); j++)
     certificates.push_back(tmp[j]->getCompleteTLV());
   return certificates;

@@ -91,8 +91,15 @@ ByteVector EPassCrypto::compute_mac(std::shared_ptr<openssl::SymmetricCipher> ci
     EXCEPTION_ASSERT_WITH_LOG(in.size() % cipher->getBlockSize() == 0,
                               LibLogicalAccessException,
                               "Data for checksum computation is of improper length.");
+    EXCEPTION_ASSERT_WITH_LOG(k_mac.size() == 16, LibLogicalAccessException,
+                              "The MAC key must be 16 bytes long.");
+    // The retail MAC needs single DES, which OpenSSL 3 only offers through its legacy
+    // provider. Two-key 3DES with both halves equal (K || K) is the same operation and is
+    // available from the default provider.
     ByteVector kmac_a(k_mac.begin(), k_mac.begin() + 8);
+    kmac_a.insert(kmac_a.end(), k_mac.begin(), k_mac.begin() + 8);
     ByteVector kmac_b(k_mac.begin() + 8, k_mac.end());
+    kmac_b.insert(kmac_b.end(), k_mac.begin() + 8, k_mac.end());
     ByteVector y;
 
     if (ssc.size())
