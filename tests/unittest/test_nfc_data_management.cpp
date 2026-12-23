@@ -1,4 +1,5 @@
 #include "gtest/gtest.h"
+#include <cstddef>
 #include <logicalaccess/services/nfctag/nfcdata.hpp>
 #include <logicalaccess/services/nfctag/ndefmessage.hpp>
 #include <logicalaccess/services/nfctag/lockcontroltlv.hpp>
@@ -257,7 +258,8 @@ TEST(test_nfc_data, test_ndef_message_with_a_long_record)
     const auto record = message.getRecords()[0];
     ASSERT_EQ(std::vector<uint8_t>({'a', '/', 'b'}), record->getType());
     ASSERT_EQ(payload, record->getPayload().size());
-    ASSERT_EQ(std::vector<uint8_t>(bytes.end() - payload, bytes.end()), record->getPayload());
+    ASSERT_EQ(std::vector<uint8_t>(bytes.end() - static_cast<std::ptrdiff_t>(payload), bytes.end()),
+              record->getPayload());
     ASSERT_EQ(bytes, message.encode());
   }
 }
@@ -296,7 +298,7 @@ TEST(test_nfc_data, test_ndef_message_with_a_cut_off_long_record)
 
   for (size_t cut : {5u, 6u, 7u, 9u, 100u})
   {
-    const std::vector<uint8_t> bytes(whole.begin(), whole.begin() + cut);
+    const std::vector<uint8_t> bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(cut));
     ASSERT_THROW(logicalaccess::NdefMessage message(bytes), std::exception) << "cut at " << cut;
   }
   // The announced length is longer than what is there.

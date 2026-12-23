@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -348,7 +349,7 @@ ByteVector expectedTlv(const ByteVector &message)
 ByteVector dataArea(const Tag &tag, size_t size)
 {
     return ByteVector(tag.commands->memory().begin() + 16,
-                      tag.commands->memory().begin() + 16 + size);
+                      tag.commands->memory().begin() + 16 + static_cast<std::ptrdiff_t>(size));
 }
 
 } // namespace
