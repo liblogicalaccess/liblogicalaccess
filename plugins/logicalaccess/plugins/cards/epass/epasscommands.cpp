@@ -144,6 +144,101 @@ ByteVector EPassCommands::readFile(const ByteVector &file_id) const
     return data;
 }
 
+ByteVector EPassCommands::sendSecured(unsigned char ins, unsigned char p1,
+                                      unsigned char p2, const ByteVector &data,
+                                      size_t response_size) const
+{
+    auto rcu =
+        std::dynamic_pointer_cast<ISO7816ReaderCardAdapter>(getReaderCardAdapter());
+    EXCEPTION_ASSERT_WITH_LOG(rcu && crypto_->secureMode(), LibLogicalAccessException,
+                              "A secure messaging session is required.");
+
+    // From this size, the data does not fit in a short APDU along with the padding and the
+    // secure messaging objects. Note that ICAO Doc 9303-11, 6.1.4 is wrong for AES: a
+    // signature of 1792 bits already results in a response of 258 bytes.
+    const size_t limit = crypto_->createCipher()->getBlockSize() == 16 ? 224 : 232;
+    const auto lc      = static_cast<unsigned short>(data.size());
+    const auto le      = static_cast<unsigned short>(response_size);
+    const auto send    = [&]() {
+        if (data.size() >= limit || response_size >= limit)
+            return response_size
+                       ? rcu->sendExtendedAPDUCommand(0x00, ins, p1, p2, lc, data, le)
+                       : rcu->sendExtendedAPDUCommand(0x00, ins, p1, p2, lc, data);
+        const auto short_lc = static_cast<unsigned char>(lc);
+        return response_size
+                   ? rcu->sendAPDUCommand(0x00, ins, p1, p2, short_lc, data, 0x00)
+                   : rcu->sendAPDUCommand(0x00, ins, p1, p2, short_lc, data);
+    };
+    const auto response = send();
+    EXCEPTION_ASSERT_WITH_LOG(response.getSW1() == 0x90 && response.getSW2() == 0x00,
+                              LibLogicalAccessException,
+                              "The chip refused an authentication command.");
+    return response.getData();
+}
+
+void EPassCommands::authenticateChip(const EPassChipAuthentication &authentication)
+{
+    const auto append = [](ByteVector &out, uint8_t tag, const ByteVector &value) {
+        TLV object(tag);
+        object.value(value);
+        const auto encoded = object.compute_der();
+        out.insert(out.end(), encoded.begin(), encoded.end());
+    };
+    const auto key_id = authentication.get_key_id();
+
+    bool done = false;
+    if (authentication.get_cipher() == "3des")
+    {
+        // MSE:Set KAT
+        ByteVector data;
+        append(data, 0x91, authentication.get_ephemeral_key());
+        if (!key_id.empty())
+            append(data, 0x84, key_id);
+        try
+        {
+            sendSecured(0x22, 0x41, 0xA6, data, 0);
+            done = true;
+        }
+        catch (const LibLogicalAccessException &e)
+        {
+            // Some documents only support the other commands (ICAO Doc 9303-11, 8.5).
+            LOG(INFOS) << "MSE:Set KAT failed: " << e.what();
+        }
+    }
+    if (!done)
+    {
+        // MSE:Set AT, then GENERAL AUTHENTICATE
+        ByteVector data;
+        append(data, 0x80, authentication.get_oid());
+        if (!key_id.empty())
+            append(data, 0x84, key_id);
+        sendSecured(0x22, 0x41, 0xA4, data, 0);
+
+        ByteVector key;
+        append(key, 0x80, authentication.get_ephemeral_key());
+        data.clear();
+        append(data, ISO7816_DATA_OBJECT_DYNAMIC_AUTHENTICATION_DATA, key);
+        sendSecured(0x86, 0x00, 0x00, data, 2);
+    }
+
+    crypto_->start_session(authentication.get_cipher(),
+                           authentication.get_session_enc_key(),
+                           authentication.get_session_mac_key());
+    // Until now, the chip has not proved anything: it needs its private key to answer to
+    // a command that is protected with the new session keys.
+    getISO7816Commands()->selectFile(P1_SELECT_EF_UNDER_CURRENT_DF, P2_RETURN_NO_FCI,
+                                     {0x01, 0x01});
+    EXCEPTION_ASSERT_WITH_LOG(crypto_->secureMode(), LibLogicalAccessException,
+                              "The Chip Authentication failed.");
+}
+
+ByteVector EPassCommands::signChallenge(const ByteVector &challenge,
+                                        size_t signature_size) const
+{
+    // INTERNAL AUTHENTICATE
+    return sendSecured(0x88, 0x00, 0x00, challenge, signature_size);
+}
+
 ByteVector EPassCommands::paceStep(unsigned char command_tag, const ByteVector &data,
                                    unsigned char response_tag, bool last) const
 {

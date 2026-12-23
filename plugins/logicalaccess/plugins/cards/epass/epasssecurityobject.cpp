@@ -130,6 +130,12 @@ bool EPassPassiveAuthenticationResult::is_authentic() const
            altered_data_groups_.empty() && authentic(1) && authentic(2);
 }
 
+bool EPassPassiveAuthenticationResult::is_chip_genuine() const
+{
+    // The keys of the chip are only trusted if the Document Security Object is.
+    return is_authentic() && chip_status_ == ChipStatus::GENUINE;
+}
+
 struct EPassSecurityObject::Impl
 {
     CmsPtr cms;

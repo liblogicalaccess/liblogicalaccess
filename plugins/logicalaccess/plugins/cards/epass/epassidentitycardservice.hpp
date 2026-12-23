@@ -33,6 +33,9 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
      * Perform the Passive Authentication: check that the data of the document is genuine
      * and unaltered (ICAO Doc 9303-11, 5.1).
      *
+     * The chip is then checked with the Chip Authentication or the Active Authentication,
+     * if the document supports one of them, in order to detect the copies.
+     *
      * Afterwards, this service object returns the data that has been verified. Get the
      * data from the same object, as another one would read the chip again. Data obtained
      * before this call has not been verified.
@@ -78,6 +81,13 @@ class LLA_CARDS_EPASS_API EPassIdentityCardService : public IdentityCardService
      * Authenticate to the document.
      */
     std::shared_ptr<EPassCommands> openSession();
+
+    /**
+     * Check that the chip knows the private key of EF.DG14 or EF.DG15. The files are
+     * empty if they are absent.
+     */
+    void verifyChip(const ByteVector &dg14, const ByteVector &dg15,
+                    EPassPassiveAuthenticationResult &result);
 
     std::unique_ptr<EPassDG1> dg1_cache_;
 

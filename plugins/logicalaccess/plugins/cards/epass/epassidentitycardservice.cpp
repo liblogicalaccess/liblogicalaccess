@@ -8,6 +8,7 @@
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/crypto/x509Certificate.hpp>
 #include <logicalaccess/plugins/crypto/pkcs7Certificate.hpp>
+#include <logicalaccess/plugins/crypto/lla_random.hpp>
 #include <logicalaccess/plugins/crypto/openssl.hpp>
 
 #include <iostream>
@@ -121,24 +122,93 @@ EPassIdentityCardService::verifyDocument(const std::vector<ByteVector> &cscaCert
     if (!dg2.empty())
         dg2_cache_ = std::make_unique<EPassDG2>(EPassUtils::parse_dg2(dg2));
 
-    const auto card_access    = cmd->getSessionCardAccess();
-    result.card_access_valid_ = card_access.empty();
-    if (!card_access.empty())
-    {
+    // The signed list of files is used, as the chip could hide the ones that would reveal
+    // that it is a copy.
+    bool missing_file        = false;
+    const auto read_optional = [&](unsigned char number) {
+        ByteVector raw;
+        if (!sod.get_hashes().count(number))
+            return raw;
         try
         {
-            const auto dg14 = verify_data_group(14);
-            result.card_access_valid_ =
-                !dg14.empty() && EPassSecurityObject::verify_card_access(card_access, dg14);
+            raw = verify_data_group(number);
         }
         catch (const LibLogicalAccessException &e)
         {
-            LOG(WARNINGS) << "Cannot verify EF.CardAccess: " << e.what();
+            result.errors_.push_back("The data group " + std::to_string(number) +
+                                     " cannot be read: " + e.what());
         }
-        if (!result.card_access_valid_)
-            result.errors_.push_back("The PACE parameters are not authentic.");
-    }
+        missing_file = missing_file || raw.empty();
+        return raw;
+    };
+    const auto dg14 = read_optional(14);
+    const auto dg15 = read_optional(15);
+
+    const auto card_access = cmd->getSessionCardAccess();
+    result.card_access_valid_ =
+        card_access.empty() ||
+        (!dg14.empty() && EPassSecurityObject::verify_card_access(card_access, dg14));
+    if (!result.card_access_valid_)
+        result.errors_.push_back("The PACE parameters are not authentic.");
+
+    if (missing_file)
+        result.chip_status_ = EPassPassiveAuthenticationResult::ChipStatus::FAILED;
+    else if (result.signature_valid_)
+        verifyChip(dg14, dg15, result);
     return result;
+}
+
+void EPassIdentityCardService::verifyChip(const ByteVector &dg14, const ByteVector &dg15,
+                                          EPassPassiveAuthenticationResult &result)
+{
+    using ChipStatus = EPassPassiveAuthenticationResult::ChipStatus;
+    auto cmd         = getEPassChip()->getEPassCommands();
+
+    if (!dg14.empty())
+    {
+        try
+        {
+            if (const auto authentication = EPassChipAuthentication::create(dg14))
+            {
+                result.chip_status_ = ChipStatus::FAILED;
+                cmd->authenticateChip(*authentication);
+                result.chip_status_ = ChipStatus::GENUINE;
+                return;
+            }
+        }
+        catch (const std::exception &e)
+        {
+            result.chip_status_ = ChipStatus::FAILED;
+            result.errors_.push_back(std::string("The Chip Authentication failed: ") +
+                                     e.what());
+        }
+    }
+
+    if (dg15.empty())
+        return;
+    try
+    {
+        const auto authentication = EPassActiveAuthentication::create(dg15);
+        if (!authentication)
+            return;
+        // The session may have been lost by the Chip Authentication.
+        if (result.chip_status_ == ChipStatus::FAILED)
+            cmd = openSession();
+        result.chip_status_ = ChipStatus::FAILED;
+
+        const auto challenge = RandomHelper::bytes(8);
+        const auto signature =
+            cmd->signChallenge(challenge, authentication->get_signature_size());
+        EXCEPTION_ASSERT_WITH_LOG(authentication->verify(challenge, signature),
+                                  LibLogicalAccessException, "Invalid signature.");
+        result.chip_status_ = ChipStatus::GENUINE;
+    }
+    catch (const std::exception &e)
+    {
+        result.chip_status_ = ChipStatus::FAILED;
+        result.errors_.push_back(std::string("The Active Authentication failed: ") +
+                                 e.what());
+    }
 }
 
 EPassPassiveAuthenticationResult EPassIdentityCardService::verifyDocumentWithMasterList(

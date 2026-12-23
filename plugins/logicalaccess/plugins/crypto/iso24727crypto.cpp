@@ -239,11 +239,24 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
     cmd_header_nopad.insert(cmd_header_nopad.end(), apdu.begin() + 1, apdu.begin() + 4);
     ByteVector cmd_header = pad(cmd_header_nopad, cipher->getBlockSize());
 
-    // The body is one of: nothing, Le, Lc || data, Lc || data || Le.
+    // The body is one of: nothing, Le, Lc || data, Lc || data || Le. With extended length,
+    // it starts with a null byte, and Lc and Le are two bytes long.
+    const bool extended = apdu.size() >= 7 && apdu[4] == 0;
     ByteVector do_97;
     ByteVector original_data;
     bool has_le = false;
-    if (apdu.size() == 5)
+    if (extended)
+    {
+        const size_t lc = apdu.size() == 7 ? 0 : apdu[5] << 8 | apdu[6];
+        EXCEPTION_ASSERT_WITH_LOG(apdu.size() == 7 ||
+                                      (lc && (apdu.size() == 7 + lc || apdu.size() == 9 + lc)),
+                                  LibLogicalAccessException,
+                                  "Unsupported APDU format for secure messaging.");
+        has_le = apdu.size() != 7 + lc || lc == 0;
+        if (lc)
+            original_data = ByteVector(apdu.begin() + 7, apdu.begin() + 7 + lc);
+    }
+    else if (apdu.size() == 5)
         has_le = true;
     else if (apdu.size() > 5)
     {
@@ -254,7 +267,9 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
         has_le        = apdu.size() == 6 + lc;
         original_data = ByteVector(apdu.begin() + 5, apdu.begin() + 5 + lc);
     }
-    if (has_le)
+    if (has_le && extended)
+        do_97 = {0x97, 0x02, apdu[apdu.size() - 2], apdu.back()};
+    else if (has_le)
         do_97 = {0x97, 0x01, apdu.back()};
 
     ByteVector do_85_or_87;
@@ -281,17 +296,22 @@ ByteVector ISO24727Crypto::encrypt_apdu(std::shared_ptr<openssl::SymmetricCipher
     ByteVector do_8E = {0x8E, 0x08};
     do_8E.insert(do_8E.end(), CC.begin(), CC.end());
 
-    EXCEPTION_ASSERT_WITH_LOG(do_85_or_87.size() + do_97.size() + do_8E.size() <= 0xFF,
+    const size_t length = do_85_or_87.size() + do_97.size() + do_8E.size();
+    EXCEPTION_ASSERT_WITH_LOG(length <= (extended ? 0xFFFFu : 0xFFu),
                               LibLogicalAccessException,
                               "The APDU is too long for secure messaging.");
     ByteVector result;
     result.insert(result.end(), cmd_header_nopad.begin(), cmd_header_nopad.end());
-    result.push_back(
-        static_cast<uint8_t>(do_85_or_87.size() + do_97.size() + do_8E.size())); // LC
+    if (extended)
+    {
+        result.push_back(0);
+        result.push_back(static_cast<uint8_t>(length >> 8));
+    }
+    result.push_back(static_cast<uint8_t>(length)); // LC
     result.insert(result.end(), do_85_or_87.begin(), do_85_or_87.end());
     result.insert(result.end(), do_97.begin(), do_97.end());
     result.insert(result.end(), do_8E.begin(), do_8E.end());
-    result.push_back(0);
+    result.insert(result.end(), extended ? 2 : 1, 0);
 
     return result;
 }

@@ -43,10 +43,14 @@ void check(bool ok, const char *message)
     EXCEPTION_ASSERT_WITH_LOG(ok, LibLogicalAccessException, message);
 }
 
-/**
- * Standardized domain parameters: ICAO Doc 9303-11, table 12.
- */
-int curve_nid(int parameter_id)
+GroupPtr create_group(int parameter_id)
+{
+    const int nid = EPassPACE::get_curve_nid(parameter_id);
+    return GroupPtr(nid == NID_undef ? nullptr : EC_GROUP_new_by_curve_name(nid));
+}
+}
+
+int EPassPACE::get_curve_nid(int parameter_id)
 {
     switch (parameter_id)
     {
@@ -63,13 +67,6 @@ int curve_nid(int parameter_id)
     case 18: return NID_secp521r1;
     default: return NID_undef;
     }
-}
-
-GroupPtr create_group(int parameter_id)
-{
-    const int nid = curve_nid(parameter_id);
-    return GroupPtr(nid == NID_undef ? nullptr : EC_GROUP_new_by_curve_name(nid));
-}
 }
 
 struct EPassPACE::Impl

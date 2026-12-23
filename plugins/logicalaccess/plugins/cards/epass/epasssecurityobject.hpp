@@ -47,6 +47,25 @@ struct LLA_CARDS_EPASS_API EPassPassiveAuthenticationResult
     std::vector<unsigned char> altered_data_groups_;
 
     /**
+     * Whether the chip has proved that it is not a copy, with the Chip Authentication or
+     * the Active Authentication.
+     */
+    enum class ChipStatus
+    {
+        /**
+         * The document does not support it, or not with a known algorithm.
+         */
+        NOT_VERIFIED,
+        /**
+         * The chip did not prove it although it should have. It may be a copy, but also
+         * a communication issue, such as a reader without extended length support.
+         */
+        FAILED,
+        GENUINE
+    };
+    ChipStatus chip_status_ = ChipStatus::NOT_VERIFIED;
+
+    /**
      * The two letters country code of the Document Signer certificate. It should be
      * checked against the issuing state of the document, which is a three letters code.
      */
@@ -61,8 +80,16 @@ struct LLA_CARDS_EPASS_API EPassPassiveAuthenticationResult
      * Check that everything succeeded, including the data groups 1 and 2.
      *
      * This proves that the data is genuine, not that the chip is: it can be a copy.
+     * See is_chip_genuine().
      */
     bool is_authentic() const;
+
+    /**
+     * Check that the data is authentic, and that the chip is not a copy.
+     *
+     * Not all the documents support it: check chip_status_ to know the reason.
+     */
+    bool is_chip_genuine() const;
 };
 
 /**

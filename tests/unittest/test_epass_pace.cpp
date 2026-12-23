@@ -2,7 +2,7 @@
  * Host side PACE and secure messaging of the electronic documents, without a card:
  * - the worked example of ICAO Doc 9303-11, appendix G.1,
  * - AES secure messaging, with reference values computed with the OpenSSL command line,
- * - full reads of a simulated document.
+ * - full reads of a simulated document, including the detection of its copies.
  */
 
 #include "epass_test_signer.hpp"
@@ -13,6 +13,7 @@
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/epass/epassaccessinfo.hpp>
 #include <logicalaccess/plugins/cards/epass/epasschip.hpp>
+#include <logicalaccess/plugins/cards/epass/epasschipauthentication.hpp>
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
 #include <logicalaccess/plugins/cards/epass/epassidentitycardservice.hpp>
 #include <logicalaccess/plugins/cards/epass/epasspace.hpp>
@@ -22,6 +23,12 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/epassiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816resultchecker.hpp>
 #include <logicalaccess/tlv.hpp>
+
+#include <numeric>
+
+#include <openssl/core_names.h>
+#include <openssl/dh.h>
+#include <openssl/rsa.h>
 
 using namespace logicalaccess;
 
@@ -88,6 +95,31 @@ class FakeDocument : public DataTransport
         return concat(hex("615B5F1F58"), ByteVector(mrz.begin(), mrz.end()));
     }
 
+    // The private keys of the chip, for the Chip and the Active Authentication.
+    EPassTestSigner::KeyPtr ca_key;
+    ByteVector ca_oid;
+    ByteVector ca_key_id;
+    bool ca_kat = true;
+    EPassTestSigner::KeyPtr aa_key;
+    const EVP_MD *aa_digest = EVP_sha256();
+    bool aa_opposite        = false;
+    int ca_sessions         = 0;
+    int aa_signatures       = 0;
+    size_t longest_command  = 0;
+
+    static ByteVector rsa_raw(const EPassTestSigner::KeyPtr &key, const ByteVector &data)
+    {
+        std::shared_ptr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new(key.get(), nullptr),
+                                          EVP_PKEY_CTX_free);
+        ByteVector out(data.size());
+        size_t size = out.size();
+        EPassTestSigner::check(
+            EVP_PKEY_decrypt_init(ctx.get()) == 1 &&
+            EVP_PKEY_CTX_set_rsa_padding(ctx.get(), RSA_NO_PADDING) == 1 &&
+            EVP_PKEY_decrypt(ctx.get(), out.data(), &size, data.data(), data.size()) == 1);
+        return out;
+    }
+
     int pace_sessions = 0;
     int bac_sessions  = 0;
     ByteVector last_mse;
@@ -108,21 +140,34 @@ class FakeDocument : public DataTransport
         const auto ks_enc = ks_enc_;
         const auto ks_mac = ks_mac_;
         increment();
-        const auto objects =
-            TLV::parse_tlvs_der(ByteVector(command.begin() + 5, command.end() - 1), true);
+        longest_command     = (std::max)(longest_command, command.size());
+        const bool extended = command[4] == 0;
+        if (extended)
+            EXPECT_EQ(command.size(), 9u + (command[5] << 8 | command[6]));
+        const auto objects = TLV::parse_tlvs_der(
+            ByteVector(command.begin() + (extended ? 7 : 5),
+                       command.end() - (extended ? 2 : 1)),
+            true);
         const ByteVector header(command.begin(), command.begin() + 4);
-        ByteVector M = concat(ssc_, ISO24727Crypto::pad(header, cipher->getBlockSize()));
+        const ByteVector M = concat(ssc_, ISO24727Crypto::pad(header, cipher->getBlockSize()));
         ByteVector plain(command.begin(), command.begin() + 4);
         plain[0] &= 0xF3;
         ByteVector le;
+        // Nothing is decrypted before the checksum is verified.
+        const auto checksum = mac(cipher, ks_mac, std::accumulate(
+            objects.begin(), objects.end(), M, [](const ByteVector &a, const TLVPtr &b) {
+                return b->tag() == 0x8E ? a : concat(a, tlv(b->tag(), b->value()));
+            }));
+        if (TLV::get_child(objects, 0x8E)->value() != checksum)
+        {
+            secure_ = false;
+            app_    = false;
+            return hex("6988");
+        }
         for (const auto &object : objects)
         {
             if (object->tag() == 0x8E)
-            {
-                EXPECT_EQ(mac(cipher, ks_mac, M), object->value());
                 break;
-            }
-            M = concat(M, tlv(object->tag(), object->value()));
             if (object->tag() == 0x97)
                 le = object->value();
             if (object->tag() == 0x87)
@@ -131,6 +176,8 @@ class FakeDocument : public DataTransport
                 data.erase(data.begin());
                 cipher->decipher(data, data, ks_enc, iv(cipher, ks_enc));
                 data = ISO24727Crypto::unpad(data);
+                if (extended)
+                    plain = concat(plain, {0, static_cast<uint8_t>(data.size() >> 8)});
                 plain.push_back(static_cast<uint8_t>(data.size()));
                 plain = concat(plain, data);
             }
@@ -151,6 +198,19 @@ class FakeDocument : public DataTransport
         }
         body = concat(body, tlv(0x99, status));
         body = concat(body, tlv(0x8E, mac(cipher, ks_mac, concat(ssc_, body))));
+        // The new keys are used from the next command.
+        if (!ca_secret_.empty())
+        {
+            const uint8_t strength = ca_oid.back();
+            const std::string name = strength == 1 ? "3des" : "aes";
+            const size_t length    = strength == 1 ? 16 : 8 * strength;
+            open(name, EPassCrypto::derive_key(ca_secret_, 1, name, length),
+                 EPassCrypto::derive_key(ca_secret_, 2, name, length), {});
+            ca_secret_.clear();
+            ++ca_sessions;
+        }
+        // A short response is limited to 256 bytes.
+        EXPECT_TRUE(extended || body.size() <= 256);
         return concat(body, status);
     }
 
@@ -205,9 +265,12 @@ class FakeDocument : public DataTransport
 
     ByteVector process(const ByteVector &apdu)
     {
-        const ByteVector data = apdu.size() > 5
-                                    ? ByteVector(apdu.begin() + 5, apdu.begin() + 5 + apdu[4])
-                                    : ByteVector();
+        ByteVector data;
+        if (apdu.size() > 7 && apdu[4] == 0)
+            data = ByteVector(apdu.begin() + 7,
+                              apdu.begin() + 7 + (apdu[5] << 8 | apdu[6]));
+        else if (apdu.size() > 5)
+            data = ByteVector(apdu.begin() + 5, apdu.begin() + 5 + apdu[4]);
         switch (apdu[1])
         {
         case 0xA4: return select(apdu, data);
@@ -220,8 +283,20 @@ class FakeDocument : public DataTransport
                                      file_.begin() + offset + apdu[4]),
                           hex("9000"));
         }
-        case 0x22: return mse(data);
-        case 0x86: return general_authenticate(apdu[0], data);
+        case 0x22:
+            if (apdu[2] == 0x41)
+                return mse_chip_authentication(apdu[3], data);
+            return mse(data);
+        case 0x86:
+            if (ca_selected_)
+            {
+                ca_selected_ = false;
+                const auto object = TLV::parse_tlvs_der(data, true).at(0);
+                agree(TLV::parse_tlvs_der(object->value(), true).at(0)->value());
+                return hex("7C009000");
+            }
+            return general_authenticate(apdu[0], data);
+        case 0x88: return internal_authenticate(data);
         case 0x84:
             if (!bac || !app_)
                 return hex("6982");
@@ -263,6 +338,101 @@ class FakeDocument : public DataTransport
             return file_.empty() ? hex("6A82") : hex("9000");
         }
         return hex("6A82");
+    }
+
+    ByteVector mse_chip_authentication(uint8_t p2, const ByteVector &data)
+    {
+        if (!ca_key || !secure_ || (p2 == 0xA6 && (!ca_kat || ca_oid.back() != 1)))
+            return hex("6A80");
+        const auto objects = TLV::parse_tlvs_der(data, true);
+        const auto key_id  = TLV::get_child(objects, 0x84, false);
+        EXPECT_EQ(ca_key_id, key_id ? key_id->value() : ByteVector());
+        if (p2 == 0xA6)
+            agree(TLV::get_child(objects, 0x91)->value());
+        else
+        {
+            EXPECT_EQ(ca_oid, TLV::get_child(objects, 0x80)->value());
+            ca_selected_ = true;
+        }
+        return hex("9000");
+    }
+
+    void agree(ByteVector public_key)
+    {
+        if (EVP_PKEY_get_base_id(ca_key.get()) != EVP_PKEY_EC)
+            public_key.insert(public_key.begin(),
+                              EVP_PKEY_get_size(ca_key.get()) - public_key.size(), 0);
+        EPassTestSigner::KeyPtr peer(EVP_PKEY_new(), EVP_PKEY_free);
+        std::shared_ptr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new(ca_key.get(), nullptr),
+                                          EVP_PKEY_CTX_free);
+        size_t size = 0;
+        EPassTestSigner::check(
+            EVP_PKEY_copy_parameters(peer.get(), ca_key.get()) == 1 &&
+            EVP_PKEY_set1_encoded_public_key(peer.get(), public_key.data(),
+                                             public_key.size()) == 1 &&
+            EVP_PKEY_derive_init(ctx.get()) == 1 &&
+            (EVP_PKEY_get_base_id(ca_key.get()) == EVP_PKEY_EC ||
+             EVP_PKEY_CTX_set_dh_pad(ctx.get(), 1) == 1) &&
+            EVP_PKEY_derive_set_peer(ctx.get(), peer.get()) == 1 &&
+            EVP_PKEY_derive(ctx.get(), nullptr, &size) == 1);
+        ca_secret_.resize(size);
+        EPassTestSigner::check(EVP_PKEY_derive(ctx.get(), ca_secret_.data(), &size) == 1);
+    }
+
+    ByteVector internal_authenticate(const ByteVector &challenge)
+    {
+        if (!aa_key || !secure_)
+            return hex("6D00");
+        EXPECT_EQ(8, challenge.size());
+        ++aa_signatures;
+        ByteVector signature;
+        if (EVP_PKEY_get_base_id(aa_key.get()) == EVP_PKEY_RSA)
+        {
+            const size_t size = EVP_PKEY_get_size(aa_key.get());
+            ByteVector trailer = hex("BC");
+            switch (EVP_MD_get_type(aa_digest))
+            {
+            case NID_sha224: trailer = hex("38CC"); break;
+            case NID_sha256: trailer = hex("34CC"); break;
+            case NID_sha384: trailer = hex("36CC"); break;
+            case NID_sha512: trailer = hex("35CC"); break;
+            default: break;
+            }
+            ByteVector hash(EVP_MD_get_size(aa_digest));
+            const ByteVector m1(size - 1 - hash.size() - trailer.size(), 0x5A);
+            const auto message = concat(m1, challenge);
+            EVP_Digest(message.data(), message.size(), hash.data(), nullptr, aa_digest,
+                       nullptr);
+            signature = rsa_raw(aa_key, concat(concat(concat(hex("6A"), m1), hash), trailer));
+            if (aa_opposite)
+            {
+                BIGNUM *n = nullptr;
+                EVP_PKEY_get_bn_param(aa_key.get(), OSSL_PKEY_PARAM_RSA_N, &n);
+                BIGNUM *s = BN_bin2bn(signature.data(), static_cast<int>(size), nullptr);
+                BN_sub(s, n, s);
+                BN_bn2binpad(s, signature.data(), static_cast<int>(size));
+                BN_free(s);
+                BN_free(n);
+            }
+        }
+        else
+        {
+            std::shared_ptr<EVP_MD_CTX> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+            ByteVector der(EVP_PKEY_get_size(aa_key.get()));
+            size_t size = der.size();
+            EPassTestSigner::check(
+                EVP_DigestSignInit(ctx.get(), nullptr, aa_digest, nullptr, aa_key.get()) == 1 &&
+                EVP_DigestSign(ctx.get(), der.data(), &size, challenge.data(),
+                               challenge.size()) == 1);
+            const unsigned char *ptr = der.data();
+            std::shared_ptr<ECDSA_SIG> sig(
+                d2i_ECDSA_SIG(nullptr, &ptr, static_cast<long>(size)), ECDSA_SIG_free);
+            const int half = (EVP_PKEY_get_bits(aa_key.get()) + 7) / 8;
+            signature.resize(2 * half);
+            BN_bn2binpad(ECDSA_SIG_get0_r(sig.get()), signature.data(), half);
+            BN_bn2binpad(ECDSA_SIG_get0_s(sig.get()), signature.data() + half, half);
+        }
+        return concat(signature, hex("9000"));
     }
 
     ByteVector mse(const ByteVector &data)
@@ -352,6 +522,8 @@ class FakeDocument : public DataTransport
     const ByteVector rnd_ic_ = BufferHelper::fromHexString("4608F91988702212");
     bool app_    = false;
     bool secure_ = false;
+    bool ca_selected_ = false;
+    ByteVector ca_secret_;
     ByteVector file_;
     std::unique_ptr<EPassPACE> chip_;
     std::shared_ptr<openssl::SymmetricCipher> cipher_;
@@ -643,6 +815,8 @@ TEST_F(EPassDocument, identity_service)
 
 namespace
 {
+using ChipStatus = EPassPassiveAuthenticationResult::ChipStatus;
+
 class EPassPassiveAuthentication : public EPassDocument
 {
   protected:
@@ -685,8 +859,9 @@ TEST_F(EPassPassiveAuthentication, genuine_document)
         const auto result = service->verifyDocument({signer.csca_der()});
         EXPECT_TRUE(result.is_authentic());
         EXPECT_TRUE(result.errors_.empty());
-        EXPECT_EQ(pace ? (ByteVector{1, 2, 14}) : (ByteVector{1, 2}),
-                  result.authentic_data_groups_);
+        EXPECT_EQ((ByteVector{1, 2, 14}), result.authentic_data_groups_);
+        EXPECT_FALSE(result.is_chip_genuine());
+        EXPECT_EQ(ChipStatus::NOT_VERIFIED, result.chip_status_);
         EXPECT_EQ("UT", result.signer_country_);
     }
     EXPECT_FALSE(service->isExpired());
@@ -754,4 +929,283 @@ TEST_F(EPassPassiveAuthentication, altered_pace_parameters)
     result = service->verifyDocument({signer.csca_der()});
     EXPECT_FALSE(result.card_access_valid_);
     EXPECT_FALSE(result.is_authentic());
+}
+
+namespace
+{
+using PKeyPtr = EPassTestSigner::KeyPtr;
+
+PKeyPtr generate(int type, int parameter, const char *group = nullptr)
+{
+    std::shared_ptr<EVP_PKEY_CTX> ctx(EVP_PKEY_CTX_new_id(type, nullptr), EVP_PKEY_CTX_free);
+    EVP_PKEY *key = nullptr;
+    EPassTestSigner::check(ctx && EVP_PKEY_keygen_init(ctx.get()) == 1);
+    if (type == EVP_PKEY_RSA)
+        EPassTestSigner::check(EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.get(), parameter) == 1);
+    else if (type == EVP_PKEY_EC)
+        EPassTestSigner::check(
+            EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx.get(), parameter) == 1);
+    else
+        EPassTestSigner::check(EVP_PKEY_CTX_set_group_name(ctx.get(), group) == 1);
+    EPassTestSigner::check(EVP_PKEY_keygen(ctx.get(), &key) == 1);
+    return PKeyPtr(key, EVP_PKEY_free);
+}
+
+ByteVector public_key(const PKeyPtr &key)
+{
+    return EPassTestSigner::der(key.get(), i2d_PUBKEY);
+}
+
+const std::string CA_OID = "04007F0007020203";
+const std::string PK_OID = "04007F0007020201";
+
+class EPassChipVerification : public EPassPassiveAuthentication
+{
+  protected:
+    /**
+     * Give to the document a key for the Chip Authentication: 1 for DH, 2 for ECDH.
+     */
+    void setChipKey(const PKeyPtr &key, uint8_t type, uint8_t cipher,
+                    const ByteVector &key_id = {}, ByteVector spki = {})
+    {
+        document->ca_key    = key;
+        document->ca_oid    = concat(hex(CA_OID), {type, cipher});
+        document->ca_key_id = key_id;
+        if (spki.empty())
+            spki = public_key(key);
+        const auto id   = key_id.empty() ? ByteVector() : tlv(0x02, key_id);
+        const auto info = concat(tlv(0x06, document->ca_oid), concat(hex("020101"), id));
+        const auto pk   = concat(tlv(0x06, concat(hex(PK_OID), {type})), concat(spki, id));
+        const auto pace = pace_info("0202", 13);
+        document->files[14] =
+            tlv(0x6E, tlv(0x31, concat(pace, concat(tlv(0x30, info), tlv(0x30, pk)))));
+        sign();
+    }
+
+    void setSignatureKey(const PKeyPtr &key)
+    {
+        document->aa_key    = key;
+        document->files[15] = tlv(0x6F, public_key(key));
+        sign();
+    }
+
+    void sign() { document->sod = signer.sod(document->files); }
+
+    EPassPassiveAuthenticationResult verify()
+    {
+        const auto result = service->verifyDocument({signer.csca_der()});
+        for (const auto &error : result.errors_)
+            std::cout << error << std::endl;
+        return result;
+    }
+};
+}
+
+TEST_F(EPassChipVerification, chip_authentication)
+{
+    const auto p256 = EPassTestSigner::generate_key(); // Explicit parameters.
+    const auto p521 = generate(EVP_PKEY_EC, NID_secp521r1);
+    int sessions    = 0;
+    for (const bool pace : {true, false})
+    {
+        document->pace = pace;
+        for (const auto &key : {p256, p521})
+        {
+            for (uint8_t cipher = 1; cipher <= 4; ++cipher)
+            {
+                SCOPED_TRACE(+cipher);
+                setChipKey(key, 2, cipher, cipher == 2 ? hex("0D") : ByteVector());
+                const auto result = verify();
+                EXPECT_TRUE(result.is_chip_genuine());
+                EXPECT_TRUE(result.errors_.empty());
+                EXPECT_EQ(++sessions, document->ca_sessions);
+                // The document is still readable, with the new session.
+                expectReadable();
+            }
+        }
+    }
+    EXPECT_LE(document->longest_command, 261);
+}
+
+TEST_F(EPassChipVerification, chip_authentication_without_key_agreement_template)
+{
+    document->ca_kat = false;
+    setChipKey(EPassTestSigner::generate_key(), 2, 1);
+    EXPECT_TRUE(verify().is_chip_genuine());
+}
+
+TEST_F(EPassChipVerification, chip_authentication_with_standardized_parameters)
+{
+    const auto key  = generate(EVP_PKEY_EC, NID_X9_62_prime256v1);
+    const auto spki = TLV::parse_tlvs_der(
+        TLV::parse_tlvs_der(public_key(key), true).at(0)->value(), true);
+    const auto algorithm = tlv(0x30, hex("060704007F0007010202010C"));
+    setChipKey(key, 2, 2, {}, tlv(0x30, concat(algorithm, spki.at(1)->compute_der())));
+    EXPECT_TRUE(verify().is_chip_genuine());
+}
+
+TEST_F(EPassChipVerification, chip_authentication_with_dh)
+{
+    // X9.42 and PKCS#3 encodings. The keys of 2048 bits need the extended length.
+    const auto dh1024 = generate(EVP_PKEY_DHX, 0, "dh_1024_160");
+    const auto x942   = generate(EVP_PKEY_DHX, 0, "dh_2048_224");
+    const auto pkcs3  = generate(EVP_PKEY_DH, 0, "modp_2048");
+    for (const auto &key : {dh1024, x942, pkcs3})
+    {
+        for (const uint8_t cipher : {1, 4})
+        {
+            setChipKey(key, 1, cipher);
+            document->longest_command = 0;
+            EXPECT_TRUE(verify().is_chip_genuine());
+            EXPECT_EQ(key != dh1024, document->longest_command > 261);
+        }
+    }
+}
+
+TEST_F(EPassChipVerification, chip_authentication_detects_copies)
+{
+    // The copy has the signed files, but not the private key.
+    for (uint8_t cipher = 1; cipher <= 4; ++cipher)
+    {
+        setChipKey(EPassTestSigner::generate_key(), 2, cipher);
+        document->ca_key  = EPassTestSigner::generate_key();
+        const auto result = verify();
+        EXPECT_TRUE(result.is_authentic());
+        EXPECT_FALSE(result.is_chip_genuine());
+        EXPECT_EQ(ChipStatus::FAILED, result.chip_status_);
+    }
+    // Or it refuses the command.
+    document->ca_key.reset();
+    EXPECT_EQ(ChipStatus::FAILED, verify().chip_status_);
+}
+
+TEST_F(EPassChipVerification, hidden_files_are_detected)
+{
+    setChipKey(EPassTestSigner::generate_key(), 2, 2);
+    setSignatureKey(generate(EVP_PKEY_EC, NID_brainpoolP256r1));
+    document->pace = false;
+    for (const unsigned char number : {14, 15})
+    {
+        const auto file = document->files[number];
+        document->files.erase(number);
+        const auto result = verify();
+        EXPECT_FALSE(result.is_chip_genuine());
+        EXPECT_EQ(ChipStatus::FAILED, result.chip_status_);
+        EXPECT_FALSE(result.errors_.empty());
+        document->files[number] = file;
+    }
+    // Replaced by a key that the copy knows.
+    document->ca_key.reset();
+    document->aa_key    = generate(EVP_PKEY_EC, NID_brainpoolP256r1);
+    document->files[15] = tlv(0x6F, public_key(document->aa_key));
+    const auto result   = verify();
+    EXPECT_FALSE(result.is_authentic());
+    EXPECT_EQ(ChipStatus::FAILED, result.chip_status_);
+}
+
+TEST_F(EPassChipVerification, chip_of_untrusted_document)
+{
+    setChipKey(EPassTestSigner::generate_key(), 2, 2);
+    document->sod     = EPassTestSigner().sod(document->files);
+    const auto result = verify();
+    EXPECT_EQ(ChipStatus::GENUINE, result.chip_status_);
+    EXPECT_FALSE(result.is_chip_genuine());
+}
+
+TEST_F(EPassChipVerification, active_authentication_with_ecdsa)
+{
+    for (const auto curve : {NID_brainpoolP256r1, NID_secp521r1})
+    {
+        setSignatureKey(generate(EVP_PKEY_EC, curve));
+        for (const auto digest : {EVP_sha224(), EVP_sha256(), EVP_sha384(), EVP_sha512()})
+        {
+            document->aa_digest = digest;
+            EXPECT_TRUE(verify().is_chip_genuine());
+        }
+        document->aa_digest = EVP_sha1(); // Forbidden.
+        EXPECT_FALSE(verify().is_chip_genuine());
+    }
+    document->aa_digest = EVP_sha256();
+    document->aa_key    = generate(EVP_PKEY_EC, NID_secp521r1);
+    EXPECT_EQ(ChipStatus::FAILED, verify().chip_status_);
+}
+
+TEST_F(EPassChipVerification, active_authentication_with_rsa)
+{
+    // 3DES and AES sessions do not have the same limit for the short commands.
+    for (const int bits : {1024, 1792, 1848, 1856, 2048, 3072})
+    {
+        SCOPED_TRACE(bits);
+        setSignatureKey(generate(EVP_PKEY_RSA, bits));
+        for (const bool pace : {true, false})
+        {
+            document->pace        = pace;
+            document->aa_opposite = !document->aa_opposite;
+            for (const auto digest : {EVP_sha1(), EVP_sha224(), EVP_sha256(), EVP_sha512()})
+            {
+                document->aa_digest = digest;
+                EXPECT_TRUE(verify().is_chip_genuine());
+            }
+        }
+    }
+    document->aa_key = generate(EVP_PKEY_RSA, 3072);
+    EXPECT_EQ(ChipStatus::FAILED, verify().chip_status_);
+}
+
+TEST_F(EPassChipVerification, active_authentication_after_failed_chip_authentication)
+{
+    setSignatureKey(generate(EVP_PKEY_EC, NID_brainpoolP256r1));
+    setChipKey(EPassTestSigner::generate_key(), 2, 2);
+    EXPECT_TRUE(verify().is_chip_genuine());
+    EXPECT_EQ(0, document->aa_signatures);
+
+    document->ca_key = EPassTestSigner::generate_key();
+    EXPECT_TRUE(verify().is_chip_genuine());
+    EXPECT_EQ(1, document->aa_signatures);
+    expectReadable();
+}
+
+// ICAO Doc 9303-11, appendix F. The private key is not published, hence the message
+// representative of the example is signed with another key.
+TEST(test_epass_active_authentication, icao_example)
+{
+    const auto challenge = hex("F173589974BF40C6");
+    const auto message   = hex("6A9D2784A67F8E7C659973EA1AEA25D9"
+                             "5B6C8F91E5002F369F0FBDCE8A3CEC19"
+                             "91B543F1696546C5524CF23A5303CD6C"
+                             "98599F40B79F377B5F3A1406B3B4D8F9"
+                             "6784D23AA88DB7E1032A405E69325FA9"
+                             "1A6E86F5C71AEA978264C4A207446DAD"
+                             "4E7292E2DCDA3024B47DA8C063AA1E6D"
+                             "22FBD976AB0FE73D94D2D9C6D88127BC");
+    const auto key       = generate(EVP_PKEY_RSA, 1024);
+    const auto authentication =
+        EPassActiveAuthentication::create(tlv(0x6F, public_key(key)));
+    ASSERT_TRUE(authentication != nullptr);
+    EXPECT_EQ(128, authentication->get_signature_size());
+
+    const auto signature = FakeDocument::rsa_raw(key, message);
+    EXPECT_TRUE(authentication->verify(challenge, signature));
+    EXPECT_FALSE(authentication->verify(hex("F173589974BF40C7"), signature));
+    EXPECT_FALSE(authentication->verify(challenge, {}));
+    EXPECT_FALSE(authentication->verify(challenge, ByteVector(128, 0)));
+
+    // Another header, hash or trailer.
+    for (const size_t index : {0, 1, 110, 127})
+    {
+        auto altered = message;
+        altered[index] ^= 0x10;
+        EXPECT_FALSE(
+            authentication->verify(challenge, FakeDocument::rsa_raw(key, altered)));
+    }
+}
+
+TEST(test_epass_active_authentication, unsupported_or_invalid_keys)
+{
+    EXPECT_THROW(EPassActiveAuthentication::create(hex("6F023000")), LibLogicalAccessException);
+    EXPECT_THROW(EPassActiveAuthentication::create({}), LibLogicalAccessException);
+    EXPECT_THROW(EPassChipAuthentication::create(hex("6F023100")), LibLogicalAccessException);
+    EXPECT_TRUE(EPassChipAuthentication::create(hex("6E023100")) == nullptr);
+    const auto dh = generate(EVP_PKEY_DHX, 0, "dh_1024_160");
+    EXPECT_TRUE(EPassActiveAuthentication::create(tlv(0x6F, public_key(dh))) == nullptr);
 }

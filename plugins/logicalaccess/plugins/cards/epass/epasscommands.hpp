@@ -1,5 +1,6 @@
 #pragma once
 
+#include <logicalaccess/plugins/cards/epass/epasschipauthentication.hpp>
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
 #include <logicalaccess/plugins/cards/epass/epasspace.hpp>
 #include <logicalaccess/plugins/cards/epass/utils.hpp>
@@ -91,6 +92,20 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
      */
     ByteVector readSOD() const;
 
+    /**
+     * Perform the Chip Authentication, and continue with the new session keys.
+     *
+     * An exception is thrown if the chip does not prove that it knows its private key.
+     */
+    void authenticateChip(const EPassChipAuthentication &authentication);
+
+    /**
+     * Get the signature of a challenge, for the Active Authentication.
+     * @param challenge 8 random bytes.
+     * @param signature_size The length of the expected signature.
+     */
+    ByteVector signChallenge(const ByteVector &challenge, size_t signature_size) const;
+
 	virtual std::shared_ptr<ISO7816Commands> getISO7816Commands() const = 0;
 
   private:
@@ -120,6 +135,13 @@ class LLA_CARDS_EPASS_API EPassCommands : public Commands
      */
     void authenticatePACE(const std::vector<EPassPACEInfo> &infos, const std::string &mrz,
                           const std::string &can);
+
+    /**
+     * Send a command through secure messaging, with extended length only if it is needed.
+     * @param response_size The length of the expected data, or 0 if there is none.
+     */
+    ByteVector sendSecured(unsigned char ins, unsigned char p1, unsigned char p2,
+                           const ByteVector &data, size_t response_size) const;
 
     /**
      * Send a GENERAL AUTHENTICATE command, and extract the expected data object.

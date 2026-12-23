@@ -56,6 +56,12 @@ class LLA_CARDS_EPASS_API EPassPACE
     static bool is_supported(const EPassPACEInfo &info);
 
     /**
+     * Get the OpenSSL identifier of a standardized elliptic curve (ICAO Doc 9303-11,
+     * table 12), or 0 (NID_undef) if the identifier is not the one of a curve.
+     */
+    static int get_curve_nid(int parameter_id);
+
+    /**
      * Get the strongest supported entry, or nullptr if there is none.
      */
     static std::shared_ptr<EPassPACEInfo>
