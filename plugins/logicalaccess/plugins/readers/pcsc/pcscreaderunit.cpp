@@ -191,17 +191,6 @@ std::shared_ptr<Commands> createTopazCommands(PCSCReaderUnitType readerType)
 }
 
 /**
- * \brief DESFire family commands (DESFire, EV1, EV2, EV3, DUOX), using the reader's SAM if any.
- */
-template <typename DESFireCommandsType>
-std::shared_ptr<Commands> createDESFireCommands(const std::shared_ptr<SAMChip> &samChip)
-{
-    auto commands = std::make_shared<DESFireCommandsType>();
-    commands->setSAMChip(samChip);
-    return commands;
-}
-
-/**
  * \brief SAM AV1 / AV2 / AV3 commands, with a new SAM DESFire crypto context.
  */
 template <typename SAMCommandsType>
@@ -357,10 +346,11 @@ void PCSCReaderUnit::setName(const std::string &name)
 
     if (this->getPCSCType() == PCSC_RUT_DEFAULT)
     {
+        // Once the proxy is set, getConfiguration() returns its own.
+        const auto contexts = getConfiguration()->getKeyStorageContexts();
         d_proxyReaderUnit = createPCSCReaderUnit(d_name);
         d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), getPCSCConfiguration());
-        d_proxyReaderUnit->d_sam_chip       = d_sam_chip;
-        d_proxyReaderUnit->d_sam_readerunit = d_sam_readerunit;
+        d_proxyReaderUnit->getConfiguration()->setKeyStorageContexts(contexts);
     }
 }
 
@@ -842,27 +832,27 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     }
     else if (type == CHIP_DUOX)
     {
-        commands      = createDESFireCommands<DUOXISO7816Commands>(getSAMChip());
+        commands      = std::make_shared<DUOXISO7816Commands>();
         resultChecker = std::make_shared<DUOXISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV2)
     {
-        commands      = createDESFireCommands<DESFireEV2ISO7816Commands>(getSAMChip());
+        commands      = std::make_shared<DESFireEV2ISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV3)
     {
-        commands      = createDESFireCommands<DESFireEV3ISO7816Commands>(getSAMChip());
+        commands      = std::make_shared<DESFireEV3ISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE_EV1)
     {
-        commands      = createDESFireCommands<DESFireEV1ISO7816Commands>(getSAMChip());
+        commands      = std::make_shared<DESFireEV1ISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_DESFIRE)
     {
-        commands      = createDESFireCommands<DESFireISO7816Commands>(getSAMChip());
+        commands      = std::make_shared<DESFireISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
     else if (type == CHIP_ISO15693 || type == CHIP_TAGIT)
@@ -947,9 +937,11 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
 
     if (type == CHIP_DESFIRE || type == CHIP_DESFIRE_EV1)
     {
-        const auto samChip = std::dynamic_pointer_cast<DESFireISO7816Commands>(commands)->getSAMChip();
-        if (samChip)
-            setNewSAMDESFireCrypto(samChip);
+        for (const auto &sam : getSAMContexts())
+        {
+            if (sam->getSAMChip())
+                setNewSAMDESFireCrypto(sam->getSAMChip());
+        }
     }
 
     LOG(LogLevel::INFOS)
@@ -1046,6 +1038,10 @@ void PCSCReaderUnit::makeProxy(
     {
         d_readerUnitConfig = readerUnitConfig;
     }
+    else
+    {
+        d_readerUnitConfig->setKeyStorageContexts(readerUnitConfig->getKeyStorageContexts());
+    }
 
     atr_           = readerUnit->getATR();
     d_insertedChip = readerUnit->getSingleChip();
@@ -1068,6 +1064,13 @@ void PCSCReaderUnit::setConfiguration(std::shared_ptr<ReaderUnitConfiguration> c
     LLA_FORWARD_TO_PROXY(setConfiguration(config));
 
     d_readerUnitConfig = config;
+}
+
+void PCSCReaderUnit::setOwnSAMContext(std::shared_ptr<SAMKeyStorageContext> context)
+{
+    LLA_FORWARD_TO_PROXY(setOwnSAMContext(context));
+
+    ISO7816ReaderUnit::setOwnSAMContext(context);
 }
 
 void PCSCReaderUnit::changeReaderKey(std::shared_ptr<ReaderMemoryKeyStorage> keystorage, const ByteVector &key)
@@ -1164,42 +1167,6 @@ PCSCShareMode PCSCReaderUnit::getShareMode() const
     if (connection_)
         return connection_->share_mode_;
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "No active connection.");
-}
-
-std::shared_ptr<SAMChip> PCSCReaderUnit::getSAMChip()
-{
-    LLA_FORWARD_TO_PROXY(getSAMChip());
-
-    return ISO7816ReaderUnit::getSAMChip();
-}
-
-void PCSCReaderUnit::setSAMChip(std::shared_ptr<SAMChip> t)
-{
-    // Set on both units: this one gives it to a proxy created later (waitInsertion_create_proxy).
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->setSAMChip(t);
-    }
-
-    ISO7816ReaderUnit::setSAMChip(t);
-}
-
-std::shared_ptr<ISO7816ReaderUnit> PCSCReaderUnit::getSAMReaderUnit()
-{
-    LLA_FORWARD_TO_PROXY(getSAMReaderUnit());
-
-    return ISO7816ReaderUnit::getSAMReaderUnit();
-}
-
-void PCSCReaderUnit::setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t)
-{
-    // Set on both units: this one gives it to a proxy created later (waitInsertion_create_proxy).
-    if (d_proxyReaderUnit)
-    {
-        d_proxyReaderUnit->setSAMReaderUnit(t);
-    }
-
-    ISO7816ReaderUnit::setSAMReaderUnit(t);
 }
 
 void PCSCReaderUnit::setup_pcsc_connection(PCSCShareMode share_mode)
@@ -1406,8 +1373,6 @@ void PCSCReaderUnit::waitInsertion_create_proxy(const std::string &reader_name)
         else
         {
             d_proxyReaderUnit->makeProxy(std::dynamic_pointer_cast<PCSCReaderUnit>(shared_from_this()), pcscRUC);
-            d_proxyReaderUnit->d_sam_chip       = d_sam_chip;
-            d_proxyReaderUnit->d_sam_readerunit = d_sam_readerunit;
         }
     }
     else

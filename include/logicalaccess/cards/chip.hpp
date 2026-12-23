@@ -16,6 +16,8 @@
 
 namespace logicalaccess
 {
+class KeyStorageContextProvider;
+
 #define CHIP_UNKNOWN "UNKNOWN"
 #define CHIP_GENERICTAG "GenericTag"
 
@@ -173,6 +175,25 @@ class LLA_CORE_API Chip : public IChip, public std::enable_shared_from_this<Chip
         return d_receptionLevel < chip.getReceptionLevel();
     }
 
+    /**
+     * \brief Get what finds the key storage contexts for the keys used with this chip.
+     * \return The provider. It can be null.
+     */
+    std::shared_ptr<KeyStorageContextProvider> getKeyStorageContextProvider() const
+    {
+        return d_keyStorageContextProvider;
+    }
+
+    /**
+     * \brief Set what finds the key storage contexts for the keys used with this chip.
+     *
+     * The reader unit sets the contexts of its configuration when it creates the chip.
+     */
+    void setKeyStorageContextProvider(std::shared_ptr<KeyStorageContextProvider> provider)
+    {
+        d_keyStorageContextProvider = provider;
+    }
+
   protected:
     /**
      * \brief The card type of the profile.
@@ -193,6 +214,8 @@ class LLA_CORE_API Chip : public IChip, public std::enable_shared_from_this<Chip
      * \brief Commands object.
      */
     std::shared_ptr<Commands> d_commands;
+
+    std::shared_ptr<KeyStorageContextProvider> d_keyStorageContextProvider;
 
     /**
      * \brief The chip reception level.

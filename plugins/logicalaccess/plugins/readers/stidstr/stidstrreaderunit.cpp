@@ -138,17 +138,6 @@ bool STidSTRReaderUnit::waitInsertion(unsigned int maxwait)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
             }
-            else
-            {
-                if ((chip->getCardType() == CHIP_DESFIRE_EV1 ||
-                     chip->getCardType() == CHIP_DESFIRE) &&
-                    getSTidSTRConfiguration()->getPN532Direct())
-                {
-                    std::dynamic_pointer_cast<DESFireISO7816Commands>(
-                        d_insertedChip->getCommands())
-                        ->setSAMChip(getSAMChip());
-                }
-            }
         } while (!inserted && std::chrono::steady_clock::now() < clock_timeout);
     }
     catch (...)

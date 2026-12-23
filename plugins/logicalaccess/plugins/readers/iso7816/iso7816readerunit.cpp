@@ -17,17 +17,42 @@
 
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samiso7816resultchecker.hpp>
 #include <boost/filesystem.hpp>
 
+#include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 
 namespace logicalaccess
 {
+namespace
+{
+std::shared_ptr<SAMKeyStorageContext> findUnnamedSAMContext(const ReaderUnit &reader)
+{
+    const auto configuration = reader.getConfiguration();
+    return std::dynamic_pointer_cast<SAMKeyStorageContext>(
+        configuration ? configuration->getKeyStorageContexts()->getKeyStorageContext(KST_SAM, "")
+                      : nullptr);
+}
+
+std::shared_ptr<SAMKeyStorageContext> getOrAddUnnamedSAMContext(const ReaderUnit &reader)
+{
+    auto context = findUnnamedSAMContext(reader);
+    if (!context)
+    {
+        const auto configuration = reader.getConfiguration();
+        EXCEPTION_ASSERT_WITH_LOG(configuration, LibLogicalAccessException,
+                                  "A SAM requires a reader unit configuration.");
+        context = std::make_shared<SAMKeyStorageContext>();
+        context->setSAMType("SAM_NONE");
+        configuration->getKeyStorageContexts()->add(context);
+    }
+    return context;
+}
+}
+
 ISO7816ReaderUnit::ISO7816ReaderUnit(std::string rpt)
     : ReaderUnit(rpt)
 {
@@ -79,199 +104,60 @@ bool ISO7816ReaderUnit::reconnect(int /*action*/)
     return true;
 }
 
-void ISO7816ReaderUnit::connectToSAM()
-{
-    if (getISO7816Configuration()->getSAMType() != "SAM_NONE" &&
-        getISO7816Configuration()->getSAMReaderName() == "" &&
-        getISO7816Configuration()->getCheckSAMReaderIsAvailable())
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                 "SAM type specified without specifying SAM Reader Name");
-
-    if (getISO7816Configuration()->getSAMType() != "SAM_NONE")
-    {
-        if (getISO7816Configuration()->getCheckSAMReaderIsAvailable())
-        {
-            if (getReaderProvider()->getReaderList().size() < 2)
-                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                         "Not Enough reader on the system to use SAM");
-
-            int i = 0;
-            for (; i < static_cast<int>(getReaderProvider()->getReaderList().size()); ++i)
-            {
-                if (getReaderProvider()->getReaderList()[i]->getName() ==
-                    getISO7816Configuration()->getSAMReaderName())
-                    break;
-            }
-
-            if (i == (int)(getReaderProvider()->getReaderList().size()))
-                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                         "The SAM Reader specified has not been find.");
-        }
-
-        std::shared_ptr<ISO7816ReaderUnit> ret;
-        if (d_sam_readerunit &&
-            (!getISO7816Configuration()->getCheckSAMReaderIsAvailable() ||
-             d_sam_readerunit->getName() ==
-                 getISO7816Configuration()->getSAMReaderName()))
-        {
-            ret = d_sam_readerunit;
-        }
-        else
-        {
-            ret = getISO7816ReaderProvider()->createReaderUnit(
-                getISO7816Configuration()->getSAMReaderName());
-        }
-
-        if (getISO7816Configuration()->getAutoConnectToSAMReader())
-        {
-            ret->connectToReader();
-
-            if (d_sam_client_context != "")
-            {
-                ret->setContext(d_sam_client_context);
-            }
-        }
-
-        if (!ret->waitInsertion(1))
-            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                     "No SAM detected on the reader");
-
-        ret->connect();
-        LOG(LogLevel::INFOS) << "Checking SAM backward...";
-
-        std::string SAMType = getISO7816Configuration()->getSAMType();
-        if (SAMType != "SAM_AUTO" && SAMType != ret->getSingleChip()->getCardType())
-            THROW_EXCEPTION_WITH_LOG(
-                LibLogicalAccessException,
-                "SAM on the reader is not the same type as selected.");
-
-        LOG(LogLevel::INFOS) << "SAM backward ended.";
-
-        setSAMChip(std::dynamic_pointer_cast<SAMChip>(ret->getSingleChip()));
-        setSAMReaderUnit(ret);
-
-        // If chip is se processor, we did enough. bail out not
-        if (getISO7816Configuration()->getSAMType() == "SEProcessor")
-        {
-            // HID SE SAM. There is not more world to perform, the device
-            // is ready-enough for us to use.
-
-            // Maybe set_detected_card_info, not sure ? Maybe in future.
-            return;
-        }
-
-        LOG(LogLevel::INFOS) << "Starting SAM Security check...";
-
-        try
-        {
-            unlockSAM(getSAMChip());
-        }
-        catch (std::exception &)
-        {
-            setSAMChip(std::shared_ptr<SAMChip>());
-            setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit>());
-            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                     "The SAM Detected is not the SAM waited.");
-        }
-
-        // Set SAM unlock key to the SAM Reader in case of reconnect
-        ret->getISO7816Configuration()->setSAMUnlockKey(
-            getISO7816Configuration()->getSAMUnLockKey(),
-            getISO7816Configuration()->getSAMUnLockkeyNo());
-    }
-}
-
 void ISO7816ReaderUnit::unlockSAM(std::shared_ptr<Chip> samchip)
 {
-    if (!getISO7816Configuration()->getSAMUnLockKey())
-                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                         "The Unlock SAM key is empty.");
+    auto context = d_own_sam_context.lock();
+    if (!context)
+        context = findUnnamedSAMContext(*this);
+    EXCEPTION_ASSERT_WITH_LOG(context, LibLogicalAccessException, "No settings to unlock the SAM.");
+    context->unlock(samchip);
+}
 
-    if (samchip)
+void ISO7816ReaderUnit::setOwnSAMContext(std::shared_ptr<SAMKeyStorageContext> context)
+{
+    d_own_sam_context = context;
+}
+
+std::vector<std::shared_ptr<SAMKeyStorageContext>> ISO7816ReaderUnit::getSAMContexts() const
+{
+    std::vector<std::shared_ptr<SAMKeyStorageContext>> sams;
+    const auto configuration = getConfiguration();
+    if (!configuration)
+        return sams;
+    for (const auto &context : configuration->getKeyStorageContexts()->getContexts())
     {
-        if (samchip->getCardType() == "SAM_AV1")
-        {
-            auto av1cmd = std::dynamic_pointer_cast<SAMAV1ISO7816Commands>(samchip->getCommands());
-            if (!av1cmd)
-            {
-                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "No SAM AV1 commands.");
-            }
-            av1cmd->authenticateHost(getISO7816Configuration()->getSAMUnLockKey(),
-                                    getISO7816Configuration()->getSAMUnLockkeyNo());
-        }
-        else if (samchip->getCardType() == "SAM_AV2" || samchip->getCardType() == "SAM_AV3")
-        {
-            auto av2cmd = std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(samchip->getCommands());
-            if (!av2cmd)
-            {
-                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "No SAM AV2 commands.");
-            }
-            
-            if (getISO7816Configuration()->getUseSAMAuthenticateHost())
-            {
-                av2cmd->authenticateHost(getISO7816Configuration()->getSAMUnLockKey(), getISO7816Configuration()->getSAMUnLockkeyNo());
-            }
-            else
-            {
-                try
-                {
-                    av2cmd->lockUnlock(getISO7816Configuration()->getSAMUnLockKey(), Unlock,
-                                    getISO7816Configuration()->getSAMUnLockkeyNo(), 0,
-                                    0);
-                }
-                catch (CardException &ex)
-                {
-                    if (ex.error_code() != CardException::WRONG_P1_P2)
-                        std::rethrow_exception(std::current_exception());
-
-                    // try to lock the SAM in case it was already unlocked
-                    av2cmd->lockUnlock(getISO7816Configuration()->getSAMUnLockKey(),
-                                    LockWithoutSpecifyingKey,
-                                    getISO7816Configuration()->getSAMUnLockkeyNo(), 0,
-                                    0);
-
-                    av2cmd->lockUnlock(getISO7816Configuration()->getSAMUnLockKey(), Unlock,
-                                    getISO7816Configuration()->getSAMUnLockkeyNo(), 0,
-                                    0);
-                }
-            }
-        }
+        const auto sam = std::dynamic_pointer_cast<SAMKeyStorageContext>(context);
+        if (sam)
+            sams.push_back(sam);
     }
-    else
+    return sams;
+}
+
+void ISO7816ReaderUnit::openKeyStorageContexts()
+{
+    for (const auto &sam : getSAMContexts())
     {
-        LOG(LogLevel::WARNINGS) << "No SAM chip, cannot Unlock.";
+        if (!sam->getReaderProvider())
+            sam->setReaderProvider(getISO7816ReaderProvider());
     }
+    ReaderUnit::openKeyStorageContexts();
 }
 
 bool ISO7816ReaderUnit::connectToReader()
 {
-    connectToSAM();
+    openKeyStorageContexts();
     return true;
-}
-
-void ISO7816ReaderUnit::disconnectFromSAM()
-{
-    if (getISO7816Configuration()->getSAMType() != "SAM_NONE" && d_sam_readerunit)
-    {
-        d_sam_readerunit->disconnect();
-        if (getISO7816Configuration()->getAutoConnectToSAMReader())
-        {
-            d_sam_client_context = d_sam_readerunit->getContext();
-            d_sam_readerunit->disconnectFromReader();
-        }
-        setSAMChip(std::shared_ptr<SAMChip>());
-    }
 }
 
 void ISO7816ReaderUnit::disconnectFromReader()
 {
-    disconnectFromSAM();
+    closeKeyStorageContexts();
 }
 
 void ISO7816ReaderUnit::reloadReaderConfiguration()
 {
     LOG(LogLevel::INFOS) << "Starting reader configuration reloading...";
-    // Run only SAM specific disconnect/connection
+    // Run only the disconnection/connection of the key storage contexts, such as the SAM
     ISO7816ReaderUnit::disconnectFromReader();
     ISO7816ReaderUnit::connectToReader();
     LOG(LogLevel::INFOS) << "Reader configuration completed.";
@@ -279,22 +165,26 @@ void ISO7816ReaderUnit::reloadReaderConfiguration()
 
 std::shared_ptr<SAMChip> ISO7816ReaderUnit::getSAMChip()
 {
-    return d_sam_chip;
+    const auto context = findUnnamedSAMContext(*this);
+    return context ? context->getSAMChip() : nullptr;
 }
 
 void ISO7816ReaderUnit::setSAMChip(std::shared_ptr<SAMChip> t)
 {
-    d_sam_chip = t;
+    if (t || findUnnamedSAMContext(*this))
+        getOrAddUnnamedSAMContext(*this)->setSAMChip(t);
 }
 
 std::shared_ptr<ISO7816ReaderUnit> ISO7816ReaderUnit::getSAMReaderUnit()
 {
-    return d_sam_readerunit;
+    const auto context = findUnnamedSAMContext(*this);
+    return context ? context->getSAMReaderUnit() : nullptr;
 }
 
 void ISO7816ReaderUnit::setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t)
 {
-    d_sam_readerunit = t;
+    if (t || findUnnamedSAMContext(*this))
+        getOrAddUnnamedSAMContext(*this)->setSAMReaderUnit(t);
 }
 
 void ISO7816ReaderUnit::setContext(const std::string &context)

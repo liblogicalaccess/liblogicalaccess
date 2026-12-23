@@ -25,6 +25,7 @@ class LLA_CARDS_SAMAV_API SAMAV2KeyStorage : public SAMKeyStorage
                      unsigned char keyVersion);
 
     bool supportsAES() const override { return true; }
+    bool needsContext() const override { return false; }
     ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
                           std::shared_ptr<Key> key) override;
     ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,

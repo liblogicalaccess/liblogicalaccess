@@ -59,6 +59,7 @@ add_gtest_test(test_desfirecrypto.cpp)
 add_gtest_test(test_desfireauthentication.cpp)
 add_gtest_test(test_samauthentication.cpp)
 add_gtest_test(test_duoxauthentication.cpp)
+add_gtest_test(test_keystoragecontext.cpp)
 add_gtest_test(test_transactionmaccrypto.cpp)
 add_gtest_test(test_transactionmacinput.cpp)
 add_gtest_test(test_transactionmanagement.cpp)
@@ -148,3 +149,37 @@ if(WIN32)
     add_dependencies(test_transactionmanagement unittest_runtime)
     add_dependencies(test_nfctag2capabilitycontainer unittest_runtime)
 endif()
+
+if (LLA_BUILD_PKCS)
+    # PKCS#11 library stubs, loaded at runtime by the PKCS plugin. Declared after the staging
+    # above on purpose: they are not runtime dependencies of the other tests.
+    foreach (library fakepkcs11 fakepkcs11_other)
+        add_library(${library} SHARED fakepkcs11.cpp)
+        set_target_properties(${library} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+        target_include_directories(${library} PRIVATE
+            $<TARGET_PROPERTY:cppkcs11::cppkcs11,INTERFACE_INCLUDE_DIRECTORIES>)
+    endforeach ()
+    target_compile_definitions(fakepkcs11 PRIVATE FAKE_PKCS11_MASK=0x00)
+    target_compile_definitions(fakepkcs11_other PRIVATE FAKE_PKCS11_MASK=0xFF)
+
+    add_gtest_test(test_pkcskeystorage.cpp)
+    # Linked too, so that the tests can look at the state of the library.
+    target_link_libraries(test_pkcskeystorage PUBLIC fakepkcs11)
+    target_compile_definitions(test_pkcskeystorage PRIVATE
+        LLA_FAKE_PKCS11_LIBRARY="$<TARGET_FILE:fakepkcs11>"
+        LLA_OTHER_FAKE_PKCS11_LIBRARY="$<TARGET_FILE:fakepkcs11_other>"
+        LLA_PKCS_PLUGIN_DIR="$<TARGET_FILE_DIR:pkcscryptounified>")
+    add_dependencies(test_pkcskeystorage fakepkcs11_other pkcscryptounified)
+    if (WIN32)
+        add_dependencies(test_pkcskeystorage unittest_runtime)
+    endif ()
+endif ()
+
+if (LLA_BUILD_TPM)
+    # Includes the source file to test, and simulates the TPM library it needs: only its
+    # headers are used.
+    add_gtest_test(test_tpmconnection.cpp)
+    target_include_directories(test_tpmconnection PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/cards
+        $<TARGET_PROPERTY:tpm2-tss::tpm2-tss,INTERFACE_INCLUDE_DIRECTORIES>)
+endif ()

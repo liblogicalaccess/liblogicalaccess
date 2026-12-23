@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -16,6 +17,7 @@ namespace logicalaccess
 {
 
 class AccessControlCardService;
+class KeyStorageContext;
 
 /**
  * \brief Loads LLA plugins and creates the objects they provide.
@@ -111,18 +113,28 @@ class LLA_CORE_API LibraryManager
     std::shared_ptr<Commands> getCommands(const std::string &extendedtype);
 
     /**
-     * \brief Retrieves a PKCS-backed AES crypto service.
+     * \brief Creates a key storage context through the readers plugin exporting "get<storageType>KeyStorageContext".
      *
-     * The PKCS library path is passed to the plugin implementation.
+     * \return A new context, or an empty pointer if no plugin provides it.
+     */
+    std::shared_ptr<KeyStorageContext> getKeyStorageContext(const std::string &storageType);
+
+    /**
+     * \brief Creates a connection to a PKCS#11 token, through the PKCS plugin.
      *
-     * Environment properties are set as process environment variables before the plugin is called.
+     * The PKCS#11 library is loaded and initialized if needed. The token is only contacted when the
+     * connection is opened or used.
+     *
+     * Properties are set as process environment variables before the PKCS#11 library is loaded.
      * They stay set for the rest of the process lifetime (they are not restored afterwards).
      * Existing environment variables are not overwritten.
      *
-     * \throw LibLogicalAccessException if no plugin provides a PKCS AES crypto service.
+     * \throw LibLogicalAccessException if there is no PKCS plugin, or if the properties conflict with the
+     * ones of a PKCS#11 library that is already in use.
      */
-    std::shared_ptr<IAESCryptoService> getPKCSAESCrypto(const std::string &pkcs_library_shared_object_path,
-                                                        const std::unordered_map<std::string, std::string> &pkcs_properties);
+    std::shared_ptr<PKCSConnection> getPKCSConnection(const std::string &libraryPath,
+                                                      const std::unordered_map<std::string, std::string> &properties,
+                                                      size_t slotId, const std::string &password);
 
     /**
      * \brief Creates a data transport (built in, not plugin based).
@@ -217,6 +229,25 @@ class LLA_CORE_API LibraryManager
      * Plugin-created objects may independently extend library lifetimes.
      */
     std::vector<std::shared_ptr<IDynLibrary>> retiredLibraries_;
+
+    using PKCSProperties = std::unordered_map<std::string, std::string>;
+
+    /**
+     * \brief Sets the properties of a PKCS#11 library as environment variables.
+     *
+     * \throw LibLogicalAccessException if they conflict with pkcsLibraries_.
+     */
+    void setPKCSEnvironment(const std::string &libraryPath, const PKCSProperties &properties);
+
+    /**
+     * \brief Properties of the PKCS#11 libraries in use, indexed by path.
+     */
+    std::map<std::string, PKCSProperties> pkcsLibraries_;
+
+    /**
+     * \brief Environment variables set by setPKCSEnvironment().
+     */
+    std::set<std::string> pkcsVariables_;
 
     static const std::string enumType[3];
 };

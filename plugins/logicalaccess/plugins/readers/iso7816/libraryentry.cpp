@@ -10,6 +10,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/nedapmobileaccessiso7816commands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <logicalaccess/plugins/readers/iso7816/lla_readers_iso7816_api.hpp>
+#include <logicalaccess/plugins/readers/iso7816/samkeystoragecontext.hpp>
 
 extern "C" {
 LLA_READERS_ISO7816_API char *getLibraryName()
@@ -101,6 +102,15 @@ LLA_READERS_ISO7816_API void getNedapMobileAccessISO7816Commands(
     if (commands != nullptr)
     {
         *commands = std::make_shared<logicalaccess::NedapMobileAccessISO7816Commands>();
+    }
+}
+
+LLA_READERS_ISO7816_API void
+getSAMKeyStorageContext(std::shared_ptr<logicalaccess::KeyStorageContext> *context)
+{
+    if (context != nullptr)
+    {
+        *context = std::make_shared<logicalaccess::SAMKeyStorageContext>();
     }
 }
 }

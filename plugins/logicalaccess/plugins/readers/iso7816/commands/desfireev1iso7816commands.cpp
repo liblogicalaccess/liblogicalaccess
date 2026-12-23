@@ -32,6 +32,7 @@
 #include <logicalaccess/myexception.hpp>
 #include <cassert>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
+#include <logicalaccess/cards/keystoragecontext.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
 
@@ -380,7 +381,9 @@ void DESFireEV1ISO7816Commands::iso_authenticate(unsigned char keyno, std::share
         return;
     }
 
-    const auto aesKey = key->getKeyType() == DF_KEY_AES ? bindSAMOfflineAESKey(key) : key;
+    const auto aesKey = key->getKeyType() == DF_KEY_AES
+                            ? bindKeyStorage(key, getKeyStorageContextProvider())
+                            : key;
     if (aesKey->getKeyStorage()->supportsAES() && key->getKeyType() == DF_KEY_AES)
     {
         aes_iso_authenticate(aesKey, isMasterKey, keyno);
@@ -971,9 +974,6 @@ void DESFireEV1ISO7816Commands::changeKey(unsigned char keyno,
 
     bool samChangeKey = checkChangeKeySAMKeyStorage(keyno, oldkey, key);
 
-    auto oldKeyDiversify = getKeyInformations(crypto->getKey(0, keyno), keyno);
-    auto newKeyDiversify = getKeyInformations(key, keyno);
-
     unsigned char keynobyte = keyno;
     if (keyno == 0 && crypto->d_currentAid == 0)
     {
@@ -987,6 +987,8 @@ void DESFireEV1ISO7816Commands::changeKey(unsigned char keyno,
     }
     else
     {
+        const auto oldKeyDiversify = prepareChangeKey(oldkey, keyno);
+        const auto newKeyDiversify = prepareChangeKey(key, keyno);
         cryptogram =
             crypto->changeKey_PICC(keynobyte, oldKeyDiversify, key, newKeyDiversify);
     }

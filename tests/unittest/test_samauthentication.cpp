@@ -9,7 +9,13 @@
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav2keystorage.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/samkeystoragecontext.hpp>
+#include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcscreaderunitconfiguration.hpp>
+
+#include <boost/property_tree/ptree.hpp>
 
 using namespace logicalaccess;
 
@@ -731,3 +737,444 @@ TEST(DESFireEV2AuthenticationTest, SAMAV2AuthenticatesEV2ThroughAdapter)
     EXPECT_EQ(CM_EV2, crypto->d_auth_method);
 }
 
+namespace
+{
+/// SAM that records how it is unlocked.
+class UnlockableSAMCommands : public SimulatedSAMStorageCommands
+{
+  public:
+    void lockUnlock(std::shared_ptr<DESFireKey>, SAMLockUnlock state, unsigned char keyNo,
+                    unsigned char, unsigned char) override
+    {
+        states.push_back(state);
+        lastKeyNo = keyNo;
+        if (failures-- > 0)
+            throw CardException("Simulated unlock failure", error);
+    }
+    void selectApplication(ByteVector) override { ++selections; }
+
+    std::vector<SAMLockUnlock> states;
+    unsigned char lastKeyNo       = 0;
+    int failures                  = 0;
+    int selections                = 0;
+    CardException::ErrorType error = CardException::WRONG_P1_P2;
+};
+
+/// Reader that holds a SAM. A new chip is given at each connection.
+class SAMReader : public ISO7816ReaderUnit
+{
+  public:
+    SAMReader()
+        : ISO7816ReaderUnit("Test")
+    {
+        d_readerUnitConfig = std::make_shared<ISO7816ReaderUnitConfiguration>();
+    }
+    std::string getName() const override { return "SAM reader"; }
+    bool waitInsertion(unsigned int) override { return inserted; }
+    bool connect() override
+    {
+        ++connections;
+        chip = std::make_shared<SAMAV2Chip>();
+        chip->setCommands(commands);
+        return true;
+    }
+    void disconnect() override { chip.reset(); }
+    std::shared_ptr<Chip> getSingleChip() override { return chip; }
+
+    std::shared_ptr<UnlockableSAMCommands> commands = std::make_shared<UnlockableSAMCommands>();
+    std::shared_ptr<SAMAV2Chip> chip;
+    bool inserted   = true;
+    int connections = 0;
+};
+
+std::shared_ptr<SAMKeyStorageContext> makeSAMContext(std::shared_ptr<SAMReader> samReader,
+                                                     const std::string &type = "SAM_AV2",
+                                                     const std::string &name = "")
+{
+    auto context = std::make_shared<SAMKeyStorageContext>(name);
+    context->setSAMType(type);
+    context->setCheckSAMReaderIsAvailable(false);
+    context->setSAMUnlockKey(std::make_shared<DESFireKey>(), 3);
+    context->setSAMReaderUnit(samReader);
+    return context;
+}
+
+/// Reader of contactless cards, that uses SAMs.
+class CardReader : public ISO7816ReaderUnit
+{
+  public:
+    explicit CardReader(const std::vector<std::shared_ptr<SAMKeyStorageContext>> &sams)
+        : ISO7816ReaderUnit("Test")
+    {
+        d_readerUnitConfig = std::make_shared<ISO7816ReaderUnitConfiguration>();
+        for (const auto &sam : sams)
+            contexts()->add(sam);
+    }
+    explicit CardReader(std::shared_ptr<SAMReader> samReader)
+        : CardReader({makeSAMContext(samReader)})
+    {
+    }
+    std::shared_ptr<KeyStorageContextRegistry> contexts() const
+    {
+        return getConfiguration()->getKeyStorageContexts();
+    }
+};
+
+std::shared_ptr<DESFireKey> makeOfflineSAMKey()
+{
+    auto storage = std::make_shared<SAMKeyStorage>();
+    storage->setUseOfflineCrypto(true);
+    storage->setKeySlot(5);
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES);
+    key->setKeyVersion(0x31);
+    key->setKeyStorage(storage);
+    return key;
+}
+}
+
+TEST(SAMKeyStorageContextTest, ReaderConnectsUnlocksAndDisconnectsTheSAM)
+{
+    const auto samReader = std::make_shared<SAMReader>();
+    const auto reader    = std::make_shared<CardReader>(samReader);
+    ASSERT_TRUE(reader->connectToReader());
+    EXPECT_EQ(samReader->chip, reader->getSAMChip());
+    EXPECT_EQ(samReader, reader->getSAMReaderUnit());
+    EXPECT_EQ(std::vector<SAMLockUnlock>{Unlock}, samReader->commands->states);
+    EXPECT_EQ(3, samReader->commands->lastKeyNo);
+    // The SAM reader uses the same settings when it reconnects.
+    EXPECT_TRUE(samReader->reconnect(0));
+    EXPECT_EQ(2U, samReader->commands->states.size());
+    EXPECT_EQ(3, samReader->commands->lastKeyNo);
+
+    reader->disconnectFromReader();
+    EXPECT_EQ(nullptr, reader->getSAMChip());
+    EXPECT_EQ(samReader, reader->getSAMReaderUnit());
+
+    ASSERT_TRUE(reader->connectToReader());
+    EXPECT_EQ(samReader->chip, reader->getSAMChip());
+    EXPECT_EQ(2, samReader->connections);
+}
+
+TEST(SAMKeyStorageContextTest, AlreadyUnlockedSAMIsLockedFirst)
+{
+    const auto samReader           = std::make_shared<SAMReader>();
+    samReader->commands->failures = 1;
+    CardReader reader(samReader);
+    reader.connectToReader();
+    EXPECT_EQ((std::vector<SAMLockUnlock>{Unlock, LockWithoutSpecifyingKey, Unlock}),
+              samReader->commands->states);
+}
+
+TEST(SAMKeyStorageContextTest, SAMFailuresMakeTheReaderConnectionFail)
+{
+    auto samReader                = std::make_shared<SAMReader>();
+    samReader->commands->failures = 1;
+    samReader->commands->error    = CardException::SECURITY_STATUS;
+    CardReader locked(samReader);
+    EXPECT_THROW(locked.connectToReader(), LibLogicalAccessException);
+    EXPECT_EQ(nullptr, locked.getSAMChip());
+    EXPECT_EQ(nullptr, locked.getSAMReaderUnit());
+
+    samReader           = std::make_shared<SAMReader>();
+    samReader->inserted = false;
+    CardReader empty(samReader);
+    EXPECT_THROW(empty.connectToReader(), LibLogicalAccessException);
+
+    CardReader otherType({makeSAMContext(std::make_shared<SAMReader>(), "SAM_AV3")});
+    EXPECT_THROW(otherType.connectToReader(), LibLogicalAccessException);
+
+    // Unless the SAM is not required.
+    const auto optional = makeSAMContext(std::make_shared<SAMReader>(), "SAM_AV3");
+    optional->setRequired(false);
+    CardReader tolerant({optional});
+    EXPECT_TRUE(tolerant.connectToReader());
+    EXPECT_EQ(nullptr, tolerant.getSAMChip());
+
+    CardReader unused({makeSAMContext(std::make_shared<SAMReader>(), "SAM_NONE")});
+    EXPECT_TRUE(unused.connectToReader());
+    EXPECT_EQ(nullptr, unused.getSAMChip());
+}
+
+TEST(SAMKeyStorageContextTest, EveryContextIsClosedIfARequiredOneFails)
+{
+    const auto working = makeSAMContext(std::make_shared<SAMReader>(), "SAM_AV2", "working");
+    const auto failing = makeSAMContext(std::make_shared<SAMReader>(), "SAM_AV3", "failing");
+    CardReader reader({working, failing});
+    EXPECT_THROW(reader.connectToReader(), LibLogicalAccessException);
+    EXPECT_FALSE(working->isOpen());
+}
+
+TEST(SAMKeyStorageContextTest, ReaderSettersWithoutConfiguredSAM)
+{
+    CardReader reader(std::vector<std::shared_ptr<SAMKeyStorageContext>>{});
+    reader.setSAMChip(nullptr);
+    reader.setSAMReaderUnit(nullptr);
+    EXPECT_TRUE(reader.contexts()->getContexts().empty());
+    const auto sam = std::make_shared<SAMAV2Chip>();
+    reader.setSAMChip(sam);
+    EXPECT_TRUE(reader.connectToReader());
+    EXPECT_EQ(sam, reader.getSAMChip());
+}
+
+TEST(SAMKeyStorageContextTest, EachKeyUsesItsSAM)
+{
+    const auto samReaderA = std::make_shared<SAMReader>();
+    const auto samReaderB = std::make_shared<SAMReader>();
+    CardReader reader({makeSAMContext(samReaderA), makeSAMContext(samReaderB, "SAM_AV2", "b")});
+    reader.connectToReader();
+    EXPECT_EQ(samReaderA->chip, reader.getSAMChip());
+
+    auto chip = std::make_shared<DESFireEV1Chip>();
+    chip->setHasRealUID(true);
+    chip->setKeyStorageContextProvider(reader.contexts());
+    EV1NativeCard card(makeKey());
+    card.setChip(chip);
+    EXPECT_EQ(samReaderB->chip, card.getSAMChip("b"));
+    EXPECT_EQ(nullptr, card.getSAMChip("c"));
+
+    const auto key     = makeOfflineSAMKey();
+    const auto storage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
+    storage->setContextName("b");
+    card.authenticate(1, key);
+    EXPECT_EQ(0, samReaderA->commands->activations);
+    EXPECT_GT(samReaderB->commands->activations, 0);
+
+    // setSAMChip() replaces the SAM without a name only.
+    card.setSAMChip(nullptr);
+    EXPECT_EQ(nullptr, card.getSAMChip());
+    EXPECT_EQ(samReaderB->chip, card.getSAMChip("b"));
+
+    // ChangeKey cannot use two SAMs.
+    const auto newKey = makeOfflineSAMKey();
+    card.setSAMChip(samReaderA->chip);
+    const int frames = card.frames;
+    EXPECT_THROW(card.changeKey(1, newKey), LibLogicalAccessException);
+    EXPECT_EQ(frames, card.frames);
+
+    storage->setContextName("c");
+    EXPECT_THROW(card.authenticate(1, key), LibLogicalAccessException);
+}
+
+TEST(SAMKeyStorageContextTest, CardsUseTheCurrentSAMOfTheReader)
+{
+    const auto samReader = std::make_shared<SAMReader>();
+    CardReader reader(samReader);
+    reader.connectToReader();
+
+    const auto key = makeOfflineSAMKey();
+    auto chip      = std::make_shared<DESFireEV1Chip>();
+    chip->setHasRealUID(true);
+    chip->setKeyStorageContextProvider(reader.contexts());
+    EV1NativeCard card(makeKey());
+    card.setChip(chip);
+    EXPECT_EQ(samReader->chip, card.getSAMChip());
+    card.authenticate(1, key);
+    EXPECT_EQ(ev1SessionKey(card.rnda, makeRndB()), chip->getCrypto()->d_sessionKey);
+    EXPECT_EQ(5, samReader->commands->activatedSlot);
+    EXPECT_EQ(0x31, samReader->commands->activatedVersion);
+
+    // The key kept by the crypto must not keep the previous SAM.
+    const auto oldCommands  = samReader->commands;
+    const int oldActivations = oldCommands->activations;
+    samReader->commands     = std::make_shared<UnlockableSAMCommands>();
+    reader.reloadReaderConfiguration();
+    EXPECT_EQ(samReader->chip, card.getSAMChip());
+    card.frames = 0;
+    card.authenticateAES(1);
+    EXPECT_EQ(oldActivations, oldCommands->activations);
+    EXPECT_GT(samReader->commands->activations, 0);
+
+    reader.disconnectFromReader();
+    EXPECT_EQ(nullptr, card.getSAMChip());
+    card.frames = 0;
+    EXPECT_THROW(card.authenticateAES(1), LibLogicalAccessException);
+    EXPECT_EQ(0, card.frames);
+}
+
+TEST(SAMKeyStorageContextTest, SetSAMChipOnlyAffectsItsCommands)
+{
+    CardReader reader(std::make_shared<SAMReader>());
+    reader.connectToReader();
+    auto chip = std::make_shared<DESFireEV1Chip>();
+    chip->setKeyStorageContextProvider(reader.contexts());
+    EV1NativeCard first(makeKey()), second(makeKey());
+    first.setChip(chip);
+    second.setChip(chip);
+
+    const auto other = std::make_shared<SAMAV3Chip>();
+    first.setSAMChip(other);
+    EXPECT_EQ(other, first.getSAMChip());
+    EXPECT_EQ(reader.getSAMChip(), second.getSAMChip());
+    first.setSAMChip(nullptr);
+    EXPECT_EQ(nullptr, first.getSAMChip());
+    EXPECT_NE(nullptr, reader.getSAMChip());
+}
+
+TEST(SAMKeyStorageContextTest, SAMContextWithoutReader)
+{
+    const auto sam = std::make_shared<SAMAV2Chip>();
+    sam->setCommands(std::make_shared<SimulatedSAMStorageCommands>());
+    const auto context = std::make_shared<SAMKeyStorageContext>();
+    const auto registry = std::make_shared<KeyStorageContextRegistry>();
+    registry->add(context);
+    const std::shared_ptr<KeyStorageContextProvider> provider = registry;
+
+    const auto key = makeOfflineSAMKey();
+    EXPECT_THROW(bindKeyStorage(key, provider), LibLogicalAccessException);
+    context->setSAMChip(sam);
+    const auto bound = bindKeyStorage(key, provider);
+    const ByteVector iv(16, 0), plain(32, 0x42);
+    EXPECT_EQ(AESHelper::AESEncrypt(plain, makeKey(), iv),
+              bound->getKeyStorage()->aesEncrypt(plain, iv, bound));
+
+    // Other uses of the SAM do not need to change the key.
+    std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage())->setUseOfflineCrypto(false);
+    EXPECT_EQ(key, bindKeyStorage(key, provider));
+}
+
+namespace
+{
+std::shared_ptr<PCSCReaderUnit> makePCSCReader()
+{
+    // A reader does not keep its provider alive.
+    static const auto provider = LibraryManager::getInstance()->getReaderProvider("PCSC");
+    auto reader                = std::make_shared<PCSCReaderUnit>("");
+    reader->setReaderProvider(provider);
+    return reader;
+}
+
+std::shared_ptr<SAMKeyStorageContext> getSAMContext(ReaderUnit &reader, const std::string &name = "")
+{
+    return std::dynamic_pointer_cast<SAMKeyStorageContext>(
+        reader.getConfiguration()->getKeyStorageContexts()->getKeyStorageContext(KST_SAM, name));
+}
+
+void expectCustomSettings(const SAMKeyStorageContext &context)
+{
+    EXPECT_EQ("SAM_AV3", context.getSAMType());
+    EXPECT_EQ("SAM reader", context.getSAMReaderName());
+    EXPECT_EQ(3, context.getSAMUnlockKeyNo());
+    ASSERT_TRUE(context.getSAMUnlockKey());
+    EXPECT_EQ(makeKey(), context.getSAMUnlockKey()->getData());
+    EXPECT_EQ(0x31, context.getSAMUnlockKey()->getKeyVersion());
+    EXPECT_FALSE(context.getCheckSAMReaderIsAvailable());
+    EXPECT_FALSE(context.getAutoConnectToSAMReader());
+    EXPECT_TRUE(context.getUseSAMAuthenticateHost());
+}
+
+std::shared_ptr<DESFireKey> makeUnlockKey()
+{
+    auto key = std::make_shared<DESFireKey>();
+    key->setKeyType(DF_KEY_AES);
+    key->setKeyVersion(0x31);
+    key->setData(makeKey());
+    return key;
+}
+
+/// Replace the SAM settings of a saved PC/SC reader by the ones that old versions wrote.
+void setOldSettings(boost::property_tree::ptree &reader, const std::string &type,
+                    const std::string &name, const std::shared_ptr<DESFireKey> &key)
+{
+    reader.erase("KeyStorageContexts");
+    auto &node = reader.get_child("PCSCReaderUnitConfiguration");
+    node.put("SAMType", type);
+    node.put("SAMReaderName", name);
+    boost::property_tree::ptree keyNode;
+    keyNode.put("KeyNo", key ? 3 : 0);
+    if (key)
+        key->serialize(keyNode);
+    node.put_child("SAMKey", keyNode);
+    node.put("CheckSAMReaderIsAvailable", !key);
+    node.put("AutoConnectToSAMReader", !key);
+    node.put("UseSAMAuthenticateHost", static_cast<bool>(key));
+}
+}
+
+TEST(SAMKeyStorageContextTest, SettingsAreSavedWithTheOtherContexts)
+{
+    const auto reader = makePCSCReader();
+    for (const std::string name : {"", "b"})
+    {
+        const auto context = std::make_shared<SAMKeyStorageContext>(name);
+        context->setSAMType("SAM_AV3");
+        context->setSAMReaderName("SAM reader");
+        context->setSAMUnlockKey(makeUnlockKey(), 3);
+        context->setCheckSAMReaderIsAvailable(false);
+        context->setAutoConnectToSAMReader(false);
+        context->setUseSAMAuthenticateHost(true);
+        context->setRequired(name.empty());
+        reader->getConfiguration()->getKeyStorageContexts()->add(context);
+    }
+    boost::property_tree::ptree tree;
+    reader->serialize(tree);
+    auto &node = tree.get_child(reader->getDefaultXmlNodeName());
+    EXPECT_FALSE(node.get_child("PCSCReaderUnitConfiguration").get_child_optional("SAMType"));
+
+    const auto loaded = makePCSCReader();
+    loaded->unSerialize(node);
+    for (const std::string name : {"", "b"})
+    {
+        const auto context = getSAMContext(*loaded, name);
+        ASSERT_TRUE(context);
+        EXPECT_EQ(name.empty(), context->isRequired());
+        expectCustomSettings(*context);
+    }
+}
+
+TEST(SAMKeyStorageContextTest, OldReaderConfigurationsAreLoaded)
+{
+    boost::property_tree::ptree tree;
+    makePCSCReader()->serialize(tree);
+    auto &node = tree.get_child(makePCSCReader()->getDefaultXmlNodeName());
+
+    setOldSettings(node, "SAM_AV3", "SAM reader", makeUnlockKey());
+    const auto reader = makePCSCReader();
+    reader->unSerialize(node);
+    auto context = getSAMContext(*reader);
+    ASSERT_TRUE(context);
+    EXPECT_TRUE(context->isRequired());
+    expectCustomSettings(*context);
+
+    // Saved with the new format only.
+    boost::property_tree::ptree saved;
+    reader->serialize(saved);
+    auto &savedNode = saved.get_child(reader->getDefaultXmlNodeName());
+    EXPECT_FALSE(savedNode.get_child("PCSCReaderUnitConfiguration").get_child_optional("SAMType"));
+    const auto again = makePCSCReader();
+    again->unSerialize(savedNode);
+    ASSERT_TRUE(getSAMContext(*again));
+    expectCustomSettings(*getSAMContext(*again));
+
+    // Oldest files do not have this setting.
+    node.get_child("PCSCReaderUnitConfiguration").erase("UseSAMAuthenticateHost");
+    reader->unSerialize(node);
+    ASSERT_TRUE(getSAMContext(*reader));
+    EXPECT_FALSE(getSAMContext(*reader)->getUseSAMAuthenticateHost());
+
+    // The settings of a disabled SAM are kept.
+    setOldSettings(node, "SAM_NONE", "SAM reader", makeUnlockKey());
+    reader->unSerialize(node);
+    ASSERT_TRUE(getSAMContext(*reader));
+    EXPECT_EQ("SAM_NONE", getSAMContext(*reader)->getSAMType());
+
+    // The default settings do not use a SAM.
+    setOldSettings(node, "SAM_NONE", "", nullptr);
+    reader->unSerialize(node);
+    EXPECT_TRUE(reader->getConfiguration()->getKeyStorageContexts()->getContexts().empty());
+}
+
+TEST(SAMKeyStorageContextTest, KeysSaveTheNameOfTheirContext)
+{
+    SAMKeyStorage storage;
+    storage.setContextName("b");
+    boost::property_tree::ptree tree;
+    storage.serialize(tree);
+    auto &node = tree.get_child(storage.getDefaultXmlNodeName());
+    SAMKeyStorage loaded;
+    loaded.unSerialize(node);
+    EXPECT_EQ("b", loaded.getContextName());
+    node.erase("ContextName");
+    loaded.unSerialize(node);
+    EXPECT_EQ("", loaded.getContextName());
+}

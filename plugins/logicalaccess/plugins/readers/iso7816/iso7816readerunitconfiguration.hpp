@@ -14,8 +14,6 @@ namespace logicalaccess
 {
 #define READER_ISO7816 "iso7816"
 
-class DESFireKey;
-
 /**
  * \brief The PC/SC reader unit configuration base class.
  */
@@ -45,28 +43,6 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnitConfiguration
     void resetConfiguration() override;
 
     /**
-     * \brief Set the SAM type.
-     * \param t The SAM type.
-     */
-    void setSAMType(std::string t);
-
-    /**
-     * \brief get the SAM type.
-     */
-    std::string getSAMType() const;
-
-    /**
-     * \brief Set the SAM reader name.
-     * \param t The SAM reader name.
-     */
-    void setSAMReaderName(std::string t);
-
-    /**
-     * \brief get the SAM reader name.
-     */
-    std::string getSAMReaderName() const;
-
-    /**
      * \brief Serialize the current object to XML.
      * \param parentNode The parent node.
      */
@@ -74,6 +50,9 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnitConfiguration
 
     /**
      * \brief UnSerialize a XML node to the current object.
+     *
+     * Old versions saved the settings of the SAM here: if there are some, they replace the
+     * SAMKeyStorageContext that has an empty name.
      * \param node The XML node.
      */
     void unSerialize(boost::property_tree::ptree &node) override;
@@ -84,52 +63,6 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnitConfiguration
      */
     std::string getDefaultXmlNodeName() const override;
 
-    /**
-     * \brief Set the SAM Key and Keyno for check if the SAM is the SAM we are waiting and
-     * for AV2 enable communication
-     */
-    void setSAMUnlockKey(std::shared_ptr<DESFireKey> key, unsigned char keyno)
-    {
-        d_sam_key_unlock = key;
-        d_keyno_unlock   = keyno;
-    }
-
-    /**
-     * \brief Get SAM Security Check Key
-     */
-    std::shared_ptr<DESFireKey> getSAMUnLockKey() const
-    {
-        return d_sam_key_unlock;
-    }
-
-    /**
-     * \brief Get SAM Security Check KeyNo
-     */
-    unsigned char getSAMUnLockkeyNo() const
-    {
-        return d_keyno_unlock;
-    }
-
-    bool getCheckSAMReaderIsAvailable() const
-    {
-        return d_check_sam_reader_available;
-    }
-
-    void setCheckSAMReaderIsAvailable(bool check)
-    {
-        d_check_sam_reader_available = check;
-    }
-
-    bool getAutoConnectToSAMReader() const
-    {
-        return d_auto_connect_sam_reader;
-    }
-
-    void setAutoConnectToSAMReader(bool auto_connect)
-    {
-        d_auto_connect_sam_reader = auto_connect;
-    }
-	
 	bool getSkipCSN() const
 	{
 		return d_skipCSN;
@@ -140,57 +73,11 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnitConfiguration
 		d_skipCSN = skipCSN;
 	}
 
-    bool getUseSAMAuthenticateHost() const
-	{
-		return d_use_sam_authenticate_host;
-	}
-	
-	void setUseSAMAuthenticateHost(bool use_sam_authenticate_host)
-	{
-        d_use_sam_authenticate_host = use_sam_authenticate_host;
-	}
-
   protected:
-    /**
-     * \brief The SAM type.
-     */
-    std::string d_sam_type;
-
-    /**
-     * \brief The SAM reader name.
-     */
-    std::string d_sam_reader_name;
-
-    /**
-     * \brief The SAM Key to see if it is the SAM we are waiting
-     */
-    std::shared_ptr<DESFireKey> d_sam_key_unlock;
-
-    /**
-     * \brief The SAM Key to see if it is the SAM we are waiting
-     */
-    unsigned char d_keyno_unlock;
-
-    /**
-     * \brief Check associated SAM reader is available before use.
-     * \remarks This should be disable when using network-based reader today.
-     */
-    bool d_check_sam_reader_available;
-
-    /**
-    * \brief Auto-connect to SAM reader at reader connection.
-    */
-    bool d_auto_connect_sam_reader;
-	
 	/**
 	 * \brief Skip to get CSN
 	 */
 	bool d_skipCSN;
-
-    /**
-     * \brief Use Authenticate Host instead of Unlock
-     */
-    bool d_use_sam_authenticate_host;
 };
 }
 

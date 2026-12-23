@@ -1,87 +1,93 @@
-#include <logicalaccess/lla_fwd.hpp>
-#include <logicalaccess/services/aes_crypto_service.hpp>
-#include "cppkcs11/services/crypto_service.hpp"
-#include "cppkcs11/services/object_service.hpp"
-#include "cppkcs11/session.hpp"
-#include <logicalaccess/cards/pkcskeystorage.hpp>
-#include <logicalaccess/plugins/llacommon/logs.hpp>
-#include <logicalaccess/myexception.hpp>
+#include "sessionpool.hpp"
+
 #include "cppkcs11/cppkcs11.hpp"
-#include "logicalaccess/key.hpp"
+#include "cppkcs11/services/crypto_service.hpp"
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/services/pkcs_connection.hpp>
+#include <boost/config.hpp>
 
 namespace logicalaccess
 {
-class AESCryptoPKCSProvider : public IAESCryptoService
+namespace
+{
+class PooledPKCSConnection : public PKCSConnection
 {
   public:
-    ByteVector aes_encrypt(const ByteVector &data, const ByteVector &iv,
-                           std::shared_ptr<logicalaccess::Key> key) override
+    explicit PooledPKCSConnection(std::shared_ptr<SessionPool> pool)
+        : pool_(std::move(pool))
     {
-        std::shared_ptr<PKCSKeyStorage> storage =
-            std::dynamic_pointer_cast<PKCSKeyStorage>(key->getKeyStorage());
-        EXCEPTION_ASSERT_WITH_LOG(storage, LibLogicalAccessException, "No key storage.");
-
-        auto session        = cppkcs::open_session(static_cast<CK_SLOT_ID>(storage->get_slot_id()), 0);
-        std::string pw_copy = storage->get_pkcs_session_password();
-        session.login(cppkcs::SecureString(std::move(pw_copy)));
-
-        auto pkcs_key = find_key(session, *storage);
-
-        cppkcs::CryptoService cs(session);
-
-        cppkcs::SecureString secure_data(data.data(), data.size());
-        return cs.aes_encrypt(secure_data, iv, pkcs_key);
     }
 
-    ByteVector aes_decrypt(const ByteVector &data, const ByteVector &iv,
-                           std::shared_ptr<logicalaccess::Key> key) override
+    void open() override
     {
-        std::shared_ptr<PKCSKeyStorage> storage =
-            std::dynamic_pointer_cast<PKCSKeyStorage>(key->getKeyStorage());
-        EXCEPTION_ASSERT_WITH_LOG(storage, LibLogicalAccessException, "No key storage.");
+        pool_->open();
+    }
 
-        auto session        = cppkcs::open_session(static_cast<CK_SLOT_ID>(storage->get_slot_id()), 0);
-        std::string pw_copy = storage->get_pkcs_session_password();
-        session.login(cppkcs::SecureString(std::move(pw_copy)));
+    bool isOpen() const override
+    {
+        return pool_->isOpen();
+    }
 
-        auto pkcs_key = find_key(session, *storage);
+    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
+                          const ByteVector &keyId) override
+    {
+        return pool_->run(keyId, [&](cppkcs::Session &session, const cppkcs::Object &key) {
+            return cppkcs::CryptoService(session).aes_encrypt(
+                cppkcs::SecureString(data.data(), data.size()), iv, key);
+        });
+    }
 
-        cppkcs::CryptoService cs(session);
-
-        auto clear = cs.aes_decrypt(data, iv, pkcs_key);
-        return ByteVector(clear.data(), clear.data() + clear.size());
+    ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
+                          const ByteVector &keyId) override
+    {
+        return pool_->run(keyId, [&](cppkcs::Session &session, const cppkcs::Object &key) {
+            const auto clear = cppkcs::CryptoService(session).aes_decrypt(data, iv, key);
+            return ByteVector(clear.data(), clear.data() + clear.size());
+        });
     }
 
   private:
-    cppkcs::Object find_key(cppkcs::Session &session, const PKCSKeyStorage &storage)
-    {
-        cppkcs::ObjectService os(session);
-
-        return std::move(
-            os.find_objects(cppkcs::make_attribute<CKA_ID>(storage.get_key_id())).at(0));
-    }
+    const std::shared_ptr<SessionPool> pool_;
 };
+
+/**
+ * Get a loaded and initialized PKCS#11 library.
+ *
+ * Libraries stay loaded until the process ends: it is not safe to unload them while it
+ * exits, and loading them again can be slow.
+ */
+std::shared_ptr<cppkcs::Library> getLibrary(const std::string &path)
+{
+    static auto &mutex     = *new std::mutex;
+    static auto &libraries = *new std::map<std::string, std::shared_ptr<cppkcs::Library>>;
+
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto known = libraries.find(path);
+    if (known != libraries.end())
+        return known->second;
+
+    auto library = cppkcs::Library::load(path);
+    if (!library->initialize())
+        LOG(LogLevel::INFOS) << "The PKCS#11 library is already initialized: " << path;
+    libraries[path] = library;
+    return library;
+}
+}
 }
 
 extern "C" {
 
-char *getLibraryName()
+BOOST_SYMBOL_EXPORT char *getLibraryName()
 {
-    return (char *)"PKCSAESCrypto";
+    return (char *)"PKCSConnection";
 }
 
-static bool pkcs_initialized = false;
-
-void
-getPKCSAESCrypto(std::shared_ptr<logicalaccess::IAESCryptoService> &aes_crypto,
-                 const std::string &pkcs_shared_object_path)
+BOOST_SYMBOL_EXPORT void
+getPKCSConnection(std::shared_ptr<logicalaccess::PKCSConnection> &connection,
+                  const std::string &libraryPath, size_t slotId, const std::string &password)
 {
-    if (!pkcs_initialized)
-    {
-        cppkcs::load_pkcs(pkcs_shared_object_path);
-        cppkcs::initialize();
-        pkcs_initialized = true;
-    }
-    aes_crypto = std::make_shared<logicalaccess::AESCryptoPKCSProvider>();
+    connection = std::make_shared<logicalaccess::PooledPKCSConnection>(
+        logicalaccess::SessionPool::get(logicalaccess::getLibrary(libraryPath),
+                                        static_cast<CK_SLOT_ID>(slotId), password));
 }
 }

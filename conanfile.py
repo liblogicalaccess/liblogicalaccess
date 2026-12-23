@@ -30,7 +30,7 @@ class LLAConan(ConanFile):
         self.requires('nlohmann_json/3.12.0')
         self.requires('zlib/1.3.2')
         if self.options.LLA_BUILD_PKCS:
-            self.requires('cppkcs11/1.2')
+            self.requires('cppkcs11/1.3')
         if self.options.LLA_BUILD_LIBUSB:
             self.requires('libusb/1.0.26')
         if self.options.LLA_BUILD_TPM:

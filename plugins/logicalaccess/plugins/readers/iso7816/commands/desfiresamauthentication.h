@@ -6,6 +6,7 @@ namespace logicalaccess
 {
 
 class DESFireISO7816Commands;
+class SAMChip;
 class SAMKeyStorage;
 
 class DESFireSAMAuthentication : public DESFireKeyAuthentication
@@ -22,6 +23,7 @@ class DESFireSAMAuthentication : public DESFireKeyAuthentication
         const DESFireAuthenticationOptions &options) override;
 
   private:
+    std::shared_ptr<SAMChip> getSAMChip() const;
     void authenticateISO(std::shared_ptr<DESFireKey> key, DESFireISOAlgorithm algorithm,
                          bool isMasterCardKey, std::uint8_t keyno,
                          const ByteVector &diversification,

@@ -1391,9 +1391,9 @@ void DUOXISO7816Commands::changeKeyEV2Internal(std::uint8_t keySetNo, std::uint8
 
     const auto oldKey = crypto->getKey(keySetNo, targetKeyNo);
 
-    const ByteVector oldKeyDiversify = oldKey != nullptr ? getKeyInformations(oldKey, targetKeyNo) : ByteVector();
+    const ByteVector oldKeyDiversify = oldKey != nullptr ? prepareChangeKey(oldKey, targetKeyNo) : ByteVector();
 
-    const ByteVector newKeyDiversify = getKeyInformations(key, targetKeyNo);
+    const ByteVector newKeyDiversify = prepareChangeKey(key, targetKeyNo);
 
     const ByteVector keyDataPlain = crypto->buildChangeKeyData(keySetNo, commandKeyNo, oldKeyDiversify, key, newKeyDiversify);
 

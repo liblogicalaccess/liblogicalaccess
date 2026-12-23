@@ -16,6 +16,7 @@
 #include <logicalaccess/plugins/cards/desfire/desfireev1commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
+#include <logicalaccess/cards/keystoragecontext.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpkeydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav1keydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav2keydiversification.hpp>
@@ -28,6 +29,33 @@
 
 namespace logicalaccess
 {
+namespace
+{
+/// Gives the SAM of setSAMChip() instead of the one without a name, and the other contexts.
+class OwnSAMContextProvider : public KeyStorageContextProvider
+{
+  public:
+    OwnSAMContextProvider(std::shared_ptr<SAMKeyStorageContext> sam,
+                          std::shared_ptr<KeyStorageContextProvider> others)
+        : sam_(std::move(sam))
+        , others_(std::move(others))
+    {
+    }
+
+    std::shared_ptr<KeyStorageContext>
+    getKeyStorageContext(KeyStorageType type, const std::string &name) const override
+    {
+        if (type == KST_SAM && name == sam_->getName())
+            return sam_;
+        return others_ ? others_->getKeyStorageContext(type, name) : nullptr;
+    }
+
+  private:
+    std::shared_ptr<SAMKeyStorageContext> sam_;
+    std::shared_ptr<KeyStorageContextProvider> others_;
+};
+}
+
 
 namespace
 {
@@ -499,21 +527,33 @@ DESFireISO7816Commands::getChangeKeySAMCryptogram(unsigned char keyno,
     std::shared_ptr<SAMKeyStorage> samsks =
         std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
 
-    if (samsks && !getSAMChip())
+    const auto samChip = samsks ? getSAMChip(samsks->getContextName()) : nullptr;
+    if (!samChip)
         THROW_EXCEPTION_WITH_LOG(
             LibLogicalAccessException,
             "SAMKeyStorage set on the key but no SAM reader has been set.");
 
     std::shared_ptr<SAMCommands<KeyEntryAV1Information, SETAV1>> samav1commands =
         std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-            getSAMChip()->getCommands());
+            samChip->getCommands());
     std::shared_ptr<SAMCommands<KeyEntryAV2Information, SETAV2>> samav2commands =
         std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-            getSAMChip()->getCommands());
+            samChip->getCommands());
 
     std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
     std::shared_ptr<DESFireKey> oldkey =
         std::dynamic_pointer_cast<DESFireKey>(crypto->getKey(0, keyno));
+
+    // The SAM needs the current key, and the session opened with the authentication key.
+    for (const auto &usedKey : {oldkey, crypto->getKey(0, crypto->d_currentKeyNo)})
+    {
+        const auto usedStorage =
+            std::dynamic_pointer_cast<SAMKeyStorage>(usedKey ? usedKey->getKeyStorage() : nullptr);
+        EXCEPTION_ASSERT_WITH_LOG(!usedStorage ||
+                                      usedStorage->getContextName() == samsks->getContextName(),
+                                  LibLogicalAccessException,
+                                  "The keys used to change a key must be in the same SAM.");
+    }
 
     ChangeKeyInfo samck;
     memset(&samck, 0x00, sizeof(samck));
@@ -657,19 +697,36 @@ ByteVector DESFireISO7816Commands::getKeyInformations(std::shared_ptr<DESFireKey
     return diversify;
 }
 
-std::shared_ptr<DESFireKey> DESFireISO7816Commands::bindSAMOfflineAESKey(
-    std::shared_ptr<DESFireKey> key) const
+ByteVector DESFireISO7816Commands::prepareChangeKey(std::shared_ptr<DESFireKey> key,
+                                                    uint8_t keyno) const
 {
-    auto storage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
-    if (!storage || !storage->getUseOfflineCrypto())
-        return key;
-    if (storage->supportsAES())
-        return key;
+    if (key)
+        key->setKeyStorage(resolveKeyStorage(key, getKeyStorageContextProvider()));
+    return getKeyInformations(key, keyno);
+}
 
-    auto operationKey = std::make_shared<DESFireKey>(*key);
-    operationKey->setKeyStorage(
-        std::make_shared<SAMAV2KeyStorage>(*storage, getSAMChip(), key->getKeyVersion()));
-    return operationKey;
+std::shared_ptr<KeyStorageContextProvider>
+DESFireISO7816Commands::getKeyStorageContextProvider() const
+{
+    const auto chip     = getChip();
+    const auto provider = chip ? chip->getKeyStorageContextProvider() : nullptr;
+    if (!d_ownSAMContext)
+        return provider;
+    return std::make_shared<OwnSAMContextProvider>(d_ownSAMContext, provider);
+}
+
+void DESFireISO7816Commands::setSAMChip(std::shared_ptr<SAMChip> t)
+{
+    d_ownSAMContext = std::make_shared<SAMKeyStorageContext>();
+    d_ownSAMContext->setSAMChip(t);
+}
+
+std::shared_ptr<SAMChip> DESFireISO7816Commands::getSAMChip(const std::string &contextName) const
+{
+    const auto provider = getKeyStorageContextProvider();
+    const auto context  = std::dynamic_pointer_cast<SAMKeyStorageContext>(
+        provider ? provider->getKeyStorageContext(KST_SAM, contextName) : nullptr);
+    return context ? context->getSAMChip() : nullptr;
 }
 
 std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
@@ -682,7 +739,7 @@ std::shared_ptr<DESFireKey> DESFireISO7816Commands::prepareAESAuthenticationKey(
     EXCEPTION_ASSERT_WITH_LOG((keyType == DF_KEY_AES && keyLength == DESFIRE_AES_KEY_SIZE) ||
                               (keyType == DF_KEY_AES256 && keyLength == DESFIRE_AES256_KEY_SIZE),
                               LibLogicalAccessException, "Invalid AES authentication key type or length.");
-    key = bindSAMOfflineAESKey(key);
+    key = bindKeyStorage(key, getKeyStorageContextProvider());
     if (key->getKeyDiversification() && !diversification.empty())
     {
         auto operationKey = std::make_shared<DESFireKey>(*key);
@@ -839,8 +896,8 @@ void DESFireISO7816Commands::changeKey(unsigned char keyno,
     }
     else
     {    
-        auto oldKeyDiversify = getKeyInformations(oldkey, keyno);
-        auto newKeyDiversify = getKeyInformations(key, keyno);
+        auto oldKeyDiversify = prepareChangeKey(oldkey, keyno);
+        auto newKeyDiversify = prepareChangeKey(key, keyno);
         cryptogram = crypto->changeKey_PICC(keyno, oldKeyDiversify, key, newKeyDiversify);
     }
 
@@ -1393,8 +1450,9 @@ void DESFireISO7816Commands::getKeyFromSAM(std::shared_ptr<DESFireKey> key,
 {
     auto samKeyStorage = std::dynamic_pointer_cast<SAMKeyStorage>(key->getKeyStorage());
 
-    if (samKeyStorage && samKeyStorage->getDumpKey() &&
-        (!getSAMChip() || (getSAMChip()->getCardType() != "SAM_AV2" && getSAMChip()->getCardType() != "SAM_AV3")))
+    const auto samChip = samKeyStorage ? getSAMChip(samKeyStorage->getContextName()) : nullptr;
+    if (!samChip || !samKeyStorage->getDumpKey() ||
+        (samChip->getCardType() != "SAM_AV2" && samChip->getCardType() != "SAM_AV3"))
         THROW_EXCEPTION_WITH_LOG(
             LibLogicalAccessException,
             "SAMKeyStorage Dump option can only be used with SAM AV2/AV3.");
@@ -1405,7 +1463,7 @@ void DESFireISO7816Commands::getKeyFromSAM(std::shared_ptr<DESFireKey> key,
         diversify.clear(); // We ignore diversification if wrong type
     key->setData(
         std::dynamic_pointer_cast<SAMAV2Commands<KeyEntryAV2Information, SETAV2>>(
-            getSAMChip()->getCommands())
+            samChip->getCommands())
             ->dumpSecretKey(samKeyStorage->getKeySlot(), key->getKeyVersion(),
                             diversify));
     key->setKeyStorage(std::make_shared<ComputerMemoryKeyStorage>());

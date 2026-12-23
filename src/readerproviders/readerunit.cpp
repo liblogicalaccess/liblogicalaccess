@@ -19,6 +19,7 @@
 #include <logicalaccess/services/accesscontrol/cardsformatcomposite.hpp>
 #include <logicalaccess/services/accesscontrol/formats/staticformat.hpp>
 #include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/cards/keystoragecontext.hpp>
 #include <logicalaccess/dynlibrary/idynlibrary.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <boost/filesystem.hpp>
@@ -302,6 +303,10 @@ std::shared_ptr<Chip> ReaderUnit::createChip(std::string type)
         ret.reset(new Chip("__UNSUPPORTED__" + type));
     }
 
+    const auto configuration = getConfiguration();
+    if (configuration)
+        ret->setKeyStorageContextProvider(configuration->getKeyStorageContexts());
+
     return ret;
 }
 
@@ -356,6 +361,20 @@ void ReaderUnit::setConfiguration(std::shared_ptr<ReaderUnitConfiguration> confi
     d_readerUnitConfig = config;
 }
 
+void ReaderUnit::openKeyStorageContexts()
+{
+    const auto configuration = getConfiguration();
+    if (configuration)
+        configuration->getKeyStorageContexts()->open();
+}
+
+void ReaderUnit::closeKeyStorageContexts()
+{
+    const auto configuration = getConfiguration();
+    if (configuration)
+        configuration->getKeyStorageContexts()->close();
+}
+
 std::string ReaderUnit::getDefaultXmlNodeName() const
 {
     return "ReaderUnit";
@@ -366,7 +385,12 @@ void ReaderUnit::serialize(boost::property_tree::ptree &node)
     node.put("<xmlattr>.type", getReaderProvider()->getRPType());
 
     if (d_readerUnitConfig)
+    {
         d_readerUnitConfig->serialize(node);
+        const auto contexts = d_readerUnitConfig->getKeyStorageContexts();
+        if (!contexts->getContexts().empty())
+            contexts->serialize(node);
+    }
     if (getDataTransport())
     {
         node.put("TransportType", getDataTransport()->getTransportType());
@@ -382,8 +406,17 @@ void ReaderUnit::unSerialize(boost::property_tree::ptree &node)
 {
     disconnectFromReader();
     if (d_readerUnitConfig)
+    {
+        // Before the configuration, which adds the SAM of old files to them.
+        const auto contexts = d_readerUnitConfig->getKeyStorageContexts();
+        const auto contextsNode = node.get_child_optional(contexts->getDefaultXmlNodeName());
+        if (contextsNode)
+            contexts->unSerialize(*contextsNode);
+        else
+            contexts->clear();
         d_readerUnitConfig->unSerialize(
             node.get_child(d_readerUnitConfig->getDefaultXmlNodeName()));
+    }
     std::string transportType = node.get_child("TransportType").get_value<std::string>();
     std::shared_ptr<DataTransport> dataTransport =
         LibraryManager::getInstance()->getDataTransport(transportType);

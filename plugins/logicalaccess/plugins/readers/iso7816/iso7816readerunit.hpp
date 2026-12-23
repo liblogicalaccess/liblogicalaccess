@@ -9,6 +9,7 @@
 
 #include <logicalaccess/readerproviders/readerunit.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunitconfiguration.hpp>
+#include <logicalaccess/plugins/readers/iso7816/samkeystoragecontext.hpp>
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/readerproviders/readerunit.hpp>
 
@@ -104,15 +105,11 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
 
     bool reconnect(int action) override;
 
-	virtual void connectToSAM();
-
     /**
      * \brief Connect to the reader. Implicit connection on first command sent.
      * \return True if the connection succeeded.
      */
     bool connectToReader() override;
-
-	virtual void disconnectFromSAM();
 
     /**
      * \brief Disconnect from reader.
@@ -157,26 +154,39 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
     }
 
     /**
-     * \brief Get The SAM Chip
+     * \brief Get the SAM chip of the SAMKeyStorageContext that has an empty name.
      */
     virtual std::shared_ptr<SAMChip> getSAMChip();
 
     /**
-     * \brief Set the SAM Chip
+     * \brief Set the SAM chip of the SAMKeyStorageContext that has an empty name.
+     *
+     * If there is none, one is added to the configuration, that does not connect to a SAM.
      */
     virtual void setSAMChip(std::shared_ptr<SAMChip> t);
 
     /**
-     * \brief Get The SAM ReaderUnit
+     * \brief Get the SAM reader unit of the SAMKeyStorageContext that has an empty name.
      */
     virtual std::shared_ptr<ISO7816ReaderUnit> getSAMReaderUnit();
 
     /**
-     * \brief Set the SAM ReaderUnit
+     * \brief Set the SAM reader unit of the SAMKeyStorageContext that has an empty name.
+     *
+     * If there is none, one is added as setSAMChip() does.
      */
     virtual void setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t);
 
+    /**
+     * \brief Unlock a SAM inserted in this reader, with the settings of setOwnSAMContext(), or
+     * else the ones of the SAMKeyStorageContext that has an empty name.
+     */
     void unlockSAM(std::shared_ptr<Chip> samchip);
+
+    /**
+     * \brief Set the context that uses the SAM inserted in this reader. It is not kept alive.
+     */
+    virtual void setOwnSAMContext(std::shared_ptr<SAMKeyStorageContext> context);
 
   protected:
     std::shared_ptr<ResultChecker> createDefaultResultChecker() const override;
@@ -198,24 +208,24 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
     }
 
     /**
-     * \brief The SAM chip.
+     * \brief Give the reader provider to the SAM contexts, as they need it to connect.
      */
-    std::shared_ptr<SAMChip> d_sam_chip;
+    void openKeyStorageContexts() override;
 
     /**
-     * \brief The SAM ReaderUnit used SAM Authentication
+     * \brief Get the SAM contexts of the configuration.
      */
-    std::shared_ptr<ISO7816ReaderUnit> d_sam_readerunit;
+    std::vector<std::shared_ptr<SAMKeyStorageContext>> getSAMContexts() const;
+
+    /**
+     * \brief See setOwnSAMContext().
+     */
+    std::weak_ptr<SAMKeyStorageContext> d_own_sam_context;
 
     /**
      * \brief The client context.
      */
     std::string d_client_context;
-
-    /**
-    * \brief The sam client context.
-    */
-    std::string d_sam_client_context;
 };
 }
 

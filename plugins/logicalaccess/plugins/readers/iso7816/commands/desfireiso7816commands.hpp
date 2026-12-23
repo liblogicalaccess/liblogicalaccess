@@ -325,21 +325,18 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
     }
 
     /**
-     * \brief Set the SAM Chip.
-     * \param t The SAM Chip.
+     * \brief Set the SAM Chip to use for these commands only, instead of the one of the key
+     * storage context of the chip that has an empty name.
+     * \param t The SAM Chip. If it is null, these commands do not use a SAM.
      */
-    void setSAMChip(std::shared_ptr<SAMChip> t)
-    {
-        d_SAM_chip = t;
-    }
+    void setSAMChip(std::shared_ptr<SAMChip> t);
 
     /**
-     * \brief get the SAM Chip.
+     * \brief Get the SAM Chip of a key storage context of the chip, or the one of setSAMChip().
+     * \param contextName The name of the context: see SAMKeyStorage::getContextName().
+     * \return The SAM Chip, or null if there is no such context or if it is not connected.
      */
-    std::shared_ptr<SAMChip> getSAMChip() const
-    {
-        return d_SAM_chip;
-    }
+    std::shared_ptr<SAMChip> getSAMChip(const std::string &contextName = "") const;
 
     /**
     * \brief retrieve key from SAM AV2 dump key.
@@ -350,7 +347,23 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
   protected:
     ByteVector getKeyDiversificationInput(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
+
+    /**
+     * \brief Get the diversification input of a key.
+     *
+     * If the key must be dumped from the SAM, this changes it to hold its value.
+     */
     ByteVector getKeyInformations(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
+
+    /**
+     * \brief Do as getKeyInformations(), and bind the storage of the key to its context.
+     *
+     * This changes the key, as the crypto computes the ChangeKey cryptogram with the current
+     * key it holds. Authentications use prepareAESAuthenticationKey() instead.
+     */
+    ByteVector prepareChangeKey(std::shared_ptr<DESFireKey> key, uint8_t keyno) const;
+
+    std::shared_ptr<KeyStorageContextProvider> getKeyStorageContextProvider() const;
 
     bool authenticateWithKeyStorage(
         DESFireAuthenticationMode mode, uint8_t keyno, std::shared_ptr<DESFireKey> key,
@@ -360,7 +373,6 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
     std::shared_ptr<DESFireKey> prepareAESAuthenticationKey(
         std::shared_ptr<DESFireKey> key, const ByteVector &diversification) const;
-    std::shared_ptr<DESFireKey> bindSAMOfflineAESKey(std::shared_ptr<DESFireKey> key) const;
 
     virtual ByteVector getChangeKeySAMCryptogram(unsigned char keyno,
                                          std::shared_ptr<DESFireKey> key,
@@ -421,9 +433,9 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
                                      std::shared_ptr<DESFireKey> key);
 
     /**
-     * \brief The SAMChip used for the SAM Commands.
+     * \brief The SAM set by setSAMChip(), or null if it was not called.
      */
-    std::shared_ptr<SAMChip> d_SAM_chip;
+    std::shared_ptr<SAMKeyStorageContext> d_ownSAMContext;
 
     static constexpr unsigned int PICC_AID = 0x000000U;
 

@@ -42,6 +42,17 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     virtual KeyStorageType getType() const = 0;
 
     /**
+     * \brief Whether this storage must be bound to a KeyStorageContext before it is used.
+     * See bindKeyStorage().
+     */
+    virtual bool needsContext() const { return false; }
+
+    /**
+     * \brief The name of the KeyStorageContext this storage refers to.
+     */
+    virtual std::string getContextName() const { return ""; }
+
+    /**
      * Encrypt or decrypt AES-CBC data using this storage's key.
      * Unsupported operations throw LibLogicalAccessException.
      * The IV must be an AES block; callers may use AESCryptoService to normalize

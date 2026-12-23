@@ -176,9 +176,6 @@ void DESFireEV2ISO7816Commands::changeKeyEV2(uint8_t keysetno, uint8_t keyno,
 
     std::shared_ptr<DESFireKey> key       = std::make_shared<DESFireKey>(*newkey);
 
-    auto oldKeyDiversify = getKeyInformations(crypto->getKey(0, keyno), keyno);
-    auto newKeyDiversify = getKeyInformations(key, keyno);
-
     unsigned char keynobyte = keyno;
     if (keyno == 0 && crypto->d_currentAid == 0)
     {
@@ -192,6 +189,9 @@ void DESFireEV2ISO7816Commands::changeKeyEV2(uint8_t keysetno, uint8_t keyno,
     }
     else
     {
+        // The cryptogram uses the current key of the same key set.
+        const auto oldKeyDiversify = prepareChangeKey(oldkey, keyno);
+        const auto newKeyDiversify = prepareChangeKey(key, keyno);
         // When changing key from another keyset, always force new + old key crypto
         cryptogram = crypto->changeKey_PICC(keynobyte, oldKeyDiversify, key, newKeyDiversify, keysetno);
     }

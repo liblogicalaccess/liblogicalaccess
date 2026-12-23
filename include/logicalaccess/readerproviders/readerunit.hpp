@@ -435,6 +435,18 @@ class LLA_CORE_API ReaderUnit : public XmlSerializable,
      */
     virtual std::shared_ptr<CardProbe> createCardProbe();
 
+    /**
+     * \brief Open the key storage contexts of the configuration. To be called when connecting to the reader.
+     *
+     * This throws if a required context fails: see KeyStorageContextRegistry::open().
+     */
+    virtual void openKeyStorageContexts();
+
+    /**
+     * \brief Close the key storage contexts of the configuration.
+     */
+    void closeKeyStorageContexts();
+
   private:
     /**
      * \brief The default reader/card adapter.

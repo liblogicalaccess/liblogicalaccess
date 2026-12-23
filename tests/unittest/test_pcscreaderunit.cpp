@@ -76,13 +76,20 @@ struct Peek : PCSCReaderUnit
     {
         return u.*(&Peek::d_insertedChip);
     }
+    static std::shared_ptr<SAMKeyStorageContext> samContext(const PCSCReaderUnit &u)
+    {
+        return std::dynamic_pointer_cast<SAMKeyStorageContext>(
+            u.getConfiguration()->getKeyStorageContexts()->getKeyStorageContext(KST_SAM, ""));
+    }
     static std::shared_ptr<SAMChip> samChip(const PCSCReaderUnit &u)
     {
-        return u.*(&Peek::d_sam_chip);
+        const auto context = samContext(u);
+        return context ? context->getSAMChip() : nullptr;
     }
     static std::shared_ptr<ISO7816ReaderUnit> samReaderUnit(const PCSCReaderUnit &u)
     {
-        return u.*(&Peek::d_sam_readerunit);
+        const auto context = samContext(u);
+        return context ? context->getSAMReaderUnit() : nullptr;
     }
     static std::shared_ptr<LCDDisplay> lcd(const PCSCReaderUnit &u)
     {

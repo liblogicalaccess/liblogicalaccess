@@ -181,28 +181,25 @@ constexpr CardPreparationMode PREPARATION_MODE = CardPreparationMode::EraseCard;
 // SAM configuration
 void configureSAM(const std::shared_ptr<logicalaccess::ReaderConfiguration> &configuration)
 {
-    auto isoReader = std::dynamic_pointer_cast<logicalaccess::ISO7816ReaderUnit>(configuration->getReaderUnit());
-
-    if (!isoReader)
+    auto readerUnit = configuration->getReaderUnit();
+    if (!std::dynamic_pointer_cast<logicalaccess::ISO7816ReaderUnit>(readerUnit))
         throw std::runtime_error("The selected reader does not implement ISO7816ReaderUnit.");
-
-    auto isoConfiguration =
-        std::dynamic_pointer_cast<logicalaccess::ISO7816ReaderUnitConfiguration>(isoReader->getConfiguration());
-
-    if (!isoConfiguration)
-        throw std::runtime_error("Unable to retrieve the ISO7816 reader configuration.");
 
     const std::string samReader = samReaderName();
 
-    isoConfiguration->setSAMReaderName(samReader);
-    isoConfiguration->setSAMType(SAM_TYPE);
-    isoConfiguration->setSAMUnlockKey(createSAMUnlockKey(), SAM_AUTH_KEY);
+    auto sam = std::make_shared<logicalaccess::SAMKeyStorageContext>();
+    sam->setSAMReaderName(samReader);
+    sam->setSAMType(SAM_TYPE);
+    sam->setSAMUnlockKey(createSAMUnlockKey(), SAM_AUTH_KEY);
 
     // The SAM performs the authentication while remaining unlocked.
-    isoConfiguration->setUseSAMAuthenticateHost(SAM_AUTHENTICATION_MODE == SAMAuthenticationMode::AuthenticateHost);
+    sam->setUseSAMAuthenticateHost(SAM_AUTHENTICATION_MODE == SAMAuthenticationMode::AuthenticateHost);
 
     // Automatically connect to the SAM reader.
-    isoConfiguration->setAutoConnectToSAMReader(true);
+    sam->setAutoConnectToSAMReader(true);
+
+    // The SAM is connected when connecting to the reader.
+    readerUnit->getConfiguration()->getKeyStorageContexts()->add(sam);
 
     log::info("SAM reader : " + samReader);
     log::info("SAM mode : " + std::string(SAM_AUTHENTICATION_MODE_NAME));

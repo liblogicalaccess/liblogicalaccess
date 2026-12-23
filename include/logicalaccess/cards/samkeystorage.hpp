@@ -49,6 +49,29 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
      */
     std::string getDefaultXmlNodeName() const override;
 
+    /**
+     * \brief A context is only needed for offline crypto. Otherwise, card commands use the
+     * SAM directly.
+     */
+    bool needsContext() const override
+    {
+        return d_useOfflineCrypto;
+    }
+
+    /**
+     * \brief The name of the SAMKeyStorageContext of the SAM that holds the key. Empty by
+     * default. It is used by all operations, even if needsContext() is false.
+     */
+    std::string getContextName() const override
+    {
+        return d_contextName;
+    }
+
+    void setContextName(const std::string &contextName)
+    {
+        d_contextName = contextName;
+    }
+
     unsigned char getKeySlot() const
     {
         return d_key_slot;
@@ -72,7 +95,7 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
     /**
      * Select host-driven AES authentication using a SAM AV2/AV3 Offline Crypto
      * key instead of PICC-class commands. Disabled by default and serialized.
-     * The SAM must be supplied by the command context or a runtime-bound storage.
+     * The SAM is supplied by the key storage context, or by a storage already bound to it.
      * This cannot be combined with DumpKey.
      */
     bool getUseOfflineCrypto() const
@@ -106,6 +129,8 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
     bool d_useOfflineCrypto;
 
     bool d_is_absolute;
+
+    std::string d_contextName;
 };
 }
 

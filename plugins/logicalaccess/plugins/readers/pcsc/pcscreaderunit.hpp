@@ -227,6 +227,8 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
      */
     void setConfiguration(std::shared_ptr<ReaderUnitConfiguration> config) override;
 
+    void setOwnSAMContext(std::shared_ptr<SAMKeyStorageContext> context) override;
+
     /**
      * \brief Change a key in reader memory.
      * \param keystorage The key storage information.
@@ -357,26 +359,6 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
      * \param chip The single chip.
      */
     void setSingleChip(std::shared_ptr<Chip> chip);
-
-    /**
-    * \brief Get The SAM Chip
-    */
-    std::shared_ptr<SAMChip> getSAMChip() override;
-
-    /**
-    * \brief Set the SAM Chip
-    */
-    void setSAMChip(std::shared_ptr<SAMChip> t) override;
-
-    /**
-    * \brief Get The SAM ReaderUnit
-    */
-    std::shared_ptr<ISO7816ReaderUnit> getSAMReaderUnit() override;
-
-    /**
-    * \brief Set the SAM ReaderUnit
-    */
-    void setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> t) override;
 
     // Internal helper for waitInsertion
     using SPtrStringVector  = std::vector<std::shared_ptr<std::string>>;

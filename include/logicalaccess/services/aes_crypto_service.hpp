@@ -26,23 +26,4 @@ class LLA_CORE_API AESCryptoService
     ByteVector adjust_iv(const ByteVector &iv);
 
 };
-
-/**
- * Interface that should be implemented by plugin that provide cryptographic
- * service.
- *
- * Instance of this class are loaded the AESCryptoService and
- * the plugin manager in order to use cryptographic backend that match
- * the KeyStorage of a given key.
- */
-class LLA_CORE_API IAESCryptoService
-{
-  public:
-    virtual ~IAESCryptoService() = default;
-    virtual ByteVector aes_encrypt(const ByteVector &data, const ByteVector &iv,
-                                   std::shared_ptr<Key> key) = 0;
-
-    virtual ByteVector aes_decrypt(const ByteVector &data, const ByteVector &iv,
-                                   std::shared_ptr<Key> key) = 0;
-};
 }

@@ -69,9 +69,8 @@ using ReaderServicePtr = std::shared_ptr<ReaderService>;
 class RemoteCrypto;
 using RemoteCryptoPtr = std::shared_ptr<RemoteCrypto>;
 
-class IAESCryptoService;
-using IAESCryptoServicePtr = std::shared_ptr<IAESCryptoService>;
-
+class PKCSConnection;
+using PKCSConnectionPtr = std::shared_ptr<PKCSConnection>;
 
 class TLV;
 using TLVPtr = std::shared_ptr<TLV>;

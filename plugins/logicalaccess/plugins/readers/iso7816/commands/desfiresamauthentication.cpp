@@ -18,6 +18,11 @@ DESFireSAMAuthentication::DESFireSAMAuthentication(
 {
 }
 
+std::shared_ptr<SAMChip> DESFireSAMAuthentication::getSAMChip() const
+{
+    return commands_.getSAMChip(storage_->getContextName());
+}
+
 bool DESFireSAMAuthentication::supportsAuthentication(DESFireAuthenticationMode mode) const
 {
     if (storage_->getUseOfflineCrypto() ||
@@ -47,7 +52,7 @@ DESFireAuthenticationResult DESFireSAMAuthentication::authenticate(
     EXCEPTION_ASSERT_WITH_LOG(storage_ && key && key->getKeyStorage() == storage_,
                               LibLogicalAccessException,
                               "SAM authentication requires a key in the selected SAM storage.");
-    EXCEPTION_ASSERT_WITH_LOG(commands_.getSAMChip(), LibLogicalAccessException,
+    EXCEPTION_ASSERT_WITH_LOG(getSAMChip(), LibLogicalAccessException,
                               "SAMKeyStorage set on the key but no SAM reader has been set.");
     auto crypto = commands_.getDESFireChip()->getCrypto();
     crypto->setKey(crypto->d_currentAid, 0, keyno, key);
@@ -119,7 +124,7 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
     unsigned char p1 = 0x00; // 0x02 if selectApplication has been proceed
     std::shared_ptr<DESFireCrypto> crypto = commands_.getDESFireChip()->getCrypto();
 
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV2" && !std::dynamic_pointer_cast<NXPAV2KeyDiversification>(key->getKeyDiversification()))
+    if (getSAMChip()->getCardType() == "SAM_AV2" && !std::dynamic_pointer_cast<NXPAV2KeyDiversification>(key->getKeyDiversification()))
     {
         LOG(LogLevel::INFOS) << "Start AuthenticationPICC in purpose to fix SAM state "
                                 "(NXP SAM Documentation 3.5)";
@@ -130,7 +135,7 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
                 0x80, 0x0a, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(randomAuthenticatePICC);
         }
         catch (std::exception &)
@@ -142,7 +147,7 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
             // Cancel SAM authentication with dummy command, but ignore return
             ByteVector cmd_vector = {0x80, 0xaf, 0x00, 0x00, 0x00};
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(cmd_vector);
         }
         catch (std::exception &)
@@ -178,15 +183,15 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
     {
         try
         {
-            if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+            if (getSAMChip()->getCardType() == "SAM_AV1")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector);
-            else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+            else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector, true, false, true);
             break;
         }
@@ -200,7 +205,7 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
             // SAM av2 often fail even if parameters are correct for during
             // diversification av2
             LOG(LogLevel::WARNINGS) << "try to auth with SAM P1: " << trytoreconnect;
-            commands_.getSAMChip()
+            getSAMChip()
                 ->getCommands()
                 ->getReaderCardAdapter()
                 ->getDataTransport()
@@ -234,15 +239,15 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
         {
             unsigned char resetcmd[] = {0x80, 0xaf, 0x00, 0x00, 0x00};
             cmd_vector.assign(resetcmd, resetcmd + 5);
-            if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+            if (getSAMChip()->getCardType() == "SAM_AV1")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector);
-            else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+            else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector);
         }
         catch (std::exception &)
@@ -260,30 +265,30 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
                              (unsigned char)(encRPICC2RPCD2a.size())};
     cmd_vector.assign(cmdp2, cmdp2 + 5);
     cmd_vector.insert(cmd_vector.end(), encRPICC2RPCD2a.begin(), encRPICC2RPCD2a.end());
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+    if (getSAMChip()->getCardType() == "SAM_AV1")
         apduresult =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(cmd_vector);
-    else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
         apduresult =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(cmd_vector, false, true, true);
     if (apduresult.size() < 2 || apduresult[apduresult.size() - 2] != 0x90 ||
         apduresult.back() != 0x00)
         THROW_EXCEPTION_WITH_LOG(CardException, "sam_iso_authenticate P2 failed.");
 
     crypto->d_currentKeyNo = keyno;
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+    if (getSAMChip()->getCardType() == "SAM_AV1")
         crypto->d_sessionKey =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->dumpSessionKey();
-    else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
         crypto->d_sessionKey =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->dumpSessionKey();
 
     LOG(LogLevel::INFOS) << "Session key length: " << crypto->d_sessionKey.size();
@@ -299,21 +304,21 @@ void DESFireSAMAuthentication::authenticateEV2First(uint8_t keyno,
     EXCEPTION_ASSERT_WITH_LOG(key->getKeyType() == DESFireKeyType::DF_KEY_AES,
                               LibLogicalAccessException,
                               "Invalid key type: expected DF_KEY_AES");
-    EXCEPTION_ASSERT_WITH_LOG(commands_.getSAMChip() != nullptr && (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3"),
+    EXCEPTION_ASSERT_WITH_LOG(getSAMChip() != nullptr && (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3"),
                               LibLogicalAccessException,
                               "SAM AV2/AV3 is needed for DESFireEV2");
 
     auto crypto =
         std::dynamic_pointer_cast<DESFireEV2Crypto>(commands_.getDESFireChip()->getCrypto());
 
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV2")
+    if (getSAMChip()->getCardType() == "SAM_AV2")
     {
         ev1.authenticateAES(keyno); // this should be removed, we keep it as a safekeeper for now to easer auth error analyze.
         const auto rndPcd = RandomHelper::bytes(16);
 
         // activate offline crypto with SAM
         auto samAV2Cmd =
-            std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(commands_.getSAMChip()->getCommands());
+            std::dynamic_pointer_cast<SAMAV2ISO7816Commands>(getSAMChip()->getCommands());
         samAV2Cmd->activateOfflineKey(storage_->getKeySlot(), key->getKeyVersion(),
                                     diversify);
 
@@ -432,15 +437,15 @@ ByteVector DESFireSAMAuthentication::authenticateP1(std::shared_ptr<DESFireKey> 
     {
         try
         {
-            if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+            if (getSAMChip()->getCardType() == "SAM_AV1")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector);
-            else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+            else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
                 apduresult = std::dynamic_pointer_cast<
                                  SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                                 commands_.getSAMChip()->getCommands())
+                                 getSAMChip()->getCommands())
                                  ->transmit(cmd_vector, true, false, true);
             break;
         }
@@ -454,7 +459,7 @@ ByteVector DESFireSAMAuthentication::authenticateP1(std::shared_ptr<DESFireKey> 
             // SAM av2 often fail even if parameters are correct for during
             // diversification av2
             LOG(LogLevel::WARNINGS) << "try to auth with SAM P1: " << trytoreconnect;
-            commands_.getSAMChip()
+            getSAMChip()
                 ->getCommands()
                 ->getReaderCardAdapter()
                 ->getDataTransport()
@@ -477,30 +482,30 @@ void DESFireSAMAuthentication::authenticateP2(unsigned char keyno,
     ByteVector cmd_vector = {0x80, 0x0a, 0x00, 0x00, static_cast<uint8_t>(rndap.size())};
     cmd_vector.insert(cmd_vector.end(), rndap.begin(), rndap.end());
     ByteVector apduresult;
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+    if (getSAMChip()->getCardType() == "SAM_AV1")
         apduresult =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(cmd_vector);
-    else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
         apduresult =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->transmit(cmd_vector, false, true, true);
     if (apduresult.size() != 2 || apduresult[0] != 0x90 || apduresult[1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(CardException, "sam authenticate P2 failed.");
 
-    if (commands_.getSAMChip()->getCardType() == "SAM_AV1")
+    if (getSAMChip()->getCardType() == "SAM_AV1")
     {
         crypto->d_sessionKey =
             std::dynamic_pointer_cast<SAMCommands<KeyEntryAV1Information, SETAV1>>(
-                commands_.getSAMChip()->getCommands())
+                getSAMChip()->getCommands())
                 ->dumpSessionKey();
     }
-    else if (commands_.getSAMChip()->getCardType() == "SAM_AV2" || commands_.getSAMChip()->getCardType() == "SAM_AV3")
+    else if (getSAMChip()->getCardType() == "SAM_AV2" || getSAMChip()->getCardType() == "SAM_AV3")
     {
         auto data = std::dynamic_pointer_cast<SAMCommands<KeyEntryAV2Information, SETAV2>>(
-                        commands_.getSAMChip()->getCommands())->dumpSessionKey();
+                        getSAMChip()->getCommands())->dumpSessionKey();
         crypto->d_sessionKey = data;
     }
     crypto->d_currentKeyNo = keyno;

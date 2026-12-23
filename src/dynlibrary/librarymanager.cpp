@@ -4,6 +4,7 @@
 #include <boost/system/error_code.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <map>
@@ -24,6 +25,8 @@
 #include <logicalaccess/plugins/llacommon/settings.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/utils.hpp>
+#include <logicalaccess/services/pkcs_connection.hpp>
+#include <logicalaccess/cards/keystoragecontext.hpp>
 
 namespace logicalaccess
 {
@@ -493,6 +496,22 @@ std::shared_ptr<Commands> LibraryManager::getCommands(const std::string &extende
 }
 
 // ----------------------------------------
+// Key storage contexts
+// ----------------------------------------
+
+std::shared_ptr<KeyStorageContext> LibraryManager::getKeyStorageContext(const std::string &storageType)
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const std::string symbolName = "get" + storageType + "KeyStorageContext";
+
+    void *symbol = nullptr;
+    std::shared_ptr<IDynLibrary> library = findLibraryForSymbol(symbolName, READERS_TYPE, &symbol);
+
+    using ContextFactory = void (*)(std::shared_ptr<KeyStorageContext> *);
+    return createFromFactory<KeyStorageContext, ContextFactory>(library, symbol, symbolName, "Key storage context", storageType);
+}
+
+// ----------------------------------------
 // Data transport
 // ----------------------------------------
 
@@ -909,51 +928,83 @@ ReaderServicePtr LibraryManager::getReaderService(ReaderUnitPtr reader, ReaderSe
 }
 
 // ----------------------------------------
-// PKCS AES crypto service
+// PKCS#11 connection
 // ----------------------------------------
 
-std::shared_ptr<IAESCryptoService> LibraryManager::getPKCSAESCrypto(
-    const std::string &pkcs_library_shared_object_path, const std::unordered_map<std::string, std::string> &pkcs_properties)
+void LibraryManager::setPKCSEnvironment(const std::string &libraryPath, const PKCSProperties &properties)
+{
+    // Checked first, to leave the environment unchanged on error.
+    const auto current = pkcsLibraries_.find(libraryPath);
+    if (current != pkcsLibraries_.end())
+    {
+        if (current->second != properties)
+            throw LibLogicalAccessException("The PKCS#11 library is already in use with other properties: " +
+                                            libraryPath);
+        return;
+    }
+    for (const auto &library : pkcsLibraries_)
+    {
+        for (const auto &property : properties)
+        {
+            const auto used = library.second.find(property.first);
+            if (used != library.second.end() && used->second != property.second)
+                throw LibLogicalAccessException("The PKCS#11 property " + property.first +
+                                                " is already in use with another value by " + library.first);
+        }
+    }
+
+    for (const auto &property : properties)
+    {
+        // Keep the variables of the environment, but replace ours: a previous attempt to load a library may
+        // have failed because of a wrong value.
+        const bool ours = pkcsVariables_.count(property.first) != 0;
+        if (!ours && getenv(property.first.c_str()) != nullptr)
+            continue;
+        if (portable_setenv(property.first.c_str(), property.second.c_str(), 1) != 0)
+            LOG(LogLevel::PLUGINS) << "Failed to set environment variable " << property.first;
+        else
+            pkcsVariables_.insert(property.first);
+    }
+}
+
+std::shared_ptr<PKCSConnection> LibraryManager::getPKCSConnection(const std::string &libraryPath,
+                                                                  const PKCSProperties &properties, size_t slotId,
+                                                                  const std::string &password)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    std::shared_ptr<IDynLibrary> cryptoLibrary;
-    IAESCryptoServicePtr pkcs_crypto;
 
     if (libLoaded_.empty())
         scanPlugins();
 
-    // Configure the environment before invoking the PKCS plugin. overwrite = 0 preserves existing environment variables
-    for (const auto &prop : pkcs_properties)
+    // Give the same path to the same file. A name without a folder is left to the system, which searches for it.
+    std::string path = libraryPath;
+    if (boost::filesystem::path(libraryPath).has_parent_path())
     {
-        if (portable_setenv(prop.first.c_str(), prop.second.c_str(), 0) != 0)
-            LOG(LogLevel::PLUGINS) << "Failed to set environment variable " << prop.first;
+        boost::system::error_code error;
+        const auto canonical = boost::filesystem::canonical(libraryPath, error);
+        if (!error)
+            path = canonical.string();
     }
 
-    using PKCSAESCryptoFactory = void (*)(IAESCryptoServicePtr &, const std::string &);
+    using PKCSConnectionFactory = void (*)(PKCSConnectionPtr &, const std::string &, size_t, const std::string &);
 
-    for (const auto &provider : librariesProviding(libLoaded_, "getPKCSAESCrypto"))
+    for (const auto &provider : librariesProviding(libLoaded_, "getPKCSConnection"))
     {
-        auto factory = toFunctionPointer<PKCSAESCryptoFactory>(provider.symbol);
+        auto factory = toFunctionPointer<PKCSConnectionFactory>(provider.symbol);
+        PKCSConnectionPtr connection;
 
-        invokePlugin(provider.filename, "getPKCSAESCrypto", [&factory, &pkcs_crypto, &pkcs_library_shared_object_path]()
-                     { factory(pkcs_crypto, pkcs_library_shared_object_path); });
+        setPKCSEnvironment(path, properties);
+        invokePlugin(provider.filename, "getPKCSConnection", [&]() { factory(connection, path, slotId, password); });
 
-        if (pkcs_crypto)
+        if (connection)
         {
-            cryptoLibrary = provider.library;
-            break;
+            pkcsLibraries_[path] = properties;
+            return retainLibrary(connection, provider.library);
         }
     }
 
-    if (!pkcs_crypto)
-    {
-        LOG(LogLevel::ERRORS) << "Cannot retrieve PKCSAESCrypto implementation for " << pkcs_library_shared_object_path;
-        throw LibLogicalAccessException("Cannot retrieve PKCSAESCrypto implementation");
-    }
-
-    LOG(LogLevel::INFOS) << "PKCS AES crypto service initialized from "
-                         << pkcs_library_shared_object_path;
-    return retainLibrary(pkcs_crypto, cryptoLibrary);
+    LOG(LogLevel::ERRORS) << "No plugin provides PKCS#11 connections";
+    throw LibLogicalAccessException("Cannot use PKCS#11: the PKCS plugin is missing");
 }
 
 }

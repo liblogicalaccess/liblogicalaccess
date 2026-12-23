@@ -264,6 +264,16 @@ bool OSDPReaderUnit::connectToReader()
         m_commands->setKeypadEventHandler(
             std::bind(&OSDPReaderUnit::onKeypadEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
         m_commands->setTamperEventHandler(std::bind(&OSDPReaderUnit::onTamperEvent, this, std::placeholders::_1, std::placeholders::_2));
+
+        try
+        {
+            openKeyStorageContexts();
+        }
+        catch (...)
+        {
+            getDataTransport()->disconnect();
+            throw;
+        }
     }
 
     return ret;
@@ -307,6 +317,7 @@ void OSDPReaderUnit::onTamperEvent(bool tamperStatus, bool /*powerFailure*/)
 
 void OSDPReaderUnit::disconnectFromReader()
 {
+    closeKeyStorageContexts();
     getDataTransport()->disconnect();
 }
 

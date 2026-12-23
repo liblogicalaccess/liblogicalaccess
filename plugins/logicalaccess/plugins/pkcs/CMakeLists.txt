@@ -6,7 +6,7 @@ if (MSVC)
     add_definitions(-DVERSION_PRODUCTNAME_VALUE="${VERSION_PRODUCTNAME_VALUE}")
 endif ()
 
-set(SRCS libraryentry.cpp)
+set(SRCS libraryentry.cpp sessionpool.cpp)
 
 add_library(
         pkcscryptounified

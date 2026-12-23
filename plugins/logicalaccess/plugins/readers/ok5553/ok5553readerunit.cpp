@@ -334,12 +334,26 @@ bool OK5553ReaderUnit::connectToReader()
         setDataTransport(dataTransport);
     }
 
-    return getDataTransport()->connect();
+    const bool connected = getDataTransport()->connect();
+    if (connected)
+    {
+        try
+        {
+            openKeyStorageContexts();
+        }
+        catch (...)
+        {
+            getDataTransport()->disconnect();
+            throw;
+        }
+    }
+    return connected;
 }
 
 void OK5553ReaderUnit::disconnectFromReader()
 {
     LOG(LogLevel::INFOS) << "Starting disconnection to reader...";
+    closeKeyStorageContexts();
     getDataTransport()->disconnect();
 }
 

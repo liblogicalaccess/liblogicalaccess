@@ -1,16 +1,29 @@
 #pragma once
 
 #include <logicalaccess/cards/keystorage.hpp>
-#include <unordered_map>
 
 namespace logicalaccess
 {
+class PKCSKeyStorageContext;
+
 /**
- * A storage to represent a key store in a PKCS token.
+ * A storage to represent a key stored in a PKCS#11 token.
+ *
+ * It only identifies the key. The token is described by a PKCSKeyStorageContext, which the
+ * storage refers to by name. The storage must be bound to this context before it can be
+ * used: card commands do it with the contexts of the reader configuration, and
+ * bindKeyStorage() can be used otherwise.
  */
 class LLA_CORE_API PKCSKeyStorage : public KeyStorage
 {
   public:
+    PKCSKeyStorage() = default;
+
+    /**
+     * Bind a storage to a context. See bindKeyStorage().
+     */
+    PKCSKeyStorage(const PKCSKeyStorage &storage, std::shared_ptr<PKCSKeyStorageContext> context);
+
     KeyStorageType getType() const override
     {
         return KST_PKCS;
@@ -21,6 +34,18 @@ class LLA_CORE_API PKCSKeyStorage : public KeyStorage
                           std::shared_ptr<Key> key) override;
     ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
                           std::shared_ptr<Key> key) override;
+
+    bool needsContext() const override { return context_ == nullptr; }
+    std::string getContextName() const override { return context_name_; }
+
+    /**
+     * The name of the PKCSKeyStorageContext to use. It can be empty, as the one of a context.
+     */
+    void set_context_name(const std::string &name)
+    {
+        context_name_ = name;
+        context_.reset();
+    }
 
     std::string getDefaultXmlNodeName() const override
     {
@@ -41,78 +66,18 @@ class LLA_CORE_API PKCSKeyStorage : public KeyStorage
         pkcs_object_id_ = keyid;
     }
 
-    size_t get_slot_id() const
-    {
-        return slot_id_;
-    }
-
-    void set_slot_id(size_t slot_id)
-    {
-        slot_id_ = slot_id;
-    }
-
-    const std::string &get_pkcs_session_password() const
-    {
-        return pkcs_session_password_;
-    }
-
-    void set_pkcs_session_password(const std::string &pwd)
-    {
-        pkcs_session_password_ = pwd;
-    }
-
-    const std::unordered_map<std::string, std::string> &get_pkcs_properties() const
-    {
-        return pkcs_properties_;
-    }
-
-    void set_pkcs_properties(const std::unordered_map<std::string, std::string> &d)
-    {
-        pkcs_properties_ = d;
-    }
-
-    const std::string &get_pkcs_shared_object_path() const
-    {
-        return pkcs_library_shared_object_path_;
-    }
-
-    void set_pkcs_shared_object_path(const std::string &d)
-    {
-        pkcs_library_shared_object_path_ = d;
-    }
-
   private:
+    PKCSKeyStorageContext &boundContext() const;
+
     /**
      * The CKA_ID attribute value that represent
      * the ID of the key on the PKCS token.
      */
     ByteVector pkcs_object_id_;
 
-    // Password to log into the PKCS session.
-    // This might be serialized in cleartext, which is bad.
-    // Changing that will need LLA refactoring.
-    std::string pkcs_session_password_;
+    std::string context_name_;
 
-    /*
-     * PKCS Token slot id.
-     */
-    size_t slot_id_ = 0;
-
-    // The following value should not lives in the KeyStorage object.
-    // But until we can refactor the cryptographic API of LLA, this will
-    // have to do.
-
-    // cppkcs will ignore the value of env_PROTECCIO_CONF_DIR_ and
-    // pkcs_library_shared_object_path_ if the underlying was already
-    // loaded. env_PROTECCIO_CONF_DIR_ is also ignored if the environment
-    // variable is already set.
-
-    // The value that we will set to the PROTECCIO_CONF_DIR
-    // environment variable (and others). This is needed by the
-    // atosnethsm PKCS library implementation.
-    std::unordered_map<std::string, std::string> pkcs_properties_;
-
-    // Path to the PKCS shared object that the cppkcs library will use.
-    std::string pkcs_library_shared_object_path_;
+    // Not serialized.
+    std::shared_ptr<PKCSKeyStorageContext> context_;
 };
 }
