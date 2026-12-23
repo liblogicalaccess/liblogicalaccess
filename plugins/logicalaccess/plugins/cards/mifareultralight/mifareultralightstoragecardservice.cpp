@@ -68,6 +68,14 @@ void MifareUltralightStorageCardService::writeData(
         dataPages.resize(buflen, 0x00);
         copy(data.begin(), data.end(), dataPages.begin() + mLocation->byte_);
 
+        if (mAi && mAi->lockPage)
+        {
+            // Throws if a page can't be locked, before anything is written.
+            int lockBlock = 0;
+            for (int i = mLocation->page; i < mLocation->page + nbPages; ++i)
+                getMifareUltralightChip()->getLockBits(i, lockBlock);
+        }
+
         if (behaviorFlags & CB_AUTOSWITCHAREA)
         {
             getMifareUltralightChip()->getMifareUltralightCommands()->writePages(

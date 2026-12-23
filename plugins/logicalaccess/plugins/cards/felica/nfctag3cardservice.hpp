@@ -46,6 +46,16 @@ class LLA_CARDS_FELICA_API NFCTag3CardService : public NFCTagCardService
     void eraseNDEF() override;
 
   protected:
+    /**
+     * \brief Read and check the Attribute Information block: it describes the NDEF data.
+     */
+    ByteVector readAttributes();
+
+    /**
+     * \brief Update the checksum of the Attribute Information block and write it.
+     */
+    void writeAttributes(ByteVector attributes);
+
     std::shared_ptr<FeliCaChip> getFeliCaChip() const
     {
         return std::dynamic_pointer_cast<FeliCaChip>(getChip());

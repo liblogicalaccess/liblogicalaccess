@@ -30,21 +30,15 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCCommands
 
     /**
      * \brief Change the chip authentication key.
-     * \param aiToWrite The access information to write.
+     * \param aiToWrite The access information to write. If its key is empty, the key of the card isn't changed.
      */
     void changeKey(std::shared_ptr<AccessInfo> aiToWrite);
 
     /**
      * \brief Change the chip authentication key.
-     * \param key The new key.
+     * \param key The new key. If it is empty, the key of the card isn't changed.
      */
     virtual void changeKey(std::shared_ptr<TripleDESKey> key);
-
-    /**
-     * \brief Set a page as read-only.
-     * \param page The page to lock.
-     */
-    virtual void lockPage(int page);
 
     /**
      * \brief Authenticate to the chip.

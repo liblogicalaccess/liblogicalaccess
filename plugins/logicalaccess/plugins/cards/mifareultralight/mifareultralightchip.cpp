@@ -87,6 +87,23 @@ std::string MifareUltralightChip::getModelName()
     }
 }
 
+ByteVector MifareUltralightChip::singleBit(int byte, int bit)
+{
+    ByteVector block(4, 0x00);
+    block[byte] = static_cast<unsigned char>(1 << bit);
+    return block;
+}
+
+ByteVector MifareUltralightChip::getLockBits(int page, int &lockBlock)
+{
+    // Setting a wrong lock bit can't be undone, so nothing is guessed.
+    EXCEPTION_ASSERT_WITH_LOG(page >= 3 && page <= 15, std::invalid_argument,
+                              "Page " + std::to_string(page) +
+                                  " can't be locked on this card.");
+    lockBlock = 2;
+    return singleBit(2 + page / 8, page % 8);
+}
+
 bool MifareUltralightChip::canWriteBlock(int block) const
 {
     return block > 2;

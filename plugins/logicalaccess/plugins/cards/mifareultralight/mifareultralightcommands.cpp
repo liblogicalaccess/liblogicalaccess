@@ -71,17 +71,11 @@ void MifareUltralightCommands::writePages(int start_page, int stop_page,
 
 void MifareUltralightCommands::lockPage(int page)
 {
-    ByteVector lockbits(4, 0x00);
-
-    if (page >= 3 && page <= 7)
-    {
-        lockbits[2] |= static_cast<unsigned char>(1 << page);
-    }
-    else if (page >= 8 && page <= 15)
-    {
-        lockbits[3] |= static_cast<unsigned char>(1 << (page - 8));
-    }
-
-    writePage(2, lockbits);
+    const auto chip = getMifareUltralightChip();
+    EXCEPTION_ASSERT_WITH_LOG(chip, LibLogicalAccessException,
+                              "The card must be known to lock a page.");
+    int lockBlock             = 0;
+    const ByteVector lockBits = chip->getLockBits(page, lockBlock);
+    writePage(lockBlock, lockBits);
 }
 }

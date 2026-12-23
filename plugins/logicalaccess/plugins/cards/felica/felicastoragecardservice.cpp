@@ -36,13 +36,12 @@ void FeliCaStorageCardService::erase(std::shared_ptr<Location> location,
     EXCEPTION_ASSERT_WITH_LOG(cmd, CardException,
                               "FeliCa commands not implemented on this reader.");
 
-    std::vector<unsigned short> blocks;
-    for (unsigned short i = flocation->block; i < 14; ++i)
+    // One by one: many cards can't write several blocks at once.
+    for (int i = flocation->block; i < 14; ++i)
     {
-        blocks.push_back(i);
+        cmd->write(flocation->code, static_cast<unsigned short>(i),
+                   ByteVector(16, 0x00));
     }
-    ByteVector data(blocks.size() * 16, 0x00);
-    cmd->write(flocation->code, blocks, data);
 }
 
 void FeliCaStorageCardService::writeData(std::shared_ptr<Location> location,

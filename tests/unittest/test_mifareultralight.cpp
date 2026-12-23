@@ -451,3 +451,116 @@ TYPED_TEST(MifareUltralightAccessInfos, XmlRoundTrip)
     copy.unSerialize(tree.get_child(original.getDefaultXmlNodeName()));
     EXPECT_TRUE(copy == original);
 }
+
+namespace
+{
+/// Locks a page through the storage service and returns the bytes written to the card.
+ByteVector lockedBy(Bench &b, int number,
+                    std::shared_ptr<MifareUltralightAccessInfo> toWrite =
+                        std::make_shared<MifareUltralightAccessInfo>())
+{
+    toWrite->lockPage = true;
+    b.card->writes.clear();
+    std::dynamic_pointer_cast<StorageCardService>(b.chip->getService(CST_STORAGE))
+        ->writeData(page(number), nullptr, toWrite, ByteVector(4, 0x00), CB_DEFAULT);
+    if (b.card->writes.size() != 2)
+        return {};
+    const int lockPage = b.card->writes.back();
+    ByteVector result  = {static_cast<unsigned char>(lockPage)};
+    result.insert(result.end(), b.card->memory.begin() + lockPage * 4,
+                  b.card->memory.begin() + lockPage * 4 + 4);
+    return result;
+}
+}
+
+TEST(MifareUltralightLock, StaticLockBytes)
+{
+    Bench b(16);
+    b.connect();
+    EXPECT_EQ((ByteVector{2, 0x00, 0x00, 0x10, 0x00}), lockedBy(b, 4));
+    EXPECT_EQ((ByteVector{2, 0x00, 0x00, 0x00, 0x80}), lockedBy(b, 15));
+}
+
+TEST(MifareUltralightLock, DynamicLockBytes)
+{
+    // MF0ULx1 figure 9, NTAG210/212 figure 8, NTAG213/215/216 figures 10 to 12.
+    const ByteVector NTAG213 = {0x00, 0x04, 0x04, 0x02, 0x01, 0x00, 0x0F, 0x03};
+    const ByteVector NTAG216 = {0x00, 0x04, 0x04, 0x02, 0x01, 0x00, 0x13, 0x03};
+    struct Case
+    {
+        ByteVector version;
+        int pages, page;
+        ByteVector expected;
+    };
+    for (const Case &c : {Case{UL21, 41, 4, {2, 0x00, 0x00, 0x10, 0x00}},
+                          Case{UL21, 41, 16, {36, 0x01, 0x00, 0x00, 0x00}},
+                          Case{UL21, 41, 31, {36, 0x80, 0x00, 0x00, 0x00}},
+                          Case{UL21, 41, 35, {36, 0x00, 0x02, 0x00, 0x00}},
+                          Case{NTAG212, 41, 35, {36, 0x00, 0x02, 0x00, 0x00}},
+                          Case{NTAG213, 45, 39, {40, 0x00, 0x08, 0x00, 0x00}},
+                          Case{NTAG215, 135, 31, {130, 0x01, 0x00, 0x00, 0x00}},
+                          Case{NTAG215, 135, 129, {130, 0x80, 0x00, 0x00, 0x00}},
+                          Case{NTAG216, 231, 225, {226, 0x00, 0x20, 0x00, 0x00}}})
+    {
+        EV1Bench b(c.version, c.pages);
+        EXPECT_EQ(c.expected, lockedBy(b, c.page)) << c.pages << " pages, " << c.page;
+    }
+}
+
+TEST(MifareUltralightLock, UltralightC)
+{
+    // MF0ICU2 datasheet, lock bytes 2 and 3.
+    Bench b(48, DEFAULT_KEY);
+    b.connect();
+    auto ai = std::make_shared<MifareUltralightCAccessInfo>();
+    ai->key = nullptr; // Keep the key of the card.
+    EXPECT_EQ((ByteVector{2, 0x00, 0x00, 0x10, 0x00}), lockedBy(b, 4, ai));
+    EXPECT_EQ((ByteVector{40, 0x02, 0x00, 0x00, 0x00}), lockedBy(b, 16, ai));
+    EXPECT_EQ((ByteVector{40, 0x80, 0x00, 0x00, 0x00}), lockedBy(b, 39, ai));
+}
+
+TEST(MifareUltralightLock, PagesWithoutLockBitAreRefused)
+{
+    Bench plain(16);
+    plain.connect();
+    EV1Bench ul11(UL11, 20), ul21(UL21, 41);
+    for (const auto &commands : {plain.chip->getMifareUltralightCommands(),
+                                 ul11.chip->getMifareUltralightCommands()})
+    {
+        EXPECT_THROW(commands->lockPage(2), std::invalid_argument);
+        EXPECT_THROW(commands->lockPage(16), std::invalid_argument);
+    }
+    EXPECT_THROW(ul21.chip->getMifareUltralightCommands()->lockPage(36),
+                 std::invalid_argument);
+    EXPECT_TRUE(plain.card->writes.empty());
+    EXPECT_TRUE(ul11.card->writes.empty());
+    EXPECT_TRUE(ul21.card->writes.empty());
+
+    // The data isn't written either.
+    auto toWrite      = std::make_shared<MifareUltralightAccessInfo>();
+    toWrite->lockPage = true;
+    EXPECT_THROW(std::dynamic_pointer_cast<StorageCardService>(
+                     ul21.chip->getService(CST_STORAGE))
+                     ->writeData(page(36), nullptr, toWrite, ByteVector(4), CB_DEFAULT),
+                 std::invalid_argument);
+    EXPECT_TRUE(ul21.card->writes.empty());
+}
+
+TEST(MifareUltralightC, EmptyKeyDoesNotChangeTheKeyOfTheCard)
+{
+    Bench b(48, DEFAULT_KEY);
+    b.connect();
+    const auto storage = std::dynamic_pointer_cast<StorageCardService>(
+        b.chip->getService(CST_STORAGE));
+    auto ai = std::make_shared<MifareUltralightCAccessInfo>();
+    ASSERT_TRUE(ai->key->isEmpty());
+
+    storage->writeData(page(4), nullptr, ai, ByteVector(4, 0x55), CB_DEFAULT);
+    EXPECT_EQ(std::vector<int>{4}, b.card->writes);
+
+    // A key of zeros can still be written, if it is explicit.
+    b.card->writes.clear();
+    ai->key->fromString("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00");
+    storage->writeData(page(4), nullptr, ai, ByteVector(4, 0x55), CB_DEFAULT);
+    EXPECT_EQ((std::vector<int>{4, 44, 45, 46, 47}), b.card->writes);
+}

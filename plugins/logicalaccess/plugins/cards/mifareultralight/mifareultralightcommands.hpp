@@ -56,7 +56,11 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCommands : public Commands
     virtual void writePages(int start_page, int stop_page, const ByteVector &buf);
 
     /**
-     * \brief Set a page as read-only.
+     * \brief Set a page as read-only. This can't be undone.
+     *
+     * From page 16, the card can only lock groups of pages: 2 pages on Mifare
+     * Ultralight EV1, NTAG212 and NTAG213, 4 on Ultralight C, 16 on NTAG215 and NTAG216.
+     *
      * \param page The page to lock.
      */
     virtual void lockPage(int page);

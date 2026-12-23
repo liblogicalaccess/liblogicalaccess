@@ -98,6 +98,18 @@ unsigned short MifareUltralightEV1Chip::getNbDataBlocks()
     return loadModel() ? d_model->nbDataBlocks : MifareUltralightChip::getNbDataBlocks();
 }
 
+ByteVector MifareUltralightEV1Chip::getLockBits(int page, int &lockBlock)
+{
+    if (page < 16 || !loadModel() || page >= 4 + d_model->nbUserBlocks)
+        return MifareUltralightChip::getLockBits(page, lockBlock);
+
+    // The dynamic lock bytes follow the user memory.
+    lockBlock              = 4 + d_model->nbUserBlocks;
+    const int pagesPerBit  = d_model->nbUserBlocks > 36 ? 16 : 2;
+    const int bit          = (page - 16) / pagesPerBit;
+    return singleBit(bit / 8, bit % 8);
+}
+
 int MifareUltralightEV1Chip::getPasswordBlock()
 {
     EXCEPTION_ASSERT_WITH_LOG(loadModel(), CardException,

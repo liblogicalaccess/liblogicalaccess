@@ -36,6 +36,9 @@ ATRParser::ATRParser(const ByteVector &atr)
     register_hardcoded_atr("3BF79100FF918171FE40004120001177818040", "DESFire");
     register_hardcoded_atr("3BF59100FF918171FE4000410x0000000005", "MifareUltralight");
     register_hardcoded_atr("3B8C80010443FD", "FeliCa");
+    // ACS ACR122U: FeliCa 212K and 424K
+    register_hardcoded_atr("3B8F8001804F0CA00000030603F011000000008A", "FeliCa");
+    register_hardcoded_atr("3B8F8001804F0CA00000030603F0120000000089", "FeliCa");
     register_hardcoded_atr("3B8F80010031B86404B0ECC1739401808290000E", "CPS3");
     register_hardcoded_atr("3B8F8001804F0CA0000003060B00120000000071", "TagIt");
     register_hardcoded_atr("3B8F8001804F0CA00000030603F004000000009F", "Topaz");

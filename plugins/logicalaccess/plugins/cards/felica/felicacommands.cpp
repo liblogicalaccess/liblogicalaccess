@@ -6,6 +6,7 @@
 
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/cards/felica/felicacommands.hpp>
 
 namespace logicalaccess
@@ -55,5 +56,23 @@ void FeliCaCommands::write(unsigned short code, const std::vector<unsigned short
     codes.push_back(code);
 
     write(codes, blocks, data);
+}
+
+ByteVector FeliCaCommands::completeBlocks(const std::vector<unsigned short> &blocks,
+                                          ByteVector data)
+{
+    EXCEPTION_ASSERT_WITH_LOG(!blocks.empty() && (data.size() + 15) / 16 == blocks.size(),
+                              std::invalid_argument,
+                              "The data must fill the blocks to write.");
+    // Only whole blocks can be written.
+    data.resize(16 * blocks.size(), 0x00);
+    return data;
+}
+
+void FeliCaCommands::checkStatusFlags(unsigned char flag1, unsigned char flag2)
+{
+    EXCEPTION_ASSERT_WITH_LOG(flag1 == 0x00, CardException,
+                              "The card refused the command. Status flags: " +
+                                  BufferHelper::getHex(ByteVector{flag1, flag2}));
 }
 }

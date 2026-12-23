@@ -81,6 +81,18 @@ class LLA_CARDS_FELICA_API FeliCaCommands : public Commands
     virtual void write(const std::vector<unsigned short> &codes,
                        const std::vector<unsigned short> &blocks,
                        const ByteVector &data) = 0;
+
+  protected:
+    /**
+     * \brief Check that the data matches the blocks to write, and complete the last one.
+     */
+    static ByteVector completeBlocks(const std::vector<unsigned short> &blocks,
+                                     ByteVector data);
+
+    /**
+     * \brief Throw a CardException if the card reports an error.
+     */
+    static void checkStatusFlags(unsigned char flag1, unsigned char flag2);
 };
 }
 

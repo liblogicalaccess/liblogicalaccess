@@ -75,6 +75,18 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightChip : public Chip
     virtual unsigned short getNbDataBlocks();
 
     /**
+     * \brief Get what to write to set a page as read-only.
+     *
+     * From page 16, a lock bit covers a group of pages: they are all locked.
+     *
+     * \param page The page to lock.
+     * \param lockBlock Receives the block to write.
+     * \return The content to write. The card only adds the bits that are set.
+     * \throw std::invalid_argument The page can't be locked, or its lock bit is unknown.
+     */
+    virtual ByteVector getLockBits(int page, int &lockBlock);
+
+    /**
     * \brief Create default access informations.
     * \return Default access informations. Always null.
     */
@@ -96,6 +108,11 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightChip : public Chip
     }
 
   protected:
+    /**
+     * \brief Get a block with a single bit set.
+     */
+    static ByteVector singleBit(int byte, int bit);
+
     void addBlockNode(std::shared_ptr<LocationNode> rootNode, int block) const;
 
     /**

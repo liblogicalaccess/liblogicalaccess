@@ -12,7 +12,6 @@
 
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/myexception.hpp>
-#include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderprovider.hpp>
 
 namespace logicalaccess
@@ -132,9 +131,7 @@ void FeliCaSCMCommands::write(const std::vector<unsigned short> &codes,
                               const std::vector<unsigned short> &blocks,
                               const ByteVector &data)
 {
-    EXCEPTION_ASSERT_WITH_LOG(!blocks.empty() && (data.size() + 15) / 16 == blocks.size(),
-                              std::invalid_argument,
-                              "The data must fill the blocks to write.");
+    const ByteVector blocksData = completeBlocks(blocks, data);
 
     ByteVector cdata;
     for (unsigned int i = 0; i < codes.size(); ++i)
@@ -147,9 +144,7 @@ void FeliCaSCMCommands::write(const std::vector<unsigned short> &codes,
         cdata.push_back(static_cast<unsigned char>((blocks[i] >> 8) & 0xff));
         cdata.push_back(static_cast<unsigned char>(blocks[i] & 0xff));
     }
-    cdata.insert(cdata.end(), data.begin(), data.end());
-    // Only whole blocks can be written.
-    cdata.resize(2 * (codes.size() + blocks.size()) + 16 * blocks.size(), 0x00);
+    cdata.insert(cdata.end(), blocksData.begin(), blocksData.end());
     EXCEPTION_ASSERT_WITH_LOG(cdata.size() <= 0xff, std::invalid_argument,
                               "Too many blocks for one write command.");
 
@@ -160,9 +155,6 @@ void FeliCaSCMCommands::write(const std::vector<unsigned short> &codes,
     // First 8 bytes = IDm, then Status Flag 1 + Status Flag 2
     EXCEPTION_ASSERT_WITH_LOG(result.size() >= 10, LibLogicalAccessException,
                               "Wrong write result.");
-    EXCEPTION_ASSERT_WITH_LOG(result[8] == 0x00, CardException,
-                              "The card refused the write. Status flags: " +
-                                  BufferHelper::getHex(ByteVector(
-                                      result.begin() + 8, result.begin() + 10)));
+    checkStatusFlags(result[8], result[9]);
 }
 }

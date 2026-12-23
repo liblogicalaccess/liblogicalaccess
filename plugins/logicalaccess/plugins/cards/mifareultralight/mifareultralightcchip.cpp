@@ -35,6 +35,21 @@ unsigned short MifareUltralightCChip::getNbDataBlocks()
     return 36;
 }
 
+ByteVector MifareUltralightCChip::getLockBits(int page, int &lockBlock)
+{
+    if (page < 16 || page == 40 || page > 47)
+        return MifareUltralightChip::getLockBits(page, lockBlock);
+
+    // MF0ICU2 datasheet, table 7. Bits 0 and 4 of the first byte freeze the other bits.
+    lockBlock = 40;
+    if (page <= 27)
+        return singleBit(0, 1 + (page - 16) / 4);
+    if (page <= 39)
+        return singleBit(0, 5 + (page - 28) / 4);
+    // Counter, AUTH0 and AUTH1, then the key.
+    return singleBit(1, page >= 44 ? 7 : 4 + (page - 41));
+}
+
 std::string MifareUltralightCChip::getModelName()
 {
     return "Mifare Ultralight C";

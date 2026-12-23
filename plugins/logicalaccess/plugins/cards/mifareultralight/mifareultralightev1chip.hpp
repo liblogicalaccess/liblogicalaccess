@@ -39,6 +39,8 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightEV1Chip : public MifareUltr
 
     unsigned short getNbDataBlocks() override;
 
+    ByteVector getLockBits(int page, int &lockBlock) override;
+
     /**
      * \brief Get the block of the password. The one of the PACK follows.
      */

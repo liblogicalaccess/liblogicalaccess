@@ -64,6 +64,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/yubikeyiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/dummycommand.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/felicaacsacrcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/felicascmcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/felicaspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/id3resultchecker.hpp>
@@ -192,6 +193,8 @@ std::shared_ptr<Commands> createFeliCaCommands(PCSCReaderUnitType readerType)
 {
     switch (readerType)
     {
+    case PCSC_RUT_ACS_ACR:
+    case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<FeliCaACSACRCommands>();
     case PCSC_RUT_SCM: return std::make_shared<FeliCaSCMCommands>();
     case PCSC_RUT_SPRINGCARD: return std::make_shared<FeliCaSpringCardCommands>();
     default: return nullptr;

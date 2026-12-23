@@ -43,6 +43,8 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCChip : public MifareUltral
 
     unsigned short getNbDataBlocks() override;
 
+    ByteVector getLockBits(int page, int &lockBlock) override;
+
     /**
      * \brief Get a card service for this chip.
      * \param serviceType The card service type.
