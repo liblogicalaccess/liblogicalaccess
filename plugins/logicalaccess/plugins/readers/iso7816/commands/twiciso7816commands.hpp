@@ -49,6 +49,19 @@ class LLA_READERS_ISO7816_API TwicISO7816Commands : public ISO7816ISO7816Command
     void selectTWICApplication() override;
 
     /**
+     * \brief Select the PIV application, which has the card authentication key of legacy cards.
+     */
+    void selectPIVApplication() override;
+
+    /**
+     * \brief Have a challenge signed by the card authentication key of the selected application.
+     * \param algorithm The algorithm identifier, see PIVCardChallenge.
+     * \param challenge The data to sign.
+     * \return The signature.
+     */
+    ByteVector signChallenge(unsigned char algorithm, const ByteVector &challenge) override;
+
+    /**
      * \brief Get the Unsigned Cardholder Unique Identifier.
      * \return the data.
      */
@@ -86,6 +99,12 @@ class LLA_READERS_ISO7816_API TwicISO7816Commands : public ISO7816ISO7816Command
         command->setReaderCardAdapter(getReaderCardAdapter());
         return command;
     }
+
+  private:
+    /**
+     * \brief Select an application, and get what the card tells about it.
+     */
+    ByteVector selectApplication(const ByteVector &aid);
 };
 }
 

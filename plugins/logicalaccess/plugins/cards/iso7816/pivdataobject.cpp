@@ -40,10 +40,12 @@ PIVDataObject::PIVDataObject(uint32_t objectId, const ByteVector &data)
     : objectId_(objectId)
 {
     // Cards may use 3 bytes for the length of short elements, so it is not canonical DER.
-    elements_ = TLV::parse_tlvs_der(data, true, false);
+    content_  = data;
+    elements_ = TLV::parse_tlvs_der(content_, true, false);
     if (elements_.size() == 1 && elements_[0]->tag() == TAG_WRAPPER)
     {
-        elements_ = TLV::parse_tlvs_der(elements_[0]->value(), true, false);
+        content_  = elements_[0]->value();
+        elements_ = TLV::parse_tlvs_der(content_, true, false);
     }
 }
 
@@ -69,6 +71,7 @@ PIVDataObject PIVDataObject::fromElement(uint32_t objectId, uint8_t tag, const B
     PIVDataObject object(objectId);
     object.elements_.push_back(std::make_shared<TLV>(tag));
     object.elements_.back()->value(data);
+    object.content_ = object.elements_.back()->compute_der();
     return object;
 }
 
@@ -90,6 +93,25 @@ bool PIVDataObject::has(uint8_t tag) const
 ByteVector PIVDataObject::get(uint8_t tag) const
 {
     return TLV::get_child(elements_, tag)->value();
+}
+
+ByteVector PIVDataObject::getContentWithout(uint8_t tag) const
+{
+    ByteVector content;
+    auto begin = content_.begin();
+    for (const auto &element : elements_)
+    {
+        // Same lengths as the card, whatever their encoding.
+        const uint8_t length = *(begin + 1);
+        const auto end =
+            begin + 2 + (length & 0x80 ? length & 0x7F : 0) + element->value().size();
+        if (element->tag() != tag)
+        {
+            content.insert(content.end(), begin, end);
+        }
+        begin = end;
+    }
+    return content;
 }
 
 std::shared_ptr<FASCN200BitFormat> PIVDataObject::getFASCN() const

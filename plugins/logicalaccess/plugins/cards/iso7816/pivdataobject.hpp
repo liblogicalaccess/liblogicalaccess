@@ -39,7 +39,8 @@ enum PIVElementTag : uint8_t
 /**
  * \brief A data object read from a card, whatever the way it was read.
  *
- * Signatures are not checked: the content does not prove that the card is genuine.
+ * Signatures are not checked: the content does not prove that the card is genuine, see
+ * PIVVerifier for this.
  */
 class LLA_CARDS_ISO7816_API PIVDataObject
 {
@@ -76,6 +77,12 @@ class LLA_CARDS_ISO7816_API PIVDataObject
     ByteVector get(uint8_t tag) const;
 
     /**
+     * \brief Get the elements but one as the card encodes them, which is what is signed.
+     * \param tag The tag to leave out.
+     */
+    ByteVector getContentWithout(uint8_t tag) const;
+
+    /**
      * \brief Get the FASC-N of a CHUID.
      */
     std::shared_ptr<FASCN200BitFormat> getFASCN() const;
@@ -94,6 +101,7 @@ class LLA_CARDS_ISO7816_API PIVDataObject
     explicit PIVDataObject(uint32_t objectId);
 
     uint32_t objectId_;
+    ByteVector content_;
     std::vector<TLVPtr> elements_;
 };
 }

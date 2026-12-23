@@ -70,6 +70,19 @@ class LLA_CARDS_TWIC_API TwicCommands
     virtual void selectTWICApplication() = 0;
 
     /**
+     * \brief Select the PIV application, which has the card authentication key of legacy cards.
+     */
+    virtual void selectPIVApplication() = 0;
+
+    /**
+     * \brief Have a challenge signed by the card authentication key of the selected application.
+     * \param algorithm The algorithm identifier, see PIVCardChallenge.
+     * \param challenge The data to sign.
+     * \return The signature.
+     */
+    virtual ByteVector signChallenge(unsigned char algorithm, const ByteVector &challenge) = 0;
+
+    /**
      * \brief Get the data model of the card, known once the application is selected.
      * \return One of TwicDataModel, or another value for a later model. The most
      * significant bit is set on test cards.
