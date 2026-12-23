@@ -39,6 +39,15 @@ class LLA_CARDS_TWIC_API TwicCommands
      */
     size_t getDataObjectLength(int64_t dataObject, bool withObjectLength = false);
 
+    /**
+     * \brief Get the value of a tag within a data object.
+     * \param location The data object and the tag.
+     * \param data The data object.
+     * \param datalen The data object length.
+     * \param datatag The buffer for the value, or null to only get its length.
+     * \param datataglen The buffer length, replaced by the length of the value.
+     * \return True on success, false if there is no such tag or if the buffer is too small.
+     */
     static bool getTagData(std::shared_ptr<TwicLocation> location, void *data,
                            size_t datalen, void *datatag, size_t &datataglen);
 

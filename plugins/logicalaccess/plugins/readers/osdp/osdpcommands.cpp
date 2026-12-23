@@ -816,12 +816,12 @@ std::shared_ptr<OSDPChannel> OSDPCommands::getPIVData(s_pivdata& data) const
     ByteVector osdpCommand;
 
     m_channel->setCommandsType(OSDP_PIVDATA);
-    EXCEPTION_ASSERT_WITH_LOG(data.wideOffset || data.dataOffset <= 0xff,
+    EXCEPTION_ASSERT_WITH_LOG(!data.shortOffset || data.dataOffset <= 0xff,
                               LibLogicalAccessException,
-                              "This PIV data offset requires wideOffset.");
+                              "This PIV data offset does not fit in 1 byte.");
     osdpCommand = {data.objectId1, data.objectId2, data.objectId3, data.elementId,
                    static_cast<uint8_t>(data.dataOffset & 0xff)};
-    if (data.wideOffset)
+    if (!data.shortOffset)
     {
         osdpCommand.push_back(static_cast<uint8_t>(data.dataOffset >> 8));
     }
@@ -836,6 +836,17 @@ ByteVector OSDPCommands::readPIVData(const s_pivdata &data,
     s_pivdata request = data;
     return receiveMultiPart(checkNotNak(getPIVData(request), "OSDP_PIVDATA"), OSDP_PIVDATAR,
                             timeout);
+}
+
+PIVDataObject OSDPCommands::readPIVObject(uint32_t objectId, uint8_t elementId,
+                                          std::chrono::milliseconds timeout) const
+{
+    s_pivdata request  = {};
+    request.objectId1  = static_cast<uint8_t>(objectId >> 16);
+    request.objectId2  = static_cast<uint8_t>(objectId >> 8);
+    request.objectId3  = static_cast<uint8_t>(objectId);
+    request.elementId  = elementId;
+    return PIVDataObject::fromElement(objectId, elementId, readPIVData(request, timeout));
 }
 
 ByteVector OSDPCommands::generalAuthenticate(const s_card_key &key, const ByteVector &data,

@@ -6,6 +6,7 @@
 
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/cards/twic/twicstoragecardservice.hpp>
+#include <logicalaccess/plugins/cards/iso7816/pivdataobject.hpp>
 
 namespace logicalaccess
 {
@@ -39,38 +40,14 @@ ByteVector TwicStorageCardService::readData(std::shared_ptr<Location> location,
     EXCEPTION_ASSERT_WITH_LOG(icLocation, std::invalid_argument,
                               "location must be a TwicLocation or ISO7816Location.");
 
-    getTwicChip()->getTwicCommands()->selectTWICApplication();
-    if (icLocation->tag == 0x00)
-    {
-        result = getTwicChip()->getTwicCommands()->getISO7816Commands()->getDataList(
-            icLocation->dataObject, 0);
-    }
-    else
+    auto commands = getTwicChip()->getTwicCommands();
+    commands->selectTWICApplication();
+    result = commands->getISO7816Commands()->getDataList(icLocation->dataObject, 0);
+    if (icLocation->tag != 0x00)
     {
         // A tag is specified, the user want to get only the tag's data.
-        size_t dataObjectLength = getTwicChip()->getTwicCommands()->getDataObjectLength(
-            icLocation->dataObject, true);
-        ByteVector fulldata =
-            getTwicChip()->getTwicCommands()->getISO7816Commands()->getDataList(
-                icLocation->dataObject, 0);
-
-        if (fulldata.size())
-        {
-            size_t offset =
-                getTwicChip()->getTwicCommands()->getMinimumBytesRepresentation(
-                    getTwicChip()->getTwicCommands()->getMaximumDataObjectLength(
-                        icLocation->dataObject)) +
-                1;
-            if (offset < dataObjectLength)
-            {
-                result      = ByteVector(256);
-                size_t size = 256;
-                getTwicChip()->getTwicCommands()->getTagData(
-                    icLocation, &fulldata[offset], dataObjectLength - offset, &result[0],
-                    size);
-                result.resize(size);
-            }
-        }
+        result = PIVDataObject(static_cast<uint32_t>(icLocation->dataObject), result)
+                     .get(icLocation->tag);
     }
     return result;
 }

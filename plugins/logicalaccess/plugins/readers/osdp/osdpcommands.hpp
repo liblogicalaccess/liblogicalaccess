@@ -10,6 +10,7 @@
 #include <logicalaccess/cards/commands.hpp>
 #include <logicalaccess/plugins/readers/osdp/osdpchannel.hpp>
 
+#include <logicalaccess/plugins/cards/iso7816/pivdataobject.hpp>
 #include <array>
 #include <chrono>
 #include <string>
@@ -250,7 +251,7 @@ typedef struct t_pivdata
     uint8_t objectId3;
     uint8_t elementId;
     uint16_t dataOffset;
-    bool wideOffset; /* Send the offset on 2 bytes, as some readers expect, instead of 1 */
+    bool shortOffset; /* Send the offset on 1 byte, as some readers expect, instead of 2 */
 } s_pivdata;
 
 /* What a smartcard authentication refers to, see NIST SP 800-78. */
@@ -404,6 +405,16 @@ class LLA_READERS_OSDP_API OSDPCommands : public Commands
      */
     ByteVector readPIVData(const s_pivdata &data,
                            std::chrono::milliseconds timeout = std::chrono::seconds(10)) const;
+
+    /**
+     * \brief Read a PIV object, or one of its elements.
+     * \param objectId The object, such as PIV_OBJECT_CHUID.
+     * \param elementId The tag of the element, such as PIV_TAG_FASCN. Readers can return this
+     * element only.
+     * \param timeout The longest time without receiving anything of the object.
+     */
+    PIVDataObject readPIVObject(uint32_t objectId, uint8_t elementId,
+                                std::chrono::milliseconds timeout = std::chrono::seconds(10)) const;
 
     /**
      * \brief Run a general authenticate (OSDP_GENAUTH) with the card.

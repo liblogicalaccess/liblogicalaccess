@@ -218,10 +218,13 @@ class LLA_CORE_API TLV
      *
      * \param bytes Input buffer.
      * \param bytes_consumed Number of bytes successfully consumed.
+     * \param canonical If false, lengths encoded on more bytes than needed are accepted, as allowed by BER.
      *
-     * \throws LibLogicalAccessException if a malformed or non-canonical DER length is encountered
+     * \throws LibLogicalAccessException if a malformed length is encountered, or a non-canonical one
+     * while canonical is true
      */
-    static std::vector<TLVPtr> parse_tlvs_der(const ByteVector &bytes, std::size_t &bytes_consumed);
+    static std::vector<TLVPtr> parse_tlvs_der(const ByteVector &bytes, std::size_t &bytes_consumed,
+                                              bool canonical = true);
 
     /**
      * \brief Parse a sequence of TLVs.
@@ -247,11 +250,14 @@ class LLA_CORE_API TLV
      *
      * \param bytes Input buffer.
      * \param strict Require complete consumption of the input.
+     * \param canonical If false, lengths encoded on more bytes than needed are accepted, as allowed by BER.
+     * Keep it to true for signed data.
      *
-     * \throws LibLogicalAccessException if malformed or non-canonical DER encoding is encountered,
-     * or strict parsing does not consume the complete input
+     * \throws LibLogicalAccessException if malformed DER encoding is encountered, or non-canonical one
+     * while canonical is true, or strict parsing does not consume the complete input
      */
-    static std::vector<TLVPtr> parse_tlvs_der(const ByteVector &bytes, bool strict = false);
+    static std::vector<TLVPtr> parse_tlvs_der(const ByteVector &bytes, bool strict = false,
+                                              bool canonical = true);
 
     /**
      * \brief Encode a sequence of TLVs as a concatenated byte vector.
@@ -280,6 +286,7 @@ class LLA_CORE_API TLV
      * \param sizeTag Encoded first length byte.
      * \param sizeVector Encoded length payload bytes.
      * \param length Decoded value length.
+     * \param canonical Reject the lengths encoded on more bytes than needed.
      *
      * \return true if a complete length field was decoded
      *
@@ -287,7 +294,7 @@ class LLA_CORE_API TLV
      * or cannot be represented by std::size_t
      */
     static bool decode_der_length(const ByteVector &bytes, std::size_t &offset, std::uint8_t &sizeTag,
-        ByteVector &sizeVector, std::size_t &length);
+        ByteVector &sizeVector, std::size_t &length, bool canonical);
 
     /**
      * \brief Compute the total encoded size of a collection of children.

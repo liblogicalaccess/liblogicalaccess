@@ -5,7 +5,9 @@
  */
 
 #include <logicalaccess/plugins/cards/twic/twiccommands.hpp>
-#include <cstring>
+#include <logicalaccess/plugins/cards/iso7816/pivdataobject.hpp>
+#include <logicalaccess/tlv.hpp>
+#include <algorithm>
 
 namespace logicalaccess
 {
@@ -28,9 +30,9 @@ size_t TwicCommands::getMinimumBytesRepresentation(size_t value)
 size_t TwicCommands::getValueFromBytes(unsigned char *data, size_t datalength)
 {
     size_t value = 0;
-    for (size_t i = 0, n = datalength - 1; i < datalength; i++, n--)
+    for (size_t i = 0; i < datalength; i++)
     {
-        value |= static_cast<unsigned char>(data[i] << (n * 8));
+        value = (value << 8) | data[i];
     }
     return value;
 }
@@ -131,67 +133,44 @@ size_t TwicCommands::getMaximumTagLength(int64_t dataObject, unsigned char tag)
 
 size_t TwicCommands::getDataObjectLength(int64_t dataObject, bool withObjectLength)
 {
-    size_t maxlen        = getMaximumDataObjectLength(dataObject);
-    size_t length        = 0;
-    size_t encodedlength = getMinimumBytesRepresentation(maxlen);
-    if (encodedlength > 0)
+    try
     {
-        size_t datalength = encodedlength + 1;
-        try
+        const ByteVector data = getISO7816Commands()->getDataList(dataObject, 0);
+        const auto object     = TLV::parse_tlvs_der(data, true, false);
+        // The value of the object is wrapped in a single 0x53 tag.
+        if (withObjectLength || object.size() != 1)
         {
-            ByteVector data = getISO7816Commands()->getDataList(dataObject, 0);
-            if (data.size())
-            {
-                length = getValueFromBytes(&data[1], datalength - 1);
-            }
+            return data.size();
         }
-        catch (std::exception &)
-        {
-            return 0;
-        }
+        return object[0]->value().size();
     }
-
-    if (withObjectLength)
+    catch (std::exception &)
     {
-        length += 1 + encodedlength;
+        return 0;
     }
-
-    return length;
 }
 
 bool TwicCommands::getTagData(std::shared_ptr<TwicLocation> location, void *data,
                               size_t datalen, void *datatag, size_t &datataglen)
 {
-    bool ret              = false;
-    bool processed        = false;
-    unsigned char *ucdata = reinterpret_cast<unsigned char *>(data);
-    size_t pos            = 0;
-    while (pos < datalen && !processed)
+    const unsigned char *ucdata = reinterpret_cast<unsigned char *>(data);
+    const PIVDataObject object(static_cast<uint32_t>(location->dataObject),
+                               ByteVector(ucdata, ucdata + datalen));
+    if (!object.has(location->tag))
     {
-        unsigned char currentTag = ucdata[pos++];
-        size_t encodedlength     = getMinimumBytesRepresentation(
-            getMaximumTagLength(location->dataObject, location->tag));
-        size_t currentTagLength = getValueFromBytes(&ucdata[pos], encodedlength);
-        pos += encodedlength;
-        if (currentTag == location->tag)
-        {
-            processed = true;
-            if (datatag != nullptr)
-            {
-                if (datataglen >= currentTagLength)
-                {
-                    memcpy(datatag, &ucdata[pos], datataglen);
-                    ret = true;
-                }
-            }
-            else
-            {
-                datataglen = currentTagLength;
-            }
-            pos += currentTagLength;
-        }
+        return false;
     }
 
-    return ret;
+    const ByteVector value = object.get(location->tag);
+    if (datatag != nullptr)
+    {
+        if (datataglen < value.size())
+        {
+            return false;
+        }
+        std::copy(value.begin(), value.end(), reinterpret_cast<unsigned char *>(datatag));
+    }
+    datataglen = value.size();
+    return true;
 }
 }

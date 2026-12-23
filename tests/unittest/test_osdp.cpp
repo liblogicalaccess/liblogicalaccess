@@ -584,15 +584,33 @@ TEST_F(OSDPTest, readsMultiPartPIVData)
     };
     s_pivdata request = {0x5F, 0xC1, 0x02, 7, 0};
     EXPECT_EQ(object, commands->readPIVData(request));
-    EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x02, 7, 0}), reader.commands.front().data);
+    EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x02, 7, 0, 0}), reader.commands.front().data);
     EXPECT_EQ(ByteVector({1}), inputs);
 
     answer(0x80, fragment(object, 0, 300));
     request.dataOffset = 0x0102;
-    EXPECT_THROW(commands->readPIVData(request), LibLogicalAccessException);
-    request.wideOffset = true;
     EXPECT_EQ(object, commands->readPIVData(request));
     EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x02, 7, 0x02, 0x01}), last().data);
+    request.shortOffset = true;
+    EXPECT_THROW(commands->readPIVData(request), LibLogicalAccessException);
+    request.dataOffset = 0x02;
+    EXPECT_EQ(object, commands->readPIVData(request));
+    EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x02, 7, 0x02}), last().data);
+}
+
+TEST_F(OSDPTest, readsPIVObject)
+{
+    connect();
+    const ByteVector guid = counted(16);
+    // The value only, the element, then the whole object
+    for (const auto &reply : {guid, concat({0x34, 16}, guid),
+                              concat({0x53, 20}, concat(concat({0x34, 16}, guid), {0xFE, 0}))})
+    {
+        answer(0x80, fragment(reply, 0, reply.size()));
+        const auto object = commands->readPIVObject(PIV_OBJECT_CHUID, PIV_TAG_GUID);
+        EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x02, 0x34, 0, 0}), last().data);
+        EXPECT_EQ(guid, object.getGUID());
+    }
 }
 
 TEST_F(OSDPTest, rejectsBadMultiPartMessages)

@@ -219,7 +219,7 @@ ByteVector TLV::encode_length(std::size_t length)
 }
 
 bool TLV::decode_der_length(const ByteVector &bytes, std::size_t &offset, std::uint8_t &sizeTag,
-    ByteVector &sizeVector, std::size_t &length)
+    ByteVector &sizeVector, std::size_t &length, bool canonical)
 {
     // Decode transactionally : if parsing cannot complete the caller's offset remains unchanged
     const std::size_t start = offset;
@@ -256,7 +256,7 @@ bool TLV::decode_der_length(const ByteVector &bytes, std::size_t &offset, std::u
         return false;
 
     // Multi-byte length must not start with zero
-    if (lengthByteCount > 1U && bytes[current] == 0U)
+    if (canonical && lengthByteCount > 1U && bytes[current] == 0U)
         throw_tlv_error("Non-canonical DER length encoding.");
 
     sizeTag = firstLengthByte;
@@ -271,7 +271,7 @@ bool TLV::decode_der_length(const ByteVector &bytes, std::size_t &offset, std::u
         sizeVector.push_back(byte);
     }
 
-    if (length < 0x80U)
+    if (canonical && length < 0x80U)
         throw_tlv_error("Non-canonical DER length encoding.");
 
     offset = current;
@@ -338,7 +338,7 @@ std::vector<TLVPtr> TLV::parse_tlvs(const ByteVector &bytes, std::size_t &bytes_
     return tlvs;
 }
 
-std::vector<TLVPtr> TLV::parse_tlvs_der(const ByteVector &bytes, std::size_t &bytes_consumed)
+std::vector<TLVPtr> TLV::parse_tlvs_der(const ByteVector &bytes, std::size_t &bytes_consumed, bool canonical)
 {
     std::vector<TLVPtr> tlvs;
     bytes_consumed = 0U;
@@ -355,7 +355,7 @@ std::vector<TLVPtr> TLV::parse_tlvs_der(const ByteVector &bytes, std::size_t &by
         ByteVector sizeVector;
         std::size_t valueLength = 0U;
 
-        const bool validLength = decode_der_length(bytes, bytes_consumed, sizeTag, sizeVector, valueLength);
+        const bool validLength = decode_der_length(bytes, bytes_consumed, sizeTag, sizeVector, valueLength, canonical);
 
         // VALUE
         const bool validValue = validLength && valueLength <= bytes.size() - bytes_consumed;
@@ -436,10 +436,10 @@ std::vector<TLVPtr> TLV::parse_tlvs(const ByteVector &bytes, bool strict)
     return tlvs;
 }
 
-std::vector<TLVPtr> TLV::parse_tlvs_der(const ByteVector &bytes, bool strict)
+std::vector<TLVPtr> TLV::parse_tlvs_der(const ByteVector &bytes, bool strict, bool canonical)
 {
     std::size_t consumed = 0U;
-    auto tlvs = parse_tlvs_der(bytes, consumed);
+    auto tlvs = parse_tlvs_der(bytes, consumed, canonical);
 
     if (strict && consumed != bytes.size())
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "DER TLV parsing did not reach the end of the buffer.");
