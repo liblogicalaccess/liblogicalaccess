@@ -131,11 +131,63 @@ size_t TwicCommands::getMaximumTagLength(int64_t dataObject, unsigned char tag)
     return maxlen;
 }
 
+uint16_t TwicCommands::getDataModel() const
+{
+    return dataModel_;
+}
+
+uint16_t TwicCommands::parseDataModel(const ByteVector &partialAid, const ByteVector &response)
+{
+    const size_t ridLength = 5;
+
+    // Application property template, which has the full identifier of the application.
+    const auto application = TLV::get_child(TLV::parse_tlvs_der(response, false, false), 0x61, false);
+    if (!application)
+    {
+        return TWIC_DATA_MODEL_UNKNOWN;
+    }
+    const auto identifier =
+        TLV::get_child(TLV::parse_tlvs_der(application->value(), false, false), 0x4F, false);
+    if (!identifier)
+    {
+        return TWIC_DATA_MODEL_UNKNOWN;
+    }
+
+    // PIV applications only return what follows the provider identifier, so accept it too.
+    const ByteVector aid = identifier->value();
+    for (size_t skipped : {size_t(0), ridLength})
+    {
+        const size_t prefixLength = partialAid.size() - skipped;
+        if (aid.size() == prefixLength + 2 &&
+            std::equal(partialAid.begin() + skipped, partialAid.end(), aid.begin()))
+        {
+            return static_cast<uint16_t>((aid[prefixLength] << 8) | aid[prefixLength + 1]);
+        }
+    }
+    return TWIC_DATA_MODEL_UNKNOWN;
+}
+
+ByteVector TwicCommands::getDataObject(int64_t dataObject)
+{
+    const auto commands = getISO7816Commands();
+    ByteVector data     = commands->getDataList(dataObject);
+    if (data.empty())
+    {
+        // Either the object was never initialized, or the card takes a null length
+        // literally rather than as the whole object, as noted for NEXGEN cards.
+        data = commands->getDataList(dataObject, ISO7816_DATA_OBJECT_SELECTED,
+                                     ISO7816_DATA_OBJECT_HEADERLIST, 0xFF);
+        // Refuse an object truncated to the requested length.
+        TLV::parse_tlvs_der(data, true, false);
+    }
+    return data;
+}
+
 size_t TwicCommands::getDataObjectLength(int64_t dataObject, bool withObjectLength)
 {
     try
     {
-        const ByteVector data = getISO7816Commands()->getDataList(dataObject, 0);
+        const ByteVector data = getDataObject(dataObject);
         const auto object     = TLV::parse_tlvs_der(data, true, false);
         // The value of the object is wrapped in a single 0x53 tag.
         if (withObjectLength || object.size() != 1)

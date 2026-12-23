@@ -37,10 +37,13 @@ ByteVector ISO7816Commands::getDataList(int64_t dataObject,
     auto tlv = std::make_shared<TLV>(listtag);
     ByteVector v;
     if (dataObject > 0xffff)
-	{
-		v.push_back(static_cast<unsigned char>(0xFF & (dataObject >> 16)));
-	}
-    v.push_back(static_cast<unsigned char>(0xFF & (dataObject >> 8)));
+    {
+        v.push_back(static_cast<unsigned char>(0xFF & (dataObject >> 16)));
+    }
+    if (dataObject > 0xff)
+    {
+        v.push_back(static_cast<unsigned char>(0xFF & (dataObject >> 8)));
+    }
     v.push_back(static_cast<unsigned char>(0xFF & dataObject));
     tlv->value(v);
 
@@ -49,7 +52,7 @@ ByteVector ISO7816Commands::getDataList(int64_t dataObject,
 
 ByteVector ISO7816Commands::getDataList(TLVPtr tlv, size_t length, unsigned short efid)
 {
-    return getDataList(tlv->value(), length, efid);
+    return getDataList(tlv->compute(), length, efid);
 }
 
 void ISO7816Commands::removeApplication(TLVPtr tlv, ISORemoveApplicationP1 p1)

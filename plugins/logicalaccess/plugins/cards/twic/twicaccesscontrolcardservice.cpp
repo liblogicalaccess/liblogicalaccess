@@ -7,6 +7,7 @@
 #include <logicalaccess/plugins/cards/twic/twicaccesscontrolcardservice.hpp>
 #include <logicalaccess/plugins/cards/twic/twicchip.hpp>
 #include <logicalaccess/plugins/cards/twic/twiclocation.hpp>
+#include <logicalaccess/plugins/cards/iso7816/pivdataobject.hpp>
 #include <logicalaccess/cards/readercardadapter.hpp>
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 #include <logicalaccess/services/accesscontrol/formats/fascn200bitformat.hpp>
@@ -55,8 +56,9 @@ TwicAccessControlCardService::readFormat(std::shared_ptr<Format> format,
         if (std::dynamic_pointer_cast<FASCN200BitFormat>(formatret))
         {
             pLocation.reset(new TwicLocation());
-            pLocation->dataObject = 0x5FC104;
-            pLocation->tag        = 0x30;
+            // The unsigned one (0x5FC104) is deprecated.
+            pLocation->dataObject = PIV_OBJECT_CHUID;
+            pLocation->tag        = PIV_TAG_FASCN;
         }
     }
 

@@ -12,8 +12,21 @@
 #include <logicalaccess/plugins/cards/twic/twiclocation.hpp>
 #include <logicalaccess/plugins/cards/twic/lla_cards_twic_api.hpp>
 
+#include <cstdint>
+
 namespace logicalaccess
 {
+/**
+ * \brief Data models of the TWIC application, each one extends the previous ones.
+ */
+enum TwicDataModel : uint16_t
+{
+    TWIC_DATA_MODEL_UNKNOWN    = 0x0000,
+    TWIC_DATA_MODEL_LEGACY     = 0x0101,
+    TWIC_DATA_MODEL_NEXGEN_V8  = 0x0103,
+    TWIC_DATA_MODEL_NEXGEN_V10 = 0x0104
+};
+
 /**
  * \brief The Twic commands class.
  */
@@ -55,6 +68,20 @@ class LLA_CARDS_TWIC_API TwicCommands
      * \brief Select the TWIC application.
      */
     virtual void selectTWICApplication() = 0;
+
+    /**
+     * \brief Get the data model of the card, known once the application is selected.
+     * \return One of TwicDataModel, or another value for a later model. The most
+     * significant bit is set on test cards.
+     */
+    uint16_t getDataModel() const;
+
+    /**
+     * \brief Read a whole data object. The application must be selected.
+     * \param dataObject The data object.
+     * \return The data object with its header, empty if it was never initialized.
+     */
+    ByteVector getDataObject(int64_t dataObject);
 
     /**
      * \brief Get the Unsigned Cardholder Unique Identifier.
@@ -101,6 +128,16 @@ class LLA_CARDS_TWIC_API TwicCommands
     {
         return std::shared_ptr<ISO7816Commands>();
     }
+
+  protected:
+    /**
+     * \brief Get the data model from the response to the selection of the application.
+     * \param partialAid The selected identifier, without the version.
+     * \param response The response of the card.
+     */
+    static uint16_t parseDataModel(const ByteVector &partialAid, const ByteVector &response);
+
+    uint16_t dataModel_ = TWIC_DATA_MODEL_UNKNOWN;
 };
 }
 

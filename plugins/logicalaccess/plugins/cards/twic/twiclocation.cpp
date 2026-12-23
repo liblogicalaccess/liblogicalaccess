@@ -32,6 +32,9 @@ void TwicLocation::serialize(boost::property_tree::ptree &parentNode)
 void TwicLocation::unSerialize(boost::property_tree::ptree &node)
 {
     dataObject = node.get_child("DataObject").get_value<uint64_t>();
+
+    const auto tagNode = node.get_child_optional("Tag");
+    tag                = tagNode ? tagNode->get_value<unsigned char>() : 0x00;
 }
 
 std::string TwicLocation::getDefaultXmlNodeName() const
@@ -52,6 +55,6 @@ bool TwicLocation::operator==(const Location &location) const
     if (!pxLocation)
         return false;
 
-    return (dataObject == pxLocation->dataObject);
+    return (dataObject == pxLocation->dataObject && tag == pxLocation->tag);
 }
 }

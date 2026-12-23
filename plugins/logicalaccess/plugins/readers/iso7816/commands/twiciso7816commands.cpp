@@ -32,66 +32,53 @@ TwicISO7816Commands::~TwicISO7816Commands()
 
 void TwicISO7816Commands::selectTWICApplication()
 {
-    unsigned char rid[5];
-    rid[0] = 0xA0;
-    rid[1] = 0x00;
-    rid[2] = 0x00;
-    rid[3] = 0x03;
-    rid[4] = 0x67;
+    // Partial identifier: the card completes it with the version of its data model.
+    ByteVector aid = {0xA0, 0x00, 0x00, 0x03, 0x67, 0x20, 0x00, 0x00, 0x01};
 
-    unsigned char pix[6];
-    pix[0] = 0x20;
-    pix[1] = 0x00;
-    pix[2] = 0x00;
-    pix[3] = 0x01;
-    pix[4] = 0x81;
-    pix[5] = 0x01;
+    const auto select = [&]() {
+        dataModel_ = TWIC_DATA_MODEL_UNKNOWN;
+        dataModel_ = parseDataModel(
+            aid, getWholeData(getISO7816ReaderCardAdapter()->sendAPDUCommand(
+                     ISO7816_CLA_ISO_COMPATIBLE, ISO7816_INS_SELECT_FILE,
+                     P1_SELECT_BY_DFNAME, 0x00, static_cast<unsigned char>(aid.size()),
+                     aid, 0x00)));
+    };
 
-    ByteVector dfname;
-    dfname.insert(dfname.begin(), rid, rid + sizeof(rid));
-    dfname.insert(dfname.end(), pix, pix + 4);
-
-	auto isocmd = getISO7816Commands();
     try
     {
         // Non gouvernemental card
-        isocmd->selectFile(dfname);
+        select();
     }
     catch (std::exception &)
     {
         // Gouvernemental card
-        dfname[sizeof(rid)] = 0x10;
-        isocmd->selectFile(dfname);
+        aid[5] = 0x10;
+        select();
     }
 }
 
 ByteVector TwicISO7816Commands::getUnsignedCardholderUniqueIdentifier()
 {
-    // return getISO7816Commands()->getData(0x3002);
-    return getISO7816Commands()->getDataList(0x5FC104, 0);
+    return getDataObject(0x5FC104);
 }
 
 ByteVector TwicISO7816Commands::getTWICPrivacyKey()
 {
-    // return getISO7816Commands()->getData(0x2001);*
-    return getISO7816Commands()->getDataList(0xDFC101, 0);
+    return getDataObject(0xDFC101);
 }
 
 ByteVector TwicISO7816Commands::getCardholderUniqueIdentifier()
 {
-    // return getISO7816Commands()->getData(0x3000);
-    return getISO7816Commands()->getDataList(0x5FC102, 0);
+    return getDataObject(0x5FC102);
 }
 
 ByteVector TwicISO7816Commands::getCardHolderFingerprints()
 {
-    // return getISO7816Commands()->getData(0x2003);
-    return getISO7816Commands()->getDataList(0xDFC103, 0);
+    return getDataObject(0xDFC103);
 }
 
 ByteVector TwicISO7816Commands::getSecurityObject()
 {
-    // return getISO7816Commands()->getData(0x9000);
-    return getISO7816Commands()->getDataList(0xDFC10F, 0);
+    return getDataObject(0xDFC10F);
 }
 }

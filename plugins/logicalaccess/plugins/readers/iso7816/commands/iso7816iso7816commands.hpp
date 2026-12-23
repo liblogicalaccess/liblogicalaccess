@@ -258,6 +258,14 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
      * \param p2 The parameter 2.
      */
     static void setP1P2(size_t offset, unsigned short efid, unsigned char &p1, unsigned char &p2);
+
+    /**
+     * \brief Get the whole data of a response, asking the card for what remains.
+     * \param response The first response of the card.
+     * \return The data.
+     * \throws CardException if the card reports an error.
+     */
+    ByteVector getWholeData(ISO7816Response response);
 };
 } // namespace logicalaccess
 

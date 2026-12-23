@@ -166,9 +166,10 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
 
 	/**
      * \brief Get data.
-     * \param dataObject The data object to get.
+     * \param dataObject The data object to get, whose tag has one to three bytes.
+     * \param efid The file which has the object.
      * \param listtag The list tag.
-     * \param length The expected object length.
+     * \param length The expected object length, 0 for the whole object.
      * \return The data of the object.
      */
     virtual ByteVector getDataList(int64_t dataObject,
@@ -187,8 +188,8 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
 
 	/**
      * \brief Get data.
-     * \param data The data object list to get.
-     * \param length The expected object length.
+     * \param data The data object list to get, with its list tag and length.
+     * \param length The expected object length, 0 for the whole object.
      * \return The data of the object.
      */
     virtual ByteVector getDataList(const ByteVector &data, size_t length = 0,

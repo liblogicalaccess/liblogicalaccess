@@ -42,7 +42,7 @@ ByteVector TwicStorageCardService::readData(std::shared_ptr<Location> location,
 
     auto commands = getTwicChip()->getTwicCommands();
     commands->selectTWICApplication();
-    result = commands->getISO7816Commands()->getDataList(icLocation->dataObject, 0);
+    result = commands->getDataObject(icLocation->dataObject);
     if (icLocation->tag != 0x00)
     {
         // A tag is specified, the user want to get only the tag's data.

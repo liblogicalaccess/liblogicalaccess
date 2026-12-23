@@ -9,6 +9,10 @@
 #include <logicalaccess/plugins/cards/twic/twicstoragecardservice.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/twiciso7816commands.hpp>
 
+#include <boost/property_tree/ptree.hpp>
+
+#include <algorithm>
+
 using namespace logicalaccess;
 
 namespace
@@ -58,16 +62,21 @@ void expectCHUID(const PIVDataObject &object)
     EXPECT_EQ("20301231", object.getExpirationDate());
 }
 
-/// A TWIC chip whose card has a single object.
+/// How a card deals with a null expected length.
+enum class NullLength
+{
+    WHOLE,   // As much as possible
+    NOTHING, // Success without data
+    REFUSED  // 6Cxx with the right length
+};
+
+/// A TWIC chip whose card has a single object, and only accepts what the specification has.
 struct TwicCard
 {
-    explicit TwicCard(ByteVector object)
+    explicit TwicCard(ByteVector object, uint32_t id = 0x5FC102,
+                      NullLength nullLength = NullLength::WHOLE, uint16_t model = 0x0103)
         : transport(std::make_shared<FakeDataTransport>([=](const ByteVector &apdu) {
-            ByteVector r;
-            if (apdu[1] == 0xCB)
-                r = object;
-            r.insert(r.end(), {0x90, 0x00});
-            return r;
+            return answer(apdu, object, id, nullLength, model);
         }))
         , chip(std::make_shared<TwicChip>())
         , commands(std::make_shared<TwicISO7816Commands>())
@@ -79,6 +88,54 @@ struct TwicCard
         chip->setCommands(commands);
     }
 
+    ByteVector answer(const ByteVector &apdu, const ByteVector &object, uint32_t id,
+                      NullLength nullLength, uint16_t model)
+    {
+        const ByteVector partialAid = {0xA0, 0x00, 0x00, 0x03, 0x67, 0x20, 0x00, 0x00, 0x01};
+        ByteVector select = {0x00, 0xA4, 0x04, 0x00, 0x09};
+        select.insert(select.end(), partialAid.begin(), partialAid.end());
+        select.push_back(0x00);
+
+        if (apdu == select)
+        {
+            selected       = true;
+            ByteVector aid = partialAid;
+            aid.insert(aid.end(), {uint8_t(model >> 8), uint8_t(model)});
+            ByteVector r = element(0x61, element(0x4F, aid));
+            r.insert(r.end(), {0x90, 0x00});
+            return r;
+        }
+
+        ByteVector get = {0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, uint8_t(id >> 16),
+                          uint8_t(id >> 8), uint8_t(id)};
+        if (id <= 0xFF)
+            get = {0x00, 0xCB, 0x3F, 0xFF, 0x03, 0x5C, 0x01, uint8_t(id)};
+        if (apdu.size() == get.size() + 1 && std::equal(get.begin(), get.end(), apdu.begin()))
+        {
+            if (!selected)
+                return {0x69, 0x85};
+            remaining = object;
+        }
+        else if (apdu.size() != 5 || ByteVector(apdu.begin(), apdu.end() - 1) !=
+                                         ByteVector({0x00, 0xC0, 0x00, 0x00}))
+            return {0x6A, 0x88};
+
+        size_t length = apdu.back();
+        if (length == 0 && nullLength == NullLength::NOTHING)
+            return {0x90, 0x00};
+        if (length == 0 && nullLength == NullLength::REFUSED && remaining.size() < 256)
+            return {0x6C, uint8_t(remaining.size())};
+        length = std::min<size_t>(length ? length : 256, remaining.size());
+
+        ByteVector r(remaining.begin(), remaining.begin() + length);
+        remaining.erase(remaining.begin(), remaining.begin() + length);
+        if (remaining.empty())
+            r.insert(r.end(), {0x90, 0x00});
+        else
+            r.insert(r.end(), {0x61, uint8_t(remaining.size() > 0xFF ? 0 : remaining.size())});
+        return r;
+    }
+
     ByteVector read(uint64_t object, uint8_t tag)
     {
         transport->sent.clear();
@@ -88,6 +145,8 @@ struct TwicCard
         return TwicStorageCardService(chip).readData(location, nullptr, 0, CB_DEFAULT);
     }
 
+    bool selected = false;
+    ByteVector remaining;
     std::shared_ptr<FakeDataTransport> transport;
     std::shared_ptr<TwicChip> chip;
     std::shared_ptr<TwicISO7816Commands> commands;
@@ -165,7 +224,8 @@ TEST(Twic, readsEveryTag)
     TwicCard card(object);
     EXPECT_EQ(object, card.read(0x5FC102, 0x00));
     EXPECT_EQ(CARD_FASCN, card.read(0x5FC102, 0x30));
-    EXPECT_EQ(2u, card.transport->sent.size()); // Selection, then a single read
+    // Selection, read, then the remaining data by blocks of 256 bytes at most
+    EXPECT_EQ(1 + (object.size() + 255) / 256, card.transport->sent.size());
     EXPECT_EQ(CARD_GUID, card.read(0x5FC102, 0x34));
     EXPECT_EQ(EXPIRATION, card.read(0x5FC102, 0x35));
     EXPECT_EQ(signature, card.read(0x5FC102, 0x3E));
@@ -182,8 +242,119 @@ TEST(Twic, readsFASCNFormat)
         TwicAccessControlCardService(card.chip).readFormat(nullptr, nullptr, nullptr));
     ASSERT_TRUE(format);
     EXPECT_EQ(92446u, format->getUid());
-    EXPECT_EQ(ByteVector({0x5F, 0xC1, 0x04}),
-              ByteVector(card.transport->sent.back().end() - 4, card.transport->sent.back().end() - 1));
+}
+
+TEST(Twic, readsEveryLength)
+{
+    for (auto nullLength : {NullLength::WHOLE, NullLength::NOTHING, NullLength::REFUSED})
+        for (size_t size : {1, 100, 252, 253, 254, 255, 256, 257, 300, 511, 512, 513, 2500, 16710})
+        {
+            const ByteVector object = element(0x53, element(0xBC, ByteVector(size, 0x5A)));
+            TwicCard card(object, 0xDFC103, nullLength);
+            EXPECT_EQ(object, card.read(0xDFC103, 0x00)) << size;
+            EXPECT_EQ(ByteVector(size, 0x5A), card.read(0xDFC103, 0xBC)) << size;
+        }
+}
+
+TEST(Twic, readsOneByteObject)
+{
+    const ByteVector object = element(0x7E, element(0x4F, {1, 2, 3}));
+    EXPECT_EQ(object, TwicCard(object, 0x7E).read(0x7E, 0x00));
+}
+
+TEST(Twic, missingAndEmptyObjects)
+{
+    TwicCard missing(element(0x53, chuid({})));
+    EXPECT_THROW(missing.read(0xDFC103, 0x00), CardException);
+    EXPECT_EQ(0u, missing.commands->getDataObjectLength(0xDFC103));
+
+    TwicCard empty({});
+    EXPECT_TRUE(empty.read(0x5FC102, 0x00).empty());
+    EXPECT_THROW(empty.read(0x5FC102, 0x30), LibLogicalAccessException);
+}
+
+TEST(Twic, refusesIncompleteObject)
+{
+    // The card announces more data but fails, or never sends them.
+    for (const auto &end : {ByteVector({0x6F, 0x01}), ByteVector({0x90, 0x00}), ByteVector({0x61, 0x00})})
+    {
+        TwicCard card({});
+        card.adapter->setDataTransport(std::make_shared<FakeDataTransport>([=](const ByteVector &apdu) {
+            return apdu[1] == 0xCB ? ByteVector({0x53, 0x04, 0x01, 0x61, 0x00})
+                                   : apdu[1] == 0xC0 ? end : ByteVector({0x90, 0x00});
+        }));
+        EXPECT_THROW(card.read(0x5FC102, 0x00), CardException);
+    }
+
+    // The card truncates to the requested length without telling it.
+    TwicCard card({});
+    card.adapter->setDataTransport(std::make_shared<FakeDataTransport>([=](const ByteVector &apdu) {
+        ByteVector r;
+        if (apdu[1] == 0xCB && apdu.back() != 0x00)
+        {
+            r = element(0x53, ByteVector(1000, 0x5A));
+            r.resize(apdu.back());
+        }
+        r.insert(r.end(), {0x90, 0x00});
+        return r;
+    }));
+    EXPECT_THROW(card.read(0x5FC102, 0x00), LibLogicalAccessException);
+}
+
+TEST(Twic, dataModel)
+{
+    for (uint16_t model : {0x0101, 0x0103, 0x0104, 0x8101})
+    {
+        TwicCard card({}, 0x5FC102, NullLength::WHOLE, model);
+        EXPECT_EQ(TWIC_DATA_MODEL_UNKNOWN, card.commands->getDataModel());
+        card.commands->selectTWICApplication();
+        EXPECT_EQ(model, card.commands->getDataModel());
+    }
+
+    // The other group, with only the end of the identifier, then without any information.
+    for (bool information : {true, false})
+    {
+        TwicCard card({});
+        card.adapter->setDataTransport(std::make_shared<FakeDataTransport>([=](const ByteVector &apdu) {
+            if (apdu[10] != 0x10)
+                return ByteVector({0x6A, 0x82});
+            ByteVector r;
+            if (information)
+                r = element(0x61, element(0x4F, {0x10, 0x00, 0x00, 0x01, 0x01, 0x01}));
+            r.insert(r.end(), {0x90, 0x00});
+            return r;
+        }));
+        card.commands->selectTWICApplication();
+        EXPECT_EQ(information ? TWIC_DATA_MODEL_LEGACY : TWIC_DATA_MODEL_UNKNOWN,
+                  card.commands->getDataModel());
+    }
+}
+
+TEST(Twic, locationKeepsItsTag)
+{
+    TwicLocation location;
+    location.dataObject = 0x5FC102;
+    for (unsigned int tag = 0; tag <= 0xFF; ++tag)
+    {
+        location.tag = static_cast<unsigned char>(tag);
+        TwicLocation other;
+        other.XmlSerializable::unSerialize(location.XmlSerializable::serialize(), "");
+        EXPECT_EQ(tag, other.tag);
+        EXPECT_TRUE(location == other);
+        ++other.tag;
+        EXPECT_FALSE(location == other);
+    }
+
+    // Without any tag, as previously written, then invalid
+    boost::property_tree::ptree node;
+    node.put("DataObject", 0x5FC102);
+    location.unSerialize(node);
+    EXPECT_EQ(0x00, location.tag);
+    node.put("Tag", "48");
+    location.unSerialize(node);
+    EXPECT_EQ(0x30, location.tag);
+    node.put("Tag", "256");
+    EXPECT_THROW(location.unSerialize(node), boost::property_tree::ptree_bad_data);
 }
 
 TEST(Twic, staticHelpers)

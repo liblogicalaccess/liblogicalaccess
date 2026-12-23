@@ -5,6 +5,7 @@
  */
 
 #include <logicalaccess/plugins/readers/iso7816/commands/iso7816iso7816commands.hpp>
+#include <logicalaccess/myexception.hpp>
 
 #include <cstring>
 
@@ -97,12 +98,58 @@ ByteVector ISO7816ISO7816Commands::getData(unsigned short dataObject, size_t len
 ByteVector ISO7816ISO7816Commands::getDataList(const ByteVector &data, size_t length,
                                     unsigned short efid)
 {
-    return getISO7816ReaderCardAdapter()
-        ->sendAPDUCommand(ISO7816_CLA_ISO_COMPATIBLE, ISO7816_INS_GET_DATA_LIST,
-                          (0xff & (efid >> 8)), (0xff & efid),
-                          static_cast<unsigned char>(data.size()), data,
-                          static_cast<unsigned char>(length))
-        .getData();
+    const auto send = [&](unsigned char le) {
+        return getISO7816ReaderCardAdapter()->sendAPDUCommand(
+            ISO7816_CLA_ISO_COMPATIBLE, ISO7816_INS_GET_DATA_LIST, (0xff & (efid >> 8)),
+            (0xff & efid), static_cast<unsigned char>(data.size()), data, le);
+    };
+
+    auto response = send(static_cast<unsigned char>(length));
+    if (response.getSW1() == 0x6C)
+    {
+        // Wrong expected length, the card tells the right one.
+        response = send(response.getSW2());
+    }
+    return getWholeData(response);
+}
+
+ByteVector ISO7816ISO7816Commands::getWholeData(ISO7816Response response)
+{
+    // Large enough for any object, stops a card which would never end.
+    const size_t maxLength = 0x10000;
+
+    const auto getNext = [&](unsigned char le) {
+        return getISO7816ReaderCardAdapter()->sendAPDUCommand(
+            ISO7816_CLA_ISO_COMPATIBLE, ISO7816_INS_GET_RESPONSE, 0x00, 0x00, le);
+    };
+
+    ByteVector data = response.getData();
+    while (response.getSW1() == 0x61)
+    {
+        const unsigned char remaining = response.getSW2();
+        response                      = getNext(remaining);
+        if (response.getData().empty() && response.getSW1() == 0x90 && remaining == 0x00)
+        {
+            // Some cards take a null length literally rather than as 256 bytes.
+            response = getNext(0xFF);
+        }
+
+        const ByteVector part = response.getData();
+        EXCEPTION_ASSERT_WITH_LOG(!part.empty() && data.size() + part.size() <= maxLength,
+                                  CardException, "Cannot get the remaining data of the response.");
+        data.insert(data.end(), part.begin(), part.end());
+    }
+
+    // 62xx are only warnings, such as less data than expected.
+    if (response.getSW1() != 0x90 && response.getSW1() != 0x62)
+    {
+        const bool notFound = response.getSW1() == 0x6A &&
+                              (response.getSW2() == 0x82 || response.getSW2() == 0x88);
+        THROW_EXCEPTION_WITH_LOG(CardException, "The card returned an error.",
+                                 notFound ? CardException::NOT_FOUND
+                                          : CardException::UNKNOWN_ERROR);
+    }
+    return data;
 }
 
 void ISO7816ISO7816Commands::putData(const ByteVector &data, unsigned short dataObject)
