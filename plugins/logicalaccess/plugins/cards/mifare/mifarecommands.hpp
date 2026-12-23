@@ -65,13 +65,13 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
      * \brief Get the sector referenced by the AID from the MAD.
      * \param aid The application ID.
      * \param madKeyA The MAD key A for read access.
-     * \return The sector.
+     * \return The sector, or static_cast<unsigned int>(-1) if the MAD doesn't have it.
      */
     unsigned int getSectorFromMAD(long aid, std::shared_ptr<MifareKey> madKeyA);
 
     /**
      * \brief Set the sector referenced by the AID to the MAD.
-     * \param aid The application ID.
+     * \param aid The application ID, 0 to mark the sector as free.
      * \param sector The sector.
      * \param madKeyA The MAD key A for read access.
      * \param madKeyB The MAD key B for write access.

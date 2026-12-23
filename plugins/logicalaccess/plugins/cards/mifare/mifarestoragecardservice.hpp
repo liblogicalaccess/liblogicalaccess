@@ -88,6 +88,12 @@ class LLA_CARDS_MIFARE_API MifareStorageCardService : public StorageCardService
                               std::shared_ptr<AccessInfo> aiToUse) override;
 
   protected:
+    /**
+     * \brief Get the sector of an application.
+     * \throw CardException The MAD doesn't have this application.
+     */
+    int findSectorInMAD(long aid, std::shared_ptr<MifareKey> madKeyA);
+
     /*
      * \brief Get the associated Mifare chip.
      * \return The Mifare chip.

@@ -295,15 +295,18 @@ bool MifareAccessInfo::operator==(const AccessInfo &ai) const
     if (!AccessInfo::operator==(ai))
         return false;
 
-    if (typeid(ai) != typeid(MifareAccessInfo))
-        return false;
-
     const MifareAccessInfo *mAi = dynamic_cast<const MifareAccessInfo *>(&ai);
 
     if (!mAi)
         return false;
 
-    return (keyA == mAi->keyA && keyB == mAi->keyB && madKeyA == mAi->madKeyA &&
-            madKeyB == mAi->madKeyB && useMAD == mAi->useMAD);
+    const auto sameKey = [](const std::shared_ptr<MifareKey> &a,
+                            const std::shared_ptr<MifareKey> &b) {
+        return a == b || (a && b && *a == *b);
+    };
+    return sameKey(keyA, mAi->keyA) && sameKey(keyB, mAi->keyB) &&
+           sameKey(madKeyA, mAi->madKeyA) && sameKey(madKeyB, mAi->madKeyB) &&
+           useMAD == mAi->useMAD && sab.toArray() == mAi->sab.toArray() &&
+           gpb == mAi->gpb && madGPB == mAi->madGPB;
 }
 }

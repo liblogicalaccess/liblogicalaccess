@@ -17,9 +17,21 @@
 
 namespace logicalaccess
 {
+namespace
+{
+/// Update the CRC of the directory of sector 0. The sector trailer isn't part of it.
+void updateMADCrc(ByteVector &madSector)
+{
+    EXCEPTION_ASSERT_WITH_LOG(madSector.size() >= 32, CardException, "Can't read the MAD.");
+    madSector[0] = MifareCommands::calculateMADCrc(madSector.data(), 32);
+}
+}
+
 std::shared_ptr<NdefMessage> MifareNFCTagCardService::readNDEF()
 {
-    return std::dynamic_pointer_cast<NdefMessage>(readNFC().back());
+    const auto records = readNFC();
+    return records.empty() ? nullptr
+                           : std::dynamic_pointer_cast<NdefMessage>(records.back());
 }
 
 void MifareNFCTagCardService::writeNDEF(std::shared_ptr<NdefMessage> records)
@@ -125,9 +137,13 @@ void MifareNFCTagCardService::writeNFC(std::shared_ptr<NfcData> records, int sec
   MifareAccessInfo::SectorAccessBits sab;
   std::shared_ptr<MifareKey> madKey = std::make_shared<MifareKey>(MAD_KEY);
   std::shared_ptr<logicalaccess::MifareKey> keyNdefSector = std::make_shared<logicalaccess::MifareKey>(FULL_SECTOR_KEY);
-  unsigned char mad;
   ByteVector madSector;
   std::map<int, ByteVector > mapBuffer;
+
+  ByteVector bigBuffer = NfcData::dataToTLV(records);
+  const int nbSectors = static_cast<int>((bigBuffer.size() + 47) / 48);
+  EXCEPTION_ASSERT_WITH_LOG(sector >= 1 && sector + nbSectors <= 16, CardException,
+                            "The message doesn't fit in the sectors 1 to 15.");
 
   sab.setAReadBWriteConfiguration();
   if (*(aiToWrite->madKeyA.get()) != *(madKey.get()))
@@ -170,21 +186,12 @@ void MifareNFCTagCardService::writeNFC(std::shared_ptr<NfcData> records, int sec
     if (it->second[0] != 0x03) // if the sector doesn't begin with a ndef message
       fillMemoryList(it->second);
   }
-  ByteVector bigBuffer = NfcData::dataToTLV(records);
-  int additionalSectors = static_cast<int>(bigBuffer.size() / 48);
-  while (additionalSectors >= 0)
+  for (int i = sector; i < sector + nbSectors; ++i)
   {
-    madSector[(sector + additionalSectors) * 2] = 0x03;
-    madSector[(sector + additionalSectors) * 2 + 1] = 0xE1;
-    additionalSectors--;
+    madSector.at(i * 2) = 0x03;
+    madSector.at(i * 2 + 1) = 0xE1;
   }
-  unsigned char *buffer = new unsigned char[madSector.size()];
-  for (unsigned int i = 0; i < madSector.size() - 1; ++i)
-    buffer[i] = madSector[i + 1];
-  buffer[madSector.size() - 1] = 0;
-  mad = getMifareChip()->getMifareCommands()->calculateMADCrc(buffer, madSector.size());
-  delete[] buffer;
-  madSector[0] = mad;
+  updateMADCrc(madSector);
   getMifareChip()->getMifareCommands()->writeSector(0, 1, madSector, aiToWrite->madKeyA, aiToWrite->madKeyB, sab, true);
   ByteVector tmpBuffer;
   int byteAddr = sector * 64;
@@ -257,13 +264,7 @@ void MifareNFCTagCardService::eraseNfc(int sector, std::shared_ptr<MifareKey> se
     getMifareChip()->getMifareCommands()->writeSector(sector, 0, n, factoryKey, factoryKey, sab);
     madSector[sector * 2] = 0x00;
     madSector[sector * 2 + 1] = 0x00;
-    unsigned char *buffer = new unsigned char[madSector.size()];
-    for (unsigned int i = 0; i < madSector.size() - 1; ++i)
-      buffer[i] = madSector[i + 1];
-    buffer[madSector.size() - 1] = 0;
-    int mad = getMifareChip()->getMifareCommands()->calculateMADCrc(buffer, madSector.size());
-    delete[] buffer;
-    madSector[0] = mad;
+    updateMADCrc(madSector);
     sab.setAReadBWriteConfiguration();
     getMifareChip()->getMifareCommands()->writeSector(0, 1, madSector, std::make_shared<MifareKey>(MAD_KEY), madKeyB, sab);
   }

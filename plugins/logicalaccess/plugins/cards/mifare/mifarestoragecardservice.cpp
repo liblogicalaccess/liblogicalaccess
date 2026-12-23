@@ -21,6 +21,15 @@ MifareStorageCardService::~MifareStorageCardService()
 {
 }
 
+int MifareStorageCardService::findSectorInMAD(long aid, std::shared_ptr<MifareKey> madKeyA)
+{
+    const unsigned int sector =
+        getMifareChip()->getMifareCommands()->getSectorFromMAD(aid, madKeyA);
+    EXCEPTION_ASSERT_WITH_LOG(sector != static_cast<unsigned int>(-1), CardException,
+                              "The application isn't in the MAD of the card.");
+    return static_cast<int>(sector);
+}
+
 void MifareStorageCardService::erase(std::shared_ptr<Location> location,
                                      std::shared_ptr<AccessInfo> aiToUse)
 {
@@ -31,55 +40,41 @@ void MifareStorageCardService::erase(std::shared_ptr<Location> location,
         return;
     }
 
-    unsigned int zeroblock_size =
-        getMifareChip()->getMifareCommands()->getNbBlocks(mLocation->sector) * 16;
-
-    std::shared_ptr<MifareAccessInfo> _aiToWrite;
-    _aiToWrite.reset(new MifareAccessInfo());
-
-    if (mLocation->sector == 0)
+    std::shared_ptr<MifareAccessInfo> mAiToUse;
+    if (aiToUse)
     {
-        if (mLocation->block == 0)
-        {
-            mLocation->block = 1;
-        }
+        mAiToUse = std::dynamic_pointer_cast<MifareAccessInfo>(aiToUse);
+        EXCEPTION_ASSERT_WITH_LOG(mAiToUse, std::invalid_argument,
+                                  "aiToUse must be a MifareAccessInfo.");
     }
-    else if (mLocation->useMAD)
+    else
     {
-        std::shared_ptr<MifareLocation> madLocation(new MifareLocation());
-        madLocation->sector = 0;
-        madLocation->block  = 1;
-
-        std::shared_ptr<MifareAccessInfo> madAi(new MifareAccessInfo());
-        if (aiToUse)
-        {
-            std::shared_ptr<MifareAccessInfo> mAiToUse =
-                std::dynamic_pointer_cast<MifareAccessInfo>(aiToUse);
-            if (mAiToUse->useMAD)
-            {
-                madAi->keyA = mAiToUse->madKeyA;
-                madAi->keyB = mAiToUse->madKeyB;
-            }
-        }
-
-        if (madAi->keyB && !madAi->keyB->isEmpty())
-        {
-            madAi->sab.setAReadBWriteConfiguration();
-        }
-        ByteVector zeroblock(32, 0x00);
-        writeData(madLocation, madAi, _aiToWrite, zeroblock, CB_DEFAULT);
+        mAiToUse =
+            std::dynamic_pointer_cast<MifareAccessInfo>(getChip()->createAccessInfo());
     }
+    const auto commands = getMifareChip()->getMifareCommands();
 
-    if (mLocation->block == -1)
+    auto target    = std::make_shared<MifareLocation>(*mLocation);
+    target->useMAD = false;
+    if (mLocation->useMAD)
     {
-        mLocation->block = 0;
+        if (target->sector == 0)
+            target->sector = findSectorInMAD(mLocation->aid, mAiToUse->madKeyA);
+        EXCEPTION_ASSERT_WITH_LOG(target->sector != 16, std::invalid_argument,
+                                  "The sector 16 is the MAD2 itself.");
     }
+    if (target->block == -1)
+        target->block = 0;
+    if (target->sector == 0 && target->block == 0)
+        target->block = 1; // The manufacturer block is read-only.
 
-    bool tmpuseMAD    = mLocation->useMAD;
-    mLocation->useMAD = false;
-    ByteVector zeroblock(zeroblock_size - (mLocation->block * 16), 0x00);
-    writeData(location, aiToUse, _aiToWrite, zeroblock, CB_DEFAULT);
-    mLocation->useMAD = tmpuseMAD;
+    const ByteVector zeros((commands->getNbBlocks(target->sector) - target->block) * 16,
+                           0x00);
+    writeData(target, mAiToUse, std::make_shared<MifareAccessInfo>(), zeros, CB_DEFAULT);
+
+    // Only free this sector: the MAD also references the other applications.
+    if (mLocation->useMAD)
+        commands->setSectorToMAD(0, target->sector, mAiToUse->madKeyA, mAiToUse->madKeyB);
 }
 
 void MifareStorageCardService::writeData(std::shared_ptr<Location> location,
@@ -114,8 +109,7 @@ void MifareStorageCardService::writeData(std::shared_ptr<Location> location,
     {
         if (mLocation->sector == 0)
         {
-            mLocation->sector = getMifareChip()->getMifareCommands()->getSectorFromMAD(
-                mLocation->aid, mAiToUse->madKeyA);
+            mLocation->sector = findSectorInMAD(mLocation->aid, mAiToUse->madKeyA);
         }
         else
         {
@@ -254,8 +248,7 @@ ByteVector MifareStorageCardService::readData(std::shared_ptr<Location> location
 
     if (mLocation->useMAD)
     {
-        mLocation->sector = getMifareChip()->getMifareCommands()->getSectorFromMAD(
-            mLocation->aid, mAiToUse->madKeyA);
+        mLocation->sector = findSectorInMAD(mLocation->aid, mAiToUse->madKeyA);
     }
     if (mLocation->block == -1)
     {

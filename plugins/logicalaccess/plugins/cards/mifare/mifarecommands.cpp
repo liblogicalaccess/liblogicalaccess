@@ -97,6 +97,10 @@ void MifareCommands::setSectorToMAD(long aid, unsigned int sector,
                                     std::shared_ptr<MifareKey> madKeyA,
                                     std::shared_ptr<MifareKey> madKeyB)
 {
+    const auto chip = getMifareChip();
+    EXCEPTION_ASSERT_WITH_LOG(sector < (chip ? chip->getNbSectors() : 40),
+                              std::invalid_argument, "The sector does not exist.");
+
     MifareAccessInfo::SectorAccessBits sab;
     if (madKeyB->isEmpty())
     {
@@ -123,14 +127,16 @@ void MifareCommands::setSectorToMAD(long aid, unsigned int sector,
 
         madbuf[(sector * 2)]   = aid & 0xff;
         madbuf[sector * 2 + 1] = (aid & 0xff00) >> 8;
-        if (madbuf[1] == 0x00)
+        if (aid == 0)
         {
-            // BCD Nibble representation
-            madbuf[1] = static_cast<unsigned char>(sector % 10);
-            if (sector >= 10)
-            {
-                madbuf[1] |= 0x10;
-            }
+            // The sector is free: it can't be the one of the card publisher.
+            if ((madbuf[1] & 0x3F) == sector)
+                madbuf[1] = 0x00;
+        }
+        else if (madbuf[1] == 0x00)
+        {
+            // Pointer to the card publisher sector, in binary.
+            madbuf[1] = static_cast<unsigned char>(sector);
         }
         madbuf[0] = calculateMADCrc(&madbuf[0], madbuf.size());
 
@@ -287,7 +293,11 @@ MifareKeyType MifareCommands::getKeyType(const MifareAccessInfo::SectorAccessBit
         }
         else
         {
-            rkt = KT_KEY_B;
+            // Condition 001 is the only one of these that key A can read.
+            rkt = sab.d_data_blocks_access_bits[virtualblock].c1 ||
+                          sab.d_data_blocks_access_bits[virtualblock].c2
+                      ? KT_KEY_B
+                      : KT_KEY_A;
             if (!sab.d_data_blocks_access_bits[virtualblock].c1 &&
                 sab.d_data_blocks_access_bits[virtualblock].c2)
             {

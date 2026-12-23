@@ -4,11 +4,18 @@
 #include <memory>
 
 #include <boost/dll/shared_library.hpp>
+#include <boost/property_tree/ptree.hpp>
 
 #include <logicalaccess/dynlibrary/idynlibrary.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarecommands.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifarelocation.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifarenfctagcardservice.hpp>
+#include <logicalaccess/services/nfctag/ndefmessage.hpp>
+#include <logicalaccess/services/storage/storagecardservice.hpp>
 
 using namespace logicalaccess;
 
@@ -172,4 +179,255 @@ TEST(MifareClassic, MadSearchStaysInsideTheBuffer)
     buffer[30] = 0x57;
     buffer[31] = 0x48;
     EXPECT_EQ(15u, MifareCommands::findReferencedSector(0x4857, buffer.data(), 32));
+}
+
+namespace
+{
+/// A card with a valid empty directory.
+template <typename ChipType>
+struct Card
+{
+    Card()
+        : chip(std::make_shared<ChipType>())
+        , commands(std::make_shared<FakeMifareCommands>())
+    {
+        commands->setChip(chip);
+        chip->setCommands(commands);
+        for (int block = 0; block < 256; ++block)
+            commands->memory[block].assign(16, 0x00);
+        updateCrc(1, 32);
+        updateCrc(64, 48);
+    }
+
+    ByteVector directory(int block, size_t size) const
+    {
+        ByteVector mad;
+        for (; mad.size() < size; ++block)
+            mad.insert(mad.end(), commands->memory[block].begin(),
+                       commands->memory[block].end());
+        return mad;
+    }
+
+    void updateCrc(int block, size_t size)
+    {
+        commands->memory[block][0] =
+            MifareCommands::calculateMADCrc(directory(block, size).data(), size);
+    }
+
+    bool hasValidMad() const
+    {
+        const ByteVector mad = directory(1, 32);
+        return MifareCommands::calculateMADCrc(mad.data(), mad.size()) == mad[0];
+    }
+
+    std::shared_ptr<StorageCardService> storage() const
+    {
+        return std::dynamic_pointer_cast<StorageCardService>(
+            chip->getService(CST_STORAGE));
+    }
+
+    std::shared_ptr<MifareNFCTagCardService> nfc() const
+    {
+        return std::dynamic_pointer_cast<MifareNFCTagCardService>(
+            chip->getService(CST_NFC_TAG));
+    }
+
+    std::shared_ptr<ChipType> chip;
+    std::shared_ptr<FakeMifareCommands> commands;
+};
+
+std::shared_ptr<MifareLocation> madLocation(int sector, unsigned short aid)
+{
+    auto location    = std::make_shared<MifareLocation>();
+    location->sector = sector;
+    location->block  = 0;
+    location->byte_  = 0;
+    location->useMAD = true;
+    location->aid    = aid;
+    return location;
+}
+
+std::shared_ptr<NdefMessage> textMessage(size_t length)
+{
+    auto message = std::make_shared<NdefMessage>();
+    message->addTextRecord(std::string(length, 'a'), "en");
+    return message;
+}
+
+const std::shared_ptr<MifareKey> KEY   = std::make_shared<MifareKey>("ff ff ff ff ff ff");
+const std::shared_ptr<MifareKey> NOKEY = std::make_shared<MifareKey>();
+}
+
+TEST(MifareClassic, KeyToReadDataBlocks)
+{
+    // MF1S50yyX, table 8. Condition 7 never allows to read.
+    for (const int sector : {1, 33})
+    {
+        for (const int condition : {0, 1, 2, 4, 6})
+            EXPECT_EQ(KT_KEY_A,
+                      MifareCommands::getKeyType(bits(condition, 1), sector, 0, false))
+                << "condition " << condition << " sector " << sector;
+        for (const int condition : {3, 5})
+            EXPECT_EQ(KT_KEY_B,
+                      MifareCommands::getKeyType(bits(condition, 1), sector, 0, false))
+                << "condition " << condition << " sector " << sector;
+    }
+}
+
+TEST(MifareClassic, MadCrcMatchesTheExampleOfTheSpecification)
+{
+    // AN10787, table 11.
+    const ByteVector mad = {0x89, 0x01, 0x01, 0x08, 0x01, 0x08, 0x01, 0x08,
+                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00,
+                            0x03, 0x10, 0x03, 0x10, 0x02, 0x10, 0x02, 0x10,
+                            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x30};
+    EXPECT_EQ(mad[0], MifareCommands::calculateMADCrc(mad.data(), mad.size()));
+}
+
+TEST(MifareClassic, MadInfoByteIsABinarySectorNumber)
+{
+    // AN10787, 2.3 and 3.8. 10h must not be used.
+    for (const int sector : {5, 10, 15})
+    {
+        Card<Mifare1KChip> card;
+        card.commands->setSectorToMAD(0x4857, sector, KEY, NOKEY);
+        EXPECT_EQ(sector, card.commands->memory[1][1]);
+        EXPECT_TRUE(card.hasValidMad());
+    }
+}
+
+TEST(MifareClassic, MadRefusesSectorsTheCardDoesNotHave)
+{
+    Card<Mifare1KChip> small1K;
+    Card<Mifare4KChip> big;
+    const auto memory1K = small1K.commands->memory, memory4K = big.commands->memory;
+    EXPECT_ANY_THROW(small1K.commands->setSectorToMAD(0x4857, 0, KEY, NOKEY));
+    EXPECT_ANY_THROW(small1K.commands->setSectorToMAD(0x4857, 17, KEY, NOKEY));
+    EXPECT_ANY_THROW(big.commands->setSectorToMAD(0x4857, 16, KEY, NOKEY));
+    EXPECT_ANY_THROW(big.commands->setSectorToMAD(0x4857, 40, KEY, NOKEY));
+    EXPECT_EQ(memory1K, small1K.commands->memory);
+    EXPECT_EQ(memory4K, big.commands->memory);
+    EXPECT_NO_THROW(big.commands->setSectorToMAD(0x4857, 39, KEY, NOKEY));
+    EXPECT_EQ(39u, big.commands->getSectorFromMAD(0x4857, KEY));
+}
+
+TEST(MifareClassic, UnknownApplicationIsNotWrittenOverTheMad)
+{
+    Card<Mifare1KChip> card;
+    const auto before = card.commands->memory;
+    EXPECT_THROW(card.storage()->writeData(madLocation(0, 0x4857), nullptr, nullptr,
+                                           ByteVector(48, 0x55), CB_DEFAULT),
+                 CardException);
+    EXPECT_EQ(before, card.commands->memory);
+    EXPECT_THROW(
+        card.storage()->readData(madLocation(0, 0x4857), nullptr, 48, CB_DEFAULT),
+        CardException);
+}
+
+TEST(MifareClassic, NdefKeepsAValidMad)
+{
+    Card<Mifare1KChip> card;
+    // An information byte and the trailer content are not zeros on a real card.
+    card.commands->memory[1][1] = 0x05;
+    card.updateCrc(1, 32);
+    card.commands->memory[3].assign(16, 0xFF);
+
+    card.nfc()->writeNDEF(textMessage(60));
+    EXPECT_TRUE(card.hasValidMad());
+    EXPECT_EQ((ByteVector{0x03, 0xE1, 0x03, 0xE1, 0x00, 0x00}),
+              ByteVector(card.commands->memory[1].begin() + 4,
+                         card.commands->memory[1].begin() + 10));
+
+    card.nfc()->eraseNDEF();
+    EXPECT_TRUE(card.hasValidMad());
+    EXPECT_EQ(0x00, card.commands->memory[1][4]);
+}
+
+TEST(MifareClassic, NdefThatDoesNotFitIsRefused)
+{
+    Card<Mifare1KChip> card;
+    const auto before = card.commands->memory;
+    // Sectors 2 to 15 have 672 bytes.
+    EXPECT_THROW(card.nfc()->writeNDEF(textMessage(700)), CardException);
+    EXPECT_EQ(before, card.commands->memory);
+}
+
+TEST(MifareClassic, NoNdefMessage)
+{
+    Card<Mifare1KChip> card;
+    // The card isn't formatted for NDEF.
+    EXPECT_FALSE(card.nfc()->readNDEF());
+}
+
+TEST(MifareClassic, AccessInfoEquality)
+{
+    MifareAccessInfo original, copy;
+    original.generateInfos();
+    original.gpb = 0x40;
+    EXPECT_FALSE(copy == original);
+
+    boost::property_tree::ptree tree;
+    original.serialize(tree);
+    copy.unSerialize(tree.get_child(original.getDefaultXmlNodeName()));
+    EXPECT_TRUE(copy == original);
+
+    copy.sab.setTransportConfiguration();
+    EXPECT_FALSE(copy == original);
+}
+
+TEST(MifareClassic, EraseOnlyRemovesOneApplicationFromTheMad)
+{
+    // By sector, then by application identifier.
+    for (const int sector : {5, 0})
+    {
+        Card<Mifare1KChip> card;
+        auto &memory = card.commands->memory;
+        card.commands->setSectorToMAD(0x4857, 5, KEY, NOKEY);
+        card.commands->setSectorToMAD(0x4858, 6, KEY, NOKEY);
+        memory[1][1] = 0x06; // Card publisher
+        card.updateCrc(1, 32);
+        const ByteVector madTrailer(16, 0xA5);
+        memory[3] = madTrailer;
+        memory[20].assign(16, 0x55);
+        memory[24].assign(16, 0x66);
+
+        card.storage()->erase(madLocation(sector, 0x4857), nullptr);
+
+        EXPECT_EQ(ByteVector(16, 0x00), memory[20]);
+        EXPECT_EQ(ByteVector(16, 0x66), memory[24]);
+        EXPECT_TRUE(card.hasValidMad());
+        EXPECT_EQ(static_cast<unsigned int>(-1),
+                  card.commands->getSectorFromMAD(0x4857, KEY));
+        EXPECT_EQ(6u, card.commands->getSectorFromMAD(0x4858, KEY));
+        EXPECT_EQ(0x06, memory[1][1]);
+        // The keys of the MAD are kept.
+        EXPECT_EQ(madTrailer, memory[3]);
+    }
+}
+
+TEST(MifareClassic, EraseOfAnUnknownApplicationChangesNothing)
+{
+    Card<Mifare1KChip> card;
+    card.commands->setSectorToMAD(0x4858, 6, KEY, NOKEY);
+    const auto before = card.commands->memory;
+    EXPECT_THROW(card.storage()->erase(madLocation(0, 0x4857), nullptr), CardException);
+    EXPECT_EQ(before, card.commands->memory);
+}
+
+TEST(MifareClassic, ErasedPublisherSectorIsNotReferencedAnymore)
+{
+    Card<Mifare4KChip> card;
+    card.commands->setSectorToMAD(0x4857, 5, KEY, NOKEY);
+    ASSERT_EQ(0x05, card.commands->memory[1][1]);
+    card.storage()->erase(madLocation(5, 0x4857), nullptr);
+    EXPECT_EQ(0x00, card.commands->memory[1][1]);
+    EXPECT_TRUE(card.hasValidMad());
+
+    // MAD2
+    card.commands->setSectorToMAD(0x4858, 20, KEY, NOKEY);
+    card.commands->setSectorToMAD(0x4859, 21, KEY, NOKEY);
+    card.storage()->erase(madLocation(20, 0x4858), nullptr);
+    EXPECT_EQ(21u, card.commands->getSectorFromMAD(0x4859, KEY));
+    EXPECT_EQ(static_cast<unsigned int>(-1),
+              card.commands->getSectorFromMAD(0x4858, KEY));
 }
