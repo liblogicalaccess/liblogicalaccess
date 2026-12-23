@@ -42,24 +42,36 @@ NdefMessage::NdefMessage(const ByteVector &data) : NfcData(NDEF_MESSAGE )
         ++index;
 
         int typeLength = data[index];
-
-        int payloadLength = 0;
         ++index;
 
+        size_t payloadLength = 0;
         if (sr)
+        {
+            // Short record: one byte.
             payloadLength = data[index];
+            ++index;
+        }
         else
-            payloadLength = BufferHelper::getInt32(data, index);
+        {
+            // Normal record: four bytes, big endian (NdefRecord::encode() writes them
+            // like this, as the NFC Forum NDEF specification says).
+            EXCEPTION_ASSERT(index + 4 <= data.size(), std::invalid_argument,
+                             "The buffer size is too small (6).");
+            payloadLength = (static_cast<size_t>(data[index]) << 24) |
+                            (static_cast<size_t>(data[index + 1]) << 16) |
+                            (static_cast<size_t>(data[index + 2]) << 8) |
+                            static_cast<size_t>(data[index + 3]);
+            index += 4;
+        }
         int idLength = 0;
         if (il)
         {
-            index++;
             EXCEPTION_ASSERT(index < data.size(), std::invalid_argument,
                              "The buffer size is too small (2).");
             idLength = data[index];
+            ++index;
         }
 
-        ++index;
         EXCEPTION_ASSERT((index + typeLength) <= data.size(), std::invalid_argument,
                          "The buffer size is too small (3).");
         recordType = ByteVector(data.begin() + index, data.begin() + index + typeLength);
@@ -71,7 +83,7 @@ NdefMessage::NdefMessage(const ByteVector &data) : NfcData(NDEF_MESSAGE )
             recordId =  ByteVector(data.begin() + index, data.begin() + index + idLength);
             index += idLength;
         }
-        EXCEPTION_ASSERT((index + payloadLength) <= data.size(), std::invalid_argument,
+        EXCEPTION_ASSERT(payloadLength <= data.size() - index, std::invalid_argument,
                          "The buffer size is too small (5).");
         recordPayload = ByteVector(data.begin() + index, data.begin() + index + payloadLength);
         index += payloadLength;
@@ -202,40 +214,42 @@ std::string NdefMessage::getDefaultXmlNodeName() const
 
 std::shared_ptr<NdefMessage> NdefMessage::TLVToNdefMessage(ByteVector tlv)
 {
-    std::shared_ptr<NdefMessage> ndef;
-    unsigned short i = 0;
-    while (i + 1u < tlv.size())
+    size_t i = 0;
+    while (i < tlv.size())
     {
         switch (tlv[i++])
         {
-        case 0x00: // Null
+        case 0x00: // Null: one byte, no length
             break;
         case 0x01: // Lock
         case 0x02: // Memory control
         case 0xFD: // Proprietary
-            i += tlv[i];
-            break;
-        case 0x03: // Ndef message
-            if (tlv.size() >= i + 1u + tlv[i])
+        {
+            // Skip the whole TLV: the length field and the value.
+            size_t length = 0;
+            if (!readTlvLength(tlv, i, length) || length > tlv.size() - i)
             {
-                ByteVector msgdata(tlv.begin() + i + 1, tlv.begin() + i + 1 + tlv[i]);
-                ndef.reset(new NdefMessage(msgdata));
-                i += tlv[i];
+                return nullptr; // truncated
             }
-
-            // Ndef found, leave
-            i = static_cast<unsigned short>(tlv.size());
+            i += length;
             break;
+        }
+        case 0x03: // Ndef message
+        {
+            size_t length = 0;
+            if (!readTlvLength(tlv, i, length) || length > tlv.size() - i)
+            {
+                return nullptr; // truncated
+            }
+            ByteVector msgdata(tlv.begin() + i, tlv.begin() + i + length);
+            return std::make_shared<NdefMessage>(msgdata);
+        }
         case 0xFE: // Terminator
-            // Just leave
-            i = static_cast<unsigned short>(tlv.size());
-            break;
+            return nullptr;
         default:;
         }
-
-        i += 1;
     }
-    return ndef;
+    return nullptr;
 }
 
 ByteVector NdefMessage::NdefMessageToTLV(std::shared_ptr<NdefMessage> message)
@@ -243,7 +257,21 @@ ByteVector NdefMessage::NdefMessageToTLV(std::shared_ptr<NdefMessage> message)
     ByteVector data;
     data.push_back(0x03); // T = NDEF
     ByteVector recordsData = message->encode();
-    data.push_back(static_cast<unsigned char>(recordsData.size()));
+    // L is one byte for 0 to 254. For 255 or more it is 0xFF and two bytes (big endian);
+    // 0xFFFF is reserved by the NFC Forum Type 2 Tag specification.
+    const size_t length = recordsData.size();
+    EXCEPTION_ASSERT(length <= 0xFFFE, std::invalid_argument,
+                     "The NDEF message is too long for a TLV.");
+    if (length < 0xFF)
+    {
+        data.push_back(static_cast<unsigned char>(length));
+    }
+    else
+    {
+        data.push_back(0xFF);
+        data.push_back(static_cast<unsigned char>(length >> 8));
+        data.push_back(static_cast<unsigned char>(length & 0xFF));
+    }
     data.insert(data.end(), recordsData.begin(), recordsData.end());
     data.push_back(0xFE); // T = Terminator
     return data;
