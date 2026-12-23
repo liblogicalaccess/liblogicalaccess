@@ -12,7 +12,6 @@
 #include <iomanip>
 #include <sstream>
 #include <logicalaccess/services/accesscontrol/accesscontrolcardservice.hpp>
-#include <logicalaccess/cards/locationnode.hpp>
 
 namespace logicalaccess
 {
@@ -26,20 +25,19 @@ MifareUltralightCChip::~MifareUltralightCChip()
 {
 }
 
-std::shared_ptr<LocationNode> MifareUltralightCChip::getRootLocationNode()
+unsigned short MifareUltralightCChip::getNbBlocks(bool /*checkOnCard*/)
 {
-    std::shared_ptr<LocationNode> rootNode;
-    rootNode.reset(new LocationNode());
+    return d_nbblocks;
+}
 
-    rootNode->setName("Mifare Ultralight C");
-    checkRootLocationNodeName(rootNode);
+unsigned short MifareUltralightCChip::getNbDataBlocks()
+{
+    return 36;
+}
 
-    for (unsigned int i = 0; i < getNbBlocks(); ++i)
-    {
-        addBlockNode(rootNode, i);
-    }
-
-    return rootNode;
+std::string MifareUltralightCChip::getModelName()
+{
+    return "Mifare Ultralight C";
 }
 
 std::shared_ptr<CardService>

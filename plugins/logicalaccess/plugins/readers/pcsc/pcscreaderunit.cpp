@@ -33,6 +33,7 @@
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightev1chip.hpp>
 #include <logicalaccess/plugins/cards/nedapmobileaccess/nedapmobileaccesschip.hpp>
 #include <logicalaccess/plugins/cards/prox/proxchip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav1chip.hpp>
@@ -85,6 +86,7 @@
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightpcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightev1pcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazacsacrcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazomnikeyxx27commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazpcsccommands.hpp>
@@ -144,6 +146,25 @@ std::shared_ptr<Commands> createMifareCommands(PCSCReaderUnitType readerType, st
         resultChecker = std::make_shared<ID3ResultChecker>();
         return std::make_shared<MifareCL1356Commands>();
     default: return std::make_shared<MifarePCSCCommands>();
+    }
+}
+
+/**
+ * \brief Mifare Ultralight EV1 and NTAG21x commands for the reader type. Readers that can't pass raw commands to the
+ * card only get the Mifare Ultralight ones.
+ */
+std::shared_ptr<Commands> createMifareUltralightEV1Commands(PCSCReaderUnitType readerType)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_ACS_ACR:
+    case PCSC_RUT_ACS_ACR_1222L:
+        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCACSACRCommands>>();
+    case PCSC_RUT_SPRINGCARD:
+        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCSpringCardCommands>>();
+    case PCSC_RUT_OMNIKEY_XX21:
+        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCOmnikeyXX21Commands>>();
+    default: return std::make_shared<MifareUltralightPCSCCommands>();
     }
 }
 
@@ -877,6 +898,10 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     {
         commands = std::make_shared<MifareUltralightPCSCCommands>();
     }
+    else if (type == CHIP_MIFAREULTRALIGHTEV1 || type == CHIP_NTAG21X)
+    {
+        commands = createMifareUltralightEV1Commands(readerType);
+    }
     else if (type == CHIP_MIFAREULTRALIGHTC)
     {
         commands = createMifareUltralightCCommands(readerType);
@@ -1464,6 +1489,19 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
     {
         if (probe->is_mifare_ultralight_c())
             c = createChip("MifareUltralightC");
+        else
+        {
+            MifareUltralightVersion version;
+            if (probe->get_mifare_ultralight_version(version))
+            {
+                const auto type = MifareUltralightEV1Chip::cardTypeFromVersion(version);
+                if (!type.empty())
+                {
+                    c = createChip(type);
+                    std::dynamic_pointer_cast<MifareUltralightEV1Chip>(c)->setVersion(version);
+                }
+            }
+        }
     }
 
     if (c->getChipIdentifier().size() == 0)

@@ -62,15 +62,12 @@ bool MifareUltralightCAccessInfo::operator==(const AccessInfo &ai) const
     if (!MifareUltralightAccessInfo::operator==(ai))
         return false;
 
-    if (typeid(ai) != typeid(MifareUltralightAccessInfo))
-        return false;
-
     const MifareUltralightCAccessInfo *mAi =
         dynamic_cast<const MifareUltralightCAccessInfo *>(&ai);
 
     if (!mAi)
         return false;
 
-    return (key == mAi->key);
+    return (*key == *mAi->key);
 }
 }

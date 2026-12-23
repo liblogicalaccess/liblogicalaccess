@@ -6,6 +6,7 @@
 #include <logicalaccess/plugins/cards/mifare/mifarecommands.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightccommands.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
 
 using namespace logicalaccess;
 
@@ -185,6 +186,7 @@ bool PCSCCardProbe::is_desfire_ev3(std::vector<uint8_t> *uid)
 
 bool PCSCCardProbe::is_mifare_ultralight_c()
 {
+    std::shared_ptr<MifareUltralightCPCSCCommands> pcsc_command;
     try
     {
         LLA_LOG_CTX("Probe::is_mifare_ultralight_c");
@@ -196,17 +198,62 @@ bool PCSCCardProbe::is_mifare_ultralight_c()
         EXCEPTION_ASSERT_WITH_LOG(mfu_command != nullptr,
             LibLogicalAccessException, "Failed to create MIFARE Ultralight C commands while probing the card.");
 
+        pcsc_command =
+            std::dynamic_pointer_cast<MifareUltralightCPCSCCommands>(mfu_command);
         mfu_command->authenticate(std::shared_ptr<TripleDESKey>());
     }
     catch (const std::exception &)
     {
-        // TODO: handle the case authentication is not default by checking error code
+        // The key isn't the default one, but only an Ultralight C starts the
+        // authentication. Some readers do it all by themselves: we can't know then.
+        if (pcsc_command && pcsc_command->hasAnsweredAuthentication())
+        {
+            reset_after_failure();
+            return true;
+        }
         return false;
     }
 
     return true;
 }
 
+bool PCSCCardProbe::get_mifare_ultralight_version(MifareUltralightVersion &version)
+{
+    bool sent = false;
+    try
+    {
+        LLA_LOG_CTX("Probe::get_mifare_ultralight_version");
+        auto chip = reader_unit_->createChip("MifareUltralightEV1");
+        auto command =
+            std::dynamic_pointer_cast<MifareUltralightEV1Commands>(chip->getCommands());
+        if (!command)
+            return false; // The reader can't send such commands.
+
+        reset();
+        sent    = true;
+        version = command->getVersion();
+        return true;
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::INFOS) << "No Mifare Ultralight version : " << e.what();
+        if (sent)
+            reset_after_failure();
+        return false;
+    }
+}
+
+void PCSCCardProbe::reset_after_failure() const
+{
+    try
+    {
+        reset();
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::WARNINGS) << "Card reset failed after probing : " << e.what();
+    }
+}
 
 void PCSCCardProbe::reset() const
 {

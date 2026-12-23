@@ -37,7 +37,7 @@ void MifareUltralightStorageCardService::erase(std::shared_ptr<Location> locatio
 }
 
 void MifareUltralightStorageCardService::writeData(
-    std::shared_ptr<Location> location, std::shared_ptr<AccessInfo> /*aiToUse*/,
+    std::shared_ptr<Location> location, std::shared_ptr<AccessInfo> aiToUse,
     std::shared_ptr<AccessInfo> aiToWrite, const ByteVector &data,
     CardBehavior behaviorFlags)
 {
@@ -50,6 +50,8 @@ void MifareUltralightStorageCardService::writeData(
                               "location must be a MifareUltralightLocation.");
     std::shared_ptr<MifareUltralightAccessInfo> mAi =
         std::dynamic_pointer_cast<MifareUltralightAccessInfo>(aiToWrite);
+
+    authenticate(aiToUse);
 
     size_t totaldatalen = data.size() + mLocation->byte_;
     int nbPages         = 0;
@@ -85,11 +87,23 @@ void MifareUltralightStorageCardService::writeData(
             }
         }
     }
+
+    changeAccess(aiToWrite);
+}
+
+void MifareUltralightStorageCardService::authenticate(
+    std::shared_ptr<AccessInfo> /*aiToUse*/)
+{
+}
+
+void MifareUltralightStorageCardService::changeAccess(
+    std::shared_ptr<AccessInfo> /*aiToWrite*/)
+{
 }
 
 ByteVector
 MifareUltralightStorageCardService::readData(std::shared_ptr<Location> location,
-                                             std::shared_ptr<AccessInfo> /*aiToUse*/,
+                                             std::shared_ptr<AccessInfo> aiToUse,
                                              size_t length, CardBehavior behaviorFlags)
 {
     EXCEPTION_ASSERT_WITH_LOG(location, std::invalid_argument,
@@ -99,6 +113,8 @@ MifareUltralightStorageCardService::readData(std::shared_ptr<Location> location,
         std::dynamic_pointer_cast<MifareUltralightLocation>(location);
     EXCEPTION_ASSERT_WITH_LOG(mLocation, std::invalid_argument,
                               "location must be a MifareLocation.");
+
+    authenticate(aiToUse);
 
     size_t totaldatalen = length + mLocation->byte_;
     int nbPages         = 0;

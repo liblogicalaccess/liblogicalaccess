@@ -86,6 +86,18 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightStorageCardService
                               std::shared_ptr<AccessInfo> aiToUse) override;
 
   protected:
+    /**
+     * \brief Get access to the card, before each operation. Nothing to do by default.
+     * \param aiToUse The access information to use. May be null.
+     */
+    virtual void authenticate(std::shared_ptr<AccessInfo> aiToUse);
+
+    /**
+     * \brief Change the key or password of the card, after a write.
+     * \param aiToWrite The access information to write. May be null.
+     */
+    virtual void changeAccess(std::shared_ptr<AccessInfo> aiToWrite);
+
     /*
      * \brief Get the associated Mifare Ultralight chip.
      * \return The Mifare Ultralight chip.

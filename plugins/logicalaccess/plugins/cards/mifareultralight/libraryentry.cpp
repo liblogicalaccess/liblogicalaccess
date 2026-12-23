@@ -3,6 +3,7 @@
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightchip.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightev1chip.hpp>
 
 extern "C" {
 LLA_CARDS_MIFAREULTRALIGHT_API char *getLibraryName()
@@ -28,6 +29,24 @@ getMifareUltralightChip(std::shared_ptr<logicalaccess::Chip> *chip)
     }
 }
 
+LLA_CARDS_MIFAREULTRALIGHT_API void
+getMifareUltralightEV1Chip(std::shared_ptr<logicalaccess::Chip> *chip)
+{
+    if (chip != nullptr)
+    {
+        *chip = std::make_shared<logicalaccess::MifareUltralightEV1Chip>();
+    }
+}
+
+LLA_CARDS_MIFAREULTRALIGHT_API void
+getNTAG21xChip(std::shared_ptr<logicalaccess::Chip> *chip)
+{
+    if (chip != nullptr)
+    {
+        *chip = std::make_shared<logicalaccess::NTAG21xChip>();
+    }
+}
+
 LLA_CARDS_MIFAREULTRALIGHT_API bool getChipInfoAt(unsigned int index, char *chipname,
                                                   size_t chipnamelen, void **getterfct)
 {
@@ -47,6 +66,20 @@ LLA_CARDS_MIFAREULTRALIGHT_API bool getChipInfoAt(unsigned int index, char *chip
         {
             *getterfct = (void *)&getMifareUltralightCChip;
             sprintf(chipname, CHIP_MIFAREULTRALIGHTC);
+            ret = true;
+        }
+        break;
+        case 2:
+        {
+            *getterfct = (void *)&getMifareUltralightEV1Chip;
+            sprintf(chipname, CHIP_MIFAREULTRALIGHTEV1);
+            ret = true;
+        }
+        break;
+        case 3:
+        {
+            *getterfct = (void *)&getNTAG21xChip;
+            sprintf(chipname, CHIP_NTAG21X);
             ret = true;
         }
         break;

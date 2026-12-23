@@ -69,6 +69,12 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightChip : public Chip
     virtual unsigned short getNbBlocks(bool checkOnCard = false);
 
     /**
+     * \brief Get the number of blocks NDEF data can use, from block 4. The lock,
+     * configuration and key blocks behind them are not part of it.
+     */
+    virtual unsigned short getNbDataBlocks();
+
+    /**
     * \brief Create default access informations.
     * \return Default access informations. Always null.
     */
@@ -90,9 +96,17 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightChip : public Chip
     }
 
   protected:
-    static void addBlockNode(std::shared_ptr<LocationNode> rootNode, int block);
+    void addBlockNode(std::shared_ptr<LocationNode> rootNode, int block) const;
 
-    void checkRootLocationNodeName(std::shared_ptr<LocationNode> rootNode);
+    /**
+     * \brief Get the name of the model, shown by the root location node.
+     */
+    virtual std::string getModelName();
+
+    /**
+     * \brief Can the location tree offer to write on this block?
+     */
+    virtual bool canWriteBlock(int block) const;
 
     unsigned short d_nbblocks;
 };

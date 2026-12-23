@@ -67,9 +67,9 @@ void NFCTag2CardService::writeCapabilityContainer() const
 
     // Page 3 of these tags is one-time programmable: a write ORs the new bits into the
     // old ones and no bit can be cleared again. A capability container that is there is
-    // valid and stays as it is; a write would only change it for the worse (the value
-    // computed below is not the one of every chip: an NTAG215 has 0x3E, this gives
-    // 0x3D, and 0x3E | 0x3D is 0x3F). Only a blank page is formatted.
+    // valid and stays as it is; a write would only change it for the worse (if the
+    // value computed below differs from it, the bits of both are set). Only a blank page
+    // is formatted.
     const ByteVector current = mfucmd->readPage(3);
     if (isNdefCapabilityContainer(current))
     {
@@ -82,13 +82,12 @@ void NFCTag2CardService::writeCapabilityContainer() const
                                  "container. It is not overwritten.");
     }
 
-    unsigned short nbblocks = getMifareUltralightChip()->getNbBlocks();
+    const unsigned short nbblocks = getMifareUltralightChip()->getNbDataBlocks();
 
     ByteVector CC;
     CC.push_back(0xE1); // NDEF present on tag
     CC.push_back(0x10); // Support version 1.0
-    CC.push_back(static_cast<unsigned char>((nbblocks - 4) /
-                                            2)); // Tag Type (= nb 8-bytes data blocks)
+    CC.push_back(static_cast<unsigned char>(nbblocks / 2)); // Nb of 8-byte data blocks
     CC.push_back(0x00);                          // No Lock
     mfucmd->writePage(3, CC);
 }

@@ -43,6 +43,15 @@ class LLA_READERS_PCSC_API MifareUltralightCPCSCCommands
      */
     void authenticate(std::shared_ptr<TripleDESKey> authkey) override;
 
+    /**
+     * \brief Did the card answer to the start of the last authentication like an
+     * Ultralight C? It does so whatever the key is.
+     */
+    bool hasAnsweredAuthentication() const
+    {
+        return d_answeredAuthentication;
+    }
+
   protected:
     virtual void startGenericSession();
 
@@ -57,6 +66,9 @@ class LLA_READERS_PCSC_API MifareUltralightCPCSCCommands
     virtual ByteVector authenticate_PICC1();
 
     virtual ByteVector authenticate_PICC2(const ByteVector &encRndAB);
+
+  private:
+    bool d_answeredAuthentication = false;
 };
 }
 

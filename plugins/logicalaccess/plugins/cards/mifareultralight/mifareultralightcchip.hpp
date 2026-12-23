@@ -36,10 +36,12 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCChip : public MifareUltral
     virtual ~MifareUltralightCChip();
 
     /**
-     * \brief Get the root location node.
-     * \return The root location node.
+     * \brief Get the number of blocks. It is always the same: the card isn't read, as it
+     * refuses to read the key blocks and those protected by the key.
      */
-    std::shared_ptr<LocationNode> getRootLocationNode() override;
+    unsigned short getNbBlocks(bool checkOnCard = false) override;
+
+    unsigned short getNbDataBlocks() override;
 
     /**
      * \brief Get a card service for this chip.
@@ -65,6 +67,9 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCChip : public MifareUltral
         return std::dynamic_pointer_cast<MifareUltralightCCommands>(
             getMifareUltralightCommands());
     }
+
+  protected:
+    std::string getModelName() override;
 };
 }
 

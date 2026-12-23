@@ -50,9 +50,6 @@ bool MifareUltralightAccessInfo::operator==(const AccessInfo &ai) const
     if (!AccessInfo::operator==(ai))
         return false;
 
-    if (typeid(ai) != typeid(AccessInfo))
-        return false;
-
     const MifareUltralightAccessInfo *mAi =
         dynamic_cast<const MifareUltralightAccessInfo *>(&ai);
 

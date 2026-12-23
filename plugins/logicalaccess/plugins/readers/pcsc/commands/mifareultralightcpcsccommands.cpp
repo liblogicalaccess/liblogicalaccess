@@ -85,6 +85,7 @@ ByteVector MifareUltralightCPCSCCommands::authenticate_PICC2(const ByteVector &e
 void MifareUltralightCPCSCCommands::authenticate(std::shared_ptr<TripleDESKey> authkey)
 {
     ByteVector result;
+    d_answeredAuthentication = false;
 
     if (!authkey || authkey->isEmpty())
     {
@@ -101,6 +102,9 @@ void MifareUltralightCPCSCCommands::authenticate(std::shared_ptr<TripleDESKey> a
                                   "Authentication failed. The PICC return a bad buffer.");
         EXCEPTION_ASSERT_WITH_LOG(result.at(0) == 0xAF, CardException,
                                   "Authentication failed. Return code unexcepted.");
+
+        // An Ultralight AES starts the same way, but with a 16-byte RndB.
+        d_answeredAuthentication = result.size() == 9;
 
         ByteVector iv;
         iv.resize(8, 0x00);

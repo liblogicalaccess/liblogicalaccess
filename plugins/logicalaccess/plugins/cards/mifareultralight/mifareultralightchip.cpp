@@ -39,7 +39,7 @@ unsigned short MifareUltralightChip::getNbBlocks(bool checkOnCard)
                 getMifareUltralightCommands();
             d_nbblocks = 16; // Mifare Ultralight
             mfucmd->readPage(31);
-            d_nbblocks = 32; // NTAG212
+            d_nbblocks = 32; // NTAG212 or Mifare Ultralight EV1 (MF0UL21)
             mfucmd->readPage(41);
             d_nbblocks = 42; // NTAG203F
             mfucmd->readPage(43);
@@ -59,20 +59,37 @@ unsigned short MifareUltralightChip::getNbBlocks(bool checkOnCard)
     return d_nbblocks;
 }
 
-void MifareUltralightChip::checkRootLocationNodeName(
-    std::shared_ptr<LocationNode> rootNode)
+unsigned short MifareUltralightChip::getNbDataBlocks()
 {
-    unsigned short nbblocks = getNbBlocks(true);
-
+    const unsigned short nbblocks = getNbBlocks();
     switch (nbblocks)
     {
-    case 32: rootNode->setName("NTAG212"); break;
-    case 42: rootNode->setName("NTAG203"); break;
-    case 44: rootNode->setName("NTAG213"); break;
-    case 126: rootNode->setName("NTAG215"); break;
-    case 222: rootNode->setName("NTAG216"); break;
-    default:;
+    case 42:                      // NTAG203
+    case 44: return 36;           // NTAG213
+    case 126: return 124;         // NTAG215, factory value
+    case 222: return 218;         // NTAG216, factory value
+    case 32: return 32;           // NTAG212 or Mifare Ultralight EV1 (MF0UL21)
+    default: return nbblocks - 4;
     }
+}
+
+std::string MifareUltralightChip::getModelName()
+{
+    // The reader couldn't ask the card for its version: this is a guess from the size.
+    switch (getNbBlocks())
+    {
+    case 32: return "NTAG212 or Mifare Ultralight EV1";
+    case 42: return "NTAG203";
+    case 44: return "NTAG213";
+    case 126: return "NTAG215";
+    case 222: return "NTAG216";
+    default: return "Mifare Ultralight";
+    }
+}
+
+bool MifareUltralightChip::canWriteBlock(int block) const
+{
+    return block > 2;
 }
 
 std::shared_ptr<LocationNode> MifareUltralightChip::getRootLocationNode()
@@ -80,10 +97,10 @@ std::shared_ptr<LocationNode> MifareUltralightChip::getRootLocationNode()
     std::shared_ptr<LocationNode> rootNode;
     rootNode.reset(new LocationNode());
 
-    rootNode->setName("Mifare Ultralight");
-    checkRootLocationNodeName(rootNode);
+    const unsigned short nbblocks = getNbBlocks(true);
+    rootNode->setName(getModelName());
 
-    for (unsigned short i = 0; i < getNbBlocks(); ++i)
+    for (unsigned short i = 0; i < nbblocks; ++i)
     {
         addBlockNode(rootNode, i);
     }
@@ -91,7 +108,8 @@ std::shared_ptr<LocationNode> MifareUltralightChip::getRootLocationNode()
     return rootNode;
 }
 
-void MifareUltralightChip::addBlockNode(std::shared_ptr<LocationNode> rootNode, int block)
+void MifareUltralightChip::addBlockNode(std::shared_ptr<LocationNode> rootNode,
+                                        int block) const
 {
     char tmpName[255];
     std::shared_ptr<LocationNode> blockNode;
@@ -101,7 +119,7 @@ void MifareUltralightChip::addBlockNode(std::shared_ptr<LocationNode> rootNode, 
     blockNode->setName(tmpName);
     blockNode->setLength(4);
     blockNode->setNeedAuthentication(true);
-    blockNode->setCanWrite(block > 2);
+    blockNode->setCanWrite(canWriteBlock(block));
 
     std::shared_ptr<MifareUltralightLocation> location;
     location.reset(new MifareUltralightLocation());
