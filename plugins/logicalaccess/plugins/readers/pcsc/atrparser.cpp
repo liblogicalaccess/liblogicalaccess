@@ -241,6 +241,13 @@ std::string ATRParser::check_from_atr() const
 
             if (memcmp(eatr, atr, atrlen) == 0)
             {
+                // Infineon my-d vicinity and my-d light (SRF 55V). The other my-d are ISO
+                // 14443 cards.
+                const bool isISO15693 = atr[12] >= 0x09 && atr[12] <= 0x0C;
+                if (isISO15693 && atr[13] == 0x00 &&
+                    ((atr[14] >= 0x0E && atr[14] <= 0x11) || atr[14] == 0x2B))
+                    return "InfineonMYD";
+
                 std::string ret = atr_x_to_type((atr[13] << 8) | atr[14]);
                 if (!ret.empty())
                 {

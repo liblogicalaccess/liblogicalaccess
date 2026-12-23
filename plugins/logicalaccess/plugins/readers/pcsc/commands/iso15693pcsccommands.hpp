@@ -19,7 +19,8 @@ namespace logicalaccess
 #define CMD_ISO15693PCSC "ISO15693PCSC"
 
 /**
- * \brief A ISO 15693 PC/SC commands base class.
+ * \brief The ISO 15693 PC/SC commands. Reading and writing blocks is standard, the other
+ * commands are the ones of Omnikey readers.
  */
 class LLA_READERS_PCSC_API ISO15693PCSCCommands : public ISO15693Commands
 {

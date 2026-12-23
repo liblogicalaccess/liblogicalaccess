@@ -24,9 +24,7 @@ InfineonMYDChip::~InfineonMYDChip()
 
 std::shared_ptr<LocationNode> InfineonMYDChip::getRootLocationNode()
 {
-    std::shared_ptr<LocationNode> rootNode;
-    rootNode.reset(new LocationNode());
-
+    std::shared_ptr<LocationNode> rootNode = ISO15693Chip::getRootLocationNode();
     rootNode->setName("Infineon My-D");
 
     return rootNode;

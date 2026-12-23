@@ -20,7 +20,6 @@ add_library(icode1cards
 SET_TARGET_PROPERTIES(icode1cards PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_STRING})
 
 target_link_libraries(icode1cards
-        iso15693cards
         logicalaccess)
 LLA_GENERATE_EXPORTS(LLA_CARDS_ICODE1)
 

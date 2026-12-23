@@ -40,7 +40,6 @@
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
-#include <logicalaccess/plugins/cards/tagit/tagitchip.hpp>
 #include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
 #include <logicalaccess/plugins/cards/cps3/cps3chip.hpp>
 #include <logicalaccess/plugins/cards/twic/twicchip.hpp>
@@ -68,7 +67,9 @@
 #include <logicalaccess/plugins/readers/pcsc/commands/felicascmcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/felicaspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/id3resultchecker.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/iso15693acsacrcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/iso15693pcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/iso15693springcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifare_acr1222L_commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifare_cl1356_commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifarecherrycommands.hpp>
@@ -189,6 +190,17 @@ std::shared_ptr<Commands> createMifareUltralightCCommands(PCSCReaderUnitType rea
 /**
  * \brief FeliCa commands for the reader type, or nullptr if the reader isn't supported.
  */
+std::shared_ptr<Commands> createISO15693Commands(PCSCReaderUnitType readerType)
+{
+    switch (readerType)
+    {
+    case PCSC_RUT_ACS_ACR:
+    case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<ISO15693ACSACRCommands>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<ISO15693SpringCardCommands>();
+    default: return std::make_shared<ISO15693PCSCCommands>();
+    }
+}
+
 std::shared_ptr<Commands> createFeliCaCommands(PCSCReaderUnitType readerType)
 {
     switch (readerType)
@@ -881,9 +893,9 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
         commands      = std::make_shared<DESFireISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
-    else if (type == CHIP_ISO15693 || type == CHIP_TAGIT)
+    else if (chip->getGenericCardType() == CHIP_ISO15693)
     {
-        commands = std::make_shared<ISO15693PCSCCommands>();
+        commands = createISO15693Commands(readerType);
     }
     else if (type == CHIP_ISO7816)
     {

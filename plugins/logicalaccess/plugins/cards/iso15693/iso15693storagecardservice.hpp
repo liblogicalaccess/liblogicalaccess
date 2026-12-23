@@ -38,7 +38,7 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
     }
 
     /**
-     * \brief Erase a specific location on the card.
+     * \brief Write zeros in the block of the location.
      * \param location The data location.
      * \param aiToUse The key's informations to use to delete.
      */
@@ -46,7 +46,8 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
                std::shared_ptr<AccessInfo> aiToUse) override;
 
     /**
-     * \brief Write data on a specific Tag-It location, using given Tag-It keys.
+     * \brief Write data from the block of the location, on as many blocks as needed. The
+     * bytes of the last block that are not covered by the data are kept.
      * \param location The data location.
      * \param aiToUse The key's informations to use for write access.
      * \param aiToWrite The key's informations to change.
@@ -59,7 +60,7 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
                    CardBehavior behaviorFlags) override;
 
     /**
-     * \brief Read data on a specific Tag-It location, using given Tag-It keys.
+     * \brief Read data from the block of the location, on as many blocks as needed.
      * \param location The data location.
      * \param aiToUse The key's informations to use for write access.
      * \param length to read.
@@ -86,6 +87,28 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
     {
         return std::dynamic_pointer_cast<ISO15693Chip>(getChip());
     }
+
+    /**
+     * \brief Get the commands of the chip. Throws if the reader doesn't have any.
+     */
+    std::shared_ptr<ISO15693Commands> getCommands() const;
+
+    /**
+     * \brief Get the block of a location. Throws if it isn't the location of a block.
+     */
+    static size_t getFirstBlock(std::shared_ptr<Location> location);
+
+    /**
+     * \brief Get the size of the blocks of the card.
+     * \param block A block to read if the card doesn't give its memory size.
+     */
+    size_t getBlockSize(size_t block);
+
+    ByteVector readBlock(size_t block, size_t blockSize);
+
+  private:
+    /** \brief The size of the blocks, 0 if it isn't known yet. */
+    size_t blockSize_ = 0;
 };
 }
 

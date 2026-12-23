@@ -7,7 +7,7 @@
 #ifndef LOGICALACCESS_ICODE1CHIP_HPP
 #define LOGICALACCESS_ICODE1CHIP_HPP
 
-#include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
+#include <logicalaccess/cards/chip.hpp>
 #include <logicalaccess/plugins/cards/icode1/lla_cards_icode1_api.hpp>
 #include <string>
 #include <vector>
@@ -19,8 +19,11 @@ namespace logicalaccess
 
 /**
  * \brief The iCode1 base chip class.
+ *
+ * It isn't an ISO 15693 card (only the modulation is the same): the readers only give its
+ * identifier.
  */
-class LLA_CARDS_ICODE1_API ICode1Chip : public ISO15693Chip
+class LLA_CARDS_ICODE1_API ICode1Chip : public Chip
 {
   public:
     /**

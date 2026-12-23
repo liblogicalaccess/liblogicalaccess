@@ -12,6 +12,7 @@ bool TagItCommands::isLocked(std::shared_ptr<ISO15693Commands> cmd, unsigned cha
 {
     unsigned char status = cmd->getSecurityStatus(block);
 
-    return ((status & 0x01) != 0);
+    // Locked by the user (bit 1) or in the factory (bit 2)
+    return ((status & 0x03) != 0);
 }
 }

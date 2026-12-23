@@ -14,7 +14,7 @@
 namespace logicalaccess
 {
 ICode1Chip::ICode1Chip()
-    : ISO15693Chip(CHIP_ICODE1)
+    : Chip(CHIP_ICODE1)
 {
 }
 

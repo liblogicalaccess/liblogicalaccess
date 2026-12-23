@@ -24,9 +24,7 @@ ICode2Chip::~ICode2Chip()
 
 std::shared_ptr<LocationNode> ICode2Chip::getRootLocationNode()
 {
-    std::shared_ptr<LocationNode> rootNode;
-    rootNode.reset(new LocationNode());
-
+    std::shared_ptr<LocationNode> rootNode = ISO15693Chip::getRootLocationNode();
     rootNode->setName("iCode2");
 
     return rootNode;
