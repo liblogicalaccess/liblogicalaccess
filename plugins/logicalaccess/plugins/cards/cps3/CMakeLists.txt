@@ -13,13 +13,17 @@ set(SOURCE_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3commands.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3location.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3storagecardservice.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/cps4application.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpsdata.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/libraryentry.cpp)
 
 set(HEADER_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3chip.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3commands.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/cps3location.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/cps3storagecardservice.hpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/cps3storagecardservice.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/cps4application.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpsdata.hpp)
 
 add_library(cps3cards SHARED
         ${SOURCE_FILES} ${HEADER_FILES}
@@ -28,6 +32,7 @@ add_library(cps3cards SHARED
 SET_TARGET_PROPERTIES(cps3cards PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_STRING})
 
 target_link_libraries(cps3cards
+        desfirecards
         iso7816cards
         logicalaccess)
 LLA_GENERATE_EXPORTS(LLA_CARDS_CPS3)

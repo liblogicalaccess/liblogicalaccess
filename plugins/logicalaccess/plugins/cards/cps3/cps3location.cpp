@@ -10,6 +10,8 @@
 namespace logicalaccess
 {
 CPS3Location::CPS3Location()
+    : directory(CPS3_DF_MASTER)
+    , fileid(0)
 {
 }
 
@@ -21,11 +23,16 @@ void CPS3Location::serialize(boost::property_tree::ptree &parentNode)
 {
     boost::property_tree::ptree node;
 
+    node.put("Directory", directory);
+    node.put("FileID", fileid);
     parentNode.add_child(getDefaultXmlNodeName(), node);
 }
 
-void CPS3Location::unSerialize(boost::property_tree::ptree & /*node*/)
+void CPS3Location::unSerialize(boost::property_tree::ptree &node)
 {
+    // Locations used to be saved empty.
+    directory = node.get<unsigned short>("Directory", CPS3_DF_MASTER);
+    fileid    = node.get<unsigned short>("FileID", 0);
 }
 
 std::string CPS3Location::getDefaultXmlNodeName() const
@@ -46,6 +53,6 @@ bool CPS3Location::operator==(const Location &location) const
     if (!pxLocation)
         return false;
 
-    return (true);
+    return directory == pxLocation->directory && fileid == pxLocation->fileid;
 }
 }

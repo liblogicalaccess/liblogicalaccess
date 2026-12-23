@@ -37,11 +37,12 @@ class LLA_CARDS_CPS3_API CPS3StorageCardService : public ISO7816StorageCardServi
     }
 
     /**
-     * \brief Read data on a specific Tag-It location, using given Tag-It keys.
-     * \param location The data location.
-     * \param aiToUse The key's informations to use for write access.
+     * \brief Read a file of the card.
+     * \param location The data location, a CPS3Location or an ISO7816Location.
+     * \param aiToUse Not used.
+     * \param dataLength The length to read, 0 for the whole file with a CPS3Location.
      * \param behaviorFlags Flags which determines the behavior.
-             * \return Data readed
+     * \return The data.
      */
     ByteVector readData(std::shared_ptr<Location> location,
                         std::shared_ptr<AccessInfo> aiToUse, size_t dataLength,

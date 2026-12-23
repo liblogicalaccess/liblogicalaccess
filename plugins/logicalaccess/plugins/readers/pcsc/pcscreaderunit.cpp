@@ -41,6 +41,7 @@
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
 #include <logicalaccess/plugins/cards/tagit/tagitchip.hpp>
 #include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
+#include <logicalaccess/plugins/cards/cps3/cps3chip.hpp>
 #include <logicalaccess/plugins/cards/twic/twicchip.hpp>
 #include <logicalaccess/plugins/cards/yubikey/yubikeychip.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
@@ -57,6 +58,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav3iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/cps3iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/twiciso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/yubikeyiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
@@ -866,6 +868,10 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     else if (type == CHIP_TWIC)
     {
         commands = std::make_shared<TwicISO7816Commands>();
+    }
+    else if (type == CHIP_CPS3)
+    {
+        commands = std::make_shared<CPS3ISO7816Commands>();
     }
     else if (type == CHIP_MIFAREULTRALIGHT)
     {

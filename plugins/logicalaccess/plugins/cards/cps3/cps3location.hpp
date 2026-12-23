@@ -13,7 +13,27 @@
 namespace logicalaccess
 {
 /**
- * \brief A CPS3 location informations.
+ * \brief The directories of the IAS-ECC part.
+ */
+enum CPS3Directory : unsigned short
+{
+    CPS3_DF_MASTER = 0x3F00, /**< The root */
+    CPS3_DF_CPS    = 0x0001  /**< The CPS application */
+};
+
+/**
+ * \brief Some files of the IAS-ECC part. The card tells which ones it opens when contactless.
+ */
+enum CPS3File : unsigned short
+{
+    CPS3_EF_DIR           = 0x2F00, /**< The applications, in the root */
+    CPS3_EF_ATR           = 0x2F01, /**< The card capabilities, in the root */
+    CPS3_EF_SERIAL_NUMBER = 0xD003, /**< The serial number, in the root */
+    CPS3_EF_DATA          = 0xD107  /**< Free data, in the CPS application */
+};
+
+/**
+ * \brief A CPS3 location: a transparent file of the IAS-ECC part.
  */
 class LLA_CARDS_CPS3_API CPS3Location : public Location
 {
@@ -52,7 +72,7 @@ class LLA_CARDS_CPS3_API CPS3Location : public Location
      */
     std::string getCardType() override
     {
-        return "FeliCa";
+        return "CPS3";
     }
 
     /**
@@ -61,6 +81,16 @@ class LLA_CARDS_CPS3_API CPS3Location : public Location
      * \return True if equals, false otherwise.
      */
     bool operator==(const Location &location) const override;
+
+    /**
+     * \brief The directory file identifier, see CPS3Directory.
+     */
+    unsigned short directory;
+
+    /**
+     * \brief The file identifier, see CPS3File. 0 when no file is specified.
+     */
+    unsigned short fileid;
 };
 }
 

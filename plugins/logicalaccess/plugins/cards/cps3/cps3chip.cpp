@@ -38,9 +38,21 @@ std::shared_ptr<LocationNode> CPS3Chip::getRootLocationNode()
     rootNode->setName("CPS3");
     rootNode->setHasProperties(true);
 
-    std::shared_ptr<CPS3Location> rootLocation;
-    rootLocation.reset(new CPS3Location());
-    rootNode->setLocation(rootLocation);
+    const auto addFile = [&](const std::string &name, unsigned short directory,
+                             unsigned short fileid, size_t length) {
+        auto location       = std::make_shared<CPS3Location>();
+        location->directory = directory;
+        location->fileid    = fileid;
+
+        auto node = std::make_shared<LocationNode>();
+        node->setName(name);
+        node->setLocation(location);
+        node->setLength(length);
+        node->setParent(rootNode);
+        rootNode->getChildrens().push_back(node);
+    };
+    addFile("Serial Number", CPS3_DF_MASTER, CPS3_EF_SERIAL_NUMBER, 12);
+    addFile("Data", CPS3_DF_CPS, CPS3_EF_DATA, 4096);
 
     return rootNode;
 }
@@ -54,7 +66,7 @@ std::shared_ptr<CardService> CPS3Chip::getService(CardServiceType serviceType)
     case CST_STORAGE:
         service.reset(new CPS3StorageCardService(shared_from_this()));
         break;
-    default: break;
+    default: service = ISO7816Chip::getService(serviceType); break;
     }
 
     return service;

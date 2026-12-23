@@ -6,7 +6,10 @@
 
 #include <logicalaccess/plugins/cards/iso7816/iso7816location.hpp>
 #include <logicalaccess/bufferhelper.hpp>
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -30,7 +33,9 @@ ISO7816Location::~ISO7816Location()
 
 void ISO7816Location::serialize(boost::property_tree::ptree &parentNode)
 {
-    ByteVector buf(dfname, dfname + sizeof(dfnamelen));
+    EXCEPTION_ASSERT_WITH_LOG(dfnamelen >= 0 && dfnamelen <= static_cast<int>(sizeof(dfname)),
+                              std::invalid_argument, "Bad DF name length.");
+    ByteVector buf(dfname, dfname + dfnamelen);
     boost::property_tree::ptree node;
 
     node.put("DFName", BufferHelper::getHex(buf));
@@ -45,10 +50,15 @@ void ISO7816Location::unSerialize(boost::property_tree::ptree &node)
 {
     std::string dfnamestr = node.get_child("DFName").get_value<std::string>();
     ByteVector buf        = BufferHelper::fromHexString(dfnamestr);
-    if (buf.size() <= 16)
+    if (buf.size() <= sizeof(dfname))
     {
+        // A missing name used to be saved as null bytes.
+        if (std::all_of(buf.begin(), buf.end(), [](unsigned char c) { return c == 0x00; }))
+            buf.clear();
+
         dfnamelen = static_cast<int>(buf.size());
-        memcpy(dfname, &buf[0], buf.size());
+        memset(dfname, 0x00, sizeof(dfname));
+        std::copy(buf.begin(), buf.end(), dfname);
         fileid   = node.get_child("FileID").get_value<unsigned short>();
         fileType = static_cast<ISO7816FileType>(
             node.get_child("FileType").get_value<unsigned int>());

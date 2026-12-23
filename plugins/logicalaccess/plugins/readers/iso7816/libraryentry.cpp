@@ -2,6 +2,7 @@
 #include <memory>
 #include <logicalaccess/plugins/cards/twic/twiccommands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/twiciso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/cps3iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev1iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
@@ -24,6 +25,15 @@ getTwicISO7816Commands(std::shared_ptr<logicalaccess::Commands> *commands)
     if (commands != nullptr)
     {
         *commands = std::make_shared<logicalaccess::TwicISO7816Commands>();
+    }
+}
+
+LLA_READERS_ISO7816_API void
+getCPS3ISO7816Commands(std::shared_ptr<logicalaccess::Commands> *commands)
+{
+    if (commands != nullptr)
+    {
+        *commands = std::make_shared<logicalaccess::CPS3ISO7816Commands>();
     }
 }
 

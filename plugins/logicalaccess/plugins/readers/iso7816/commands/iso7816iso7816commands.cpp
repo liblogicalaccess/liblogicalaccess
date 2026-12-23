@@ -35,7 +35,7 @@ void ISO7816ISO7816Commands::setP1P2(size_t offset, unsigned short efid, unsigne
     }
     else
     {
-        p1 = 0x80 | (0x0f & efid);
+        p1 = 0x80 | (0x1f & efid);
     }
     p2 = 0xff & offset;
 }

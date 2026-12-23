@@ -40,3 +40,11 @@ TEST(test_atr_parser, test_hardcoded)
               ATRParser::guessCardType("3B8F8001804F0CA000000306030001000000006A",
                                        PCSC_RUT_ACS_ACR_1222L));
 }
+
+TEST(test_atr_parser, test_cps)
+{
+    ASSERT_EQ("CPS3",
+              ATRParser::guessCardType("3B8F80010031B86404B0ECC1739401808290000E"));
+    // Contactless CPS4 cards look like any DESFire
+    ASSERT_EQ("DESFire", ATRParser::guessCardType("3B8180018080"));
+}
