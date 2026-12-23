@@ -126,6 +126,14 @@ class LLA_CARDS_EPASS_API EPassUtils
     static EPassDG2::BioInfo parse_dg2_entry(ByteVector::const_iterator &itr,
                                              const ByteVector::const_iterator &end);
 
+    /**
+     * Extract the image of an ISO/IEC 39794-5 face image, as profiled by ICAO.
+     *
+     * @param data The content of the 7F2E data object.
+     * @return The JPEG or JPEG 2000 file, or an empty array if there is no 2D image.
+     */
+    static ByteVector parse_iso39794_face(const ByteVector &data);
+
     static void parse_dg2_entry_header(EPassDG2::BioInfo &info,
                                        ByteVector::const_iterator &itr,
                                        const ByteVector::const_iterator &end);

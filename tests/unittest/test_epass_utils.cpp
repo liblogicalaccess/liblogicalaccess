@@ -4,6 +4,7 @@
 #include <iostream>
 #include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/tlv.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/cards/epass/epasscrypto.hpp>
 #include <logicalaccess/plugins/crypto/aes_cipher.hpp>
@@ -353,14 +354,78 @@ TEST(test_epass_utils, test_parse_birthdate)
     ASSERT_NEAR(-15714 * 24, hours(parse("261224")), 15); // 1926-12-24
 }
 
+namespace
+{
+// The outer objects always have a length of two bytes, which their tag precedes.
+ByteVector long_object(const std::string &tag, const ByteVector &value)
+{
+    auto object = BufferHelper::fromHexString(tag + "82");
+    object.push_back(static_cast<uint8_t>(value.size() >> 8));
+    object.push_back(static_cast<uint8_t>(value.size() & 0xFF));
+    object.insert(object.end(), value.begin(), value.end());
+    return object;
+}
+
+ByteVector der(uint8_t tag, const ByteVector &value)
+{
+    TLV object(tag);
+    object.value(value);
+    return object.compute_der();
+}
+
+ByteVector join(ByteVector a, const ByteVector &b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+ByteVector iso39794_dg2(const ByteVector &image_representation, const std::string &optional = "")
+{
+    const auto hex = [](const std::string &str) { return BufferHelper::fromHexString(str); };
+    // Version 3, 2019. Then the identifier of the representation.
+    const auto representation =
+        join(join(hex("800100"), image_representation), hex(optional));
+    const auto block =
+        der(0x65, join(hex("A007800103810207E3"), der(0xA1, der(0x30, representation))));
+    const auto info = join(hex("A108870201018802002A"),
+                           long_object("7F2E", der(0xA1, block)));
+    return long_object("75",
+                       long_object("7F61", join(hex("020101"), long_object("7F60", info))));
+}
+}
+
+// Same structure as the samples of ICAO:
+// https://github.com/ICAO-TRIP-ISO-WG3/39794-5-AP/tree/main/DG2-Dataset
 TEST(test_epass_utils, test_parse_dg2_iso_39794)
 {
-    // The data block is not decoded, contrary to the ISO/IEC 19794 one.
-    const auto raw = BufferHelper::fromHexString("758200227F6182001D0201017F60820015"
-                                                 "A1088702010188020008"
-                                                 "7F2E820006A10465020102");
-    const auto dg2 = EPassUtils::parse_dg2(raw);
+    // The content is not parsed, even if it looks like a data object.
+    const auto image =
+        join(BufferHelper::fromHexString("0000000C6A502020"), ByteVector(300, 0xA1));
+
+    // The image, and its format: JPEG 2000 lossy.
+    const auto image_2d =
+        join(der(0x80, image), BufferHelper::fromHexString("A105A003800103"));
+    const auto representation = der(0xA1, der(0xA0, der(0xA0, image_2d)));
+    // With or without metadata: capture date, and session identifier.
+    for (const auto optional : {"", "A20D800207E2810105820101830101850105"})
+    {
+        const auto dg2 = EPassUtils::parse_dg2(iso39794_dg2(representation, optional));
+        ASSERT_EQ(1, dg2.infos_.size());
+        ASSERT_EQ(image, dg2.infos_[0].image_data_);
+        ASSERT_FALSE(dg2.infos_[0].raw_bio_data_.empty());
+    }
+}
+
+TEST(test_epass_utils, test_parse_dg2_iso_39794_without_image)
+{
+    // Another kind of representation, which may be added by a later version.
+    const auto dg2 =
+        EPassUtils::parse_dg2(iso39794_dg2(BufferHelper::fromHexString("A104A1028000")));
     ASSERT_EQ(1, dg2.infos_.size());
     ASSERT_TRUE(dg2.infos_[0].image_data_.empty());
-    ASSERT_EQ(BufferHelper::fromHexString("A10465020102"), dg2.infos_[0].raw_bio_data_);
+    ASSERT_FALSE(dg2.infos_[0].raw_bio_data_.empty());
+
+    // The length exceeds the one of the parent.
+    ASSERT_THROW(EPassUtils::parse_dg2(iso39794_dg2(BufferHelper::fromHexString("A17FA000"))),
+                 LibLogicalAccessException);
 }

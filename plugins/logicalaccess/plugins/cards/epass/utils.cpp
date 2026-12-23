@@ -7,6 +7,7 @@
 #include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/tlv.hpp>
 #include <vector>
 #include <stdlib.h>
 
@@ -235,7 +236,7 @@ EPassDG2::BioInfo EPassUtils::parse_dg2_entry(ByteVector::const_iterator &itr,
     EXCEPTION_ASSERT_WITH_LOG((*itr == 0x5F || *itr == 0x7F) && *(itr + 1) == 0x2E &&
                                   *(itr + 2) == 0x82,
                               LibLogicalAccessException, "Cannot parse DG2 entry 2");
-    // 5F2E: ISO/IEC 19794. 7F2E: ISO/IEC 39794, which is not decoded.
+    // 5F2E: ISO/IEC 19794. 7F2E: ISO/IEC 39794.
     const bool iso19794  = *itr == 0x5F;
     uint16_t data_length = *(itr + 3) << 8 | *(itr + 4);
     itr += 5;
@@ -264,9 +265,39 @@ EPassDG2::BioInfo EPassUtils::parse_dg2_entry(ByteVector::const_iterator &itr,
     {
         bio.raw_bio_data_ = ByteVector(itr, itr + data_length);
         itr += data_length;
+        if (!iso19794)
+            bio.image_data_ = parse_iso39794_face(bio.raw_bio_data_);
     }
 
     return bio;
+}
+
+ByteVector EPassUtils::parse_iso39794_face(const ByteVector &data)
+{
+    // Every step is a constructed data object, up to the image itself. The optional fields
+    // and the unknown extensions are ignored.
+    static const uint8_t PATH[] = {
+        0xA1, // Biometric data in standardized format (ICAO Doc 9303-10, table 2)
+        0x65, // FaceImageDataBlock
+        0xA1, // representationBlocks
+        0x30, // RepresentationBlock: the ICAO profile has a single one
+        0xA1, // imageRepresentation
+        0xA0, // base
+        0xA0, // imageRepresentation2DBlock
+        0x80  // representationData2D
+    };
+    auto value = data;
+    for (const auto tag : PATH)
+    {
+        const auto object = TLV::get_child(TLV::parse_tlvs_der(value, true), tag, false);
+        if (!object)
+        {
+            LOG(WARNINGS) << "No 2D image in the ISO/IEC 39794 biometric data.";
+            return {};
+        }
+        value = object->value();
+    }
+    return value;
 }
 
 void EPassUtils::parse_dg2_entry_header(EPassDG2::BioInfo &info,
