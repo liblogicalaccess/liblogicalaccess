@@ -167,9 +167,9 @@ class LLA_READERS_OSDP_API OSDPReaderUnit : public ReaderUnit
         return m_commands;
     }
     
-    void onCardEvent(uint8_t readerAddress, ByteVector data, uint16_t bitCount);
+    void onCardEvent(uint8_t readerNumber, ByteVector data, uint16_t bitCount);
     
-    void onKeypadEvent(uint8_t readerAddress, ByteVector data, uint16_t bitCount);
+    void onKeypadEvent(uint8_t readerNumber, ByteVector data, uint16_t bitCount);
     
     void onTamperEvent(bool tamperStatus, bool powerFailure);
 
@@ -183,7 +183,14 @@ class LLA_READERS_OSDP_API OSDPReaderUnit : public ReaderUnit
         return m_last_keypad;
     }
 
+    /**
+     * \brief Change the address and baudrate of the reader, then connect again with them.
+     */
+    void setCommunicationSettings(uint8_t address, uint32_t baudrate);
+
   private:
+    std::shared_ptr<ReaderCardAdapter> createDisplayAdapter();
+
     std::shared_ptr<OSDPCommands> m_commands;
     
     bool m_inserted;

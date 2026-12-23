@@ -27,9 +27,15 @@ OSDPBufferParser::getValidBuffer(boost::circular_buffer<unsigned char> &circular
 
     if (circular_buffer.size() >= 6)
     {
-        short packetLength = ((circular_buffer[2 + 1] << 8) + circular_buffer[2]);
+        const size_t packetLength =
+            static_cast<size_t>((circular_buffer[2 + 1] << 8) | circular_buffer[2]);
         LOG(LogLevel::DEBUGS) << "packetLength requested: " << packetLength;
-        if (static_cast<short>(circular_buffer.size()) >= packetLength)
+        if (packetLength < 7)
+        {
+            // Not the start of a packet: skip it, or nothing would ever be received again.
+            circular_buffer.erase(circular_buffer.begin(), circular_buffer.begin() + 1);
+        }
+        else if (circular_buffer.size() >= packetLength)
         {
             result.assign(circular_buffer.begin(),
                           circular_buffer.begin() + packetLength);

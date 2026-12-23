@@ -6,6 +6,7 @@
 
 #include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/readers/stidstr/stidstrreaderunitconfiguration.hpp>
 #include <logicalaccess/plugins/readers/stidstr/stidstrreaderprovider.hpp>
 
@@ -29,6 +30,8 @@ void STidSTRReaderUnitConfiguration::resetConfiguration()
     d_protocolVersion   = STID_SSCP_V1;
     d_pn532_direct      = false;
     d_scan_mode          = STID_SCAN_LEGACY;
+    d_key_index         = -1;
+    d_apdu_transport    = STID_APDU_TRANSCEIVE;
     d_key_hmac.reset(new HMAC1Key(""));
     d_key_aes.reset(new AES128Key(""));
 }
@@ -43,6 +46,8 @@ void STidSTRReaderUnitConfiguration::serialize(boost::property_tree::ptree &pare
     node.put("PN532Direct", d_pn532_direct);
     node.put("ProtocolVersion", d_protocolVersion);
     node.put("ScanMode", d_scan_mode);
+    node.put("KeyIndex", d_key_index);
+    node.put("APDUTransport", d_apdu_transport);
     d_key_hmac->serialize(node);
     d_key_aes->serialize(node);
 
@@ -63,6 +68,10 @@ void STidSTRReaderUnitConfiguration::unSerialize(boost::property_tree::ptree &no
         node.get_child("ProtocolVersion").get_value<unsigned int>());
     d_scan_mode = static_cast<STidScanMode>(
         node.get_child("ScanMode").get_value<unsigned int>());
+    // Not in older configurations
+    setKeyIndex(node.get("KeyIndex", -1));
+    d_apdu_transport = static_cast<STidAPDUTransport>(
+        node.get("APDUTransport", static_cast<int>(STID_APDU_TRANSCEIVE)));
     d_key_hmac->unSerialize(node.get_child(d_key_hmac->getDefaultXmlNodeName()));
     d_key_aes->unSerialize(node.get_child(d_key_aes->getDefaultXmlNodeName()));
 }
@@ -104,6 +113,28 @@ STidScanMode STidSTRReaderUnitConfiguration::getScanMode() const
 void STidSTRReaderUnitConfiguration::setScanMode(STidScanMode mode)
 {
     d_scan_mode = mode;
+}
+
+STidAPDUTransport STidSTRReaderUnitConfiguration::getAPDUTransport() const
+{
+    return getProtocolVersion() == STID_SSCP_V2 ? d_apdu_transport : STID_APDU_PN532;
+}
+
+void STidSTRReaderUnitConfiguration::setAPDUTransport(STidAPDUTransport transport)
+{
+    d_apdu_transport = transport;
+}
+
+int STidSTRReaderUnitConfiguration::getKeyIndex() const
+{
+    return d_key_index;
+}
+
+void STidSTRReaderUnitConfiguration::setKeyIndex(int index)
+{
+    EXCEPTION_ASSERT_WITH_LOG(index >= -1 && index <= 31, LibLogicalAccessException,
+                              "The key index must be between 0 and 31, or -1.");
+    d_key_index = index;
 }
 
 STidCommunicationType STidSTRReaderUnitConfiguration::getCommunicationType() const

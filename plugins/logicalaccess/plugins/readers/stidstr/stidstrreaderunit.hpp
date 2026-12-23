@@ -9,6 +9,7 @@
 
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunit.hpp>
 #include <logicalaccess/plugins/readers/stidstr/stidstr_fwd.hpp>
+#include <logicalaccess/plugins/readers/stidstr/sscp.hpp>
 #include <logicalaccess/cards/chip.hpp>
 
 namespace logicalaccess
@@ -368,7 +369,43 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnit : public ISO7816ReaderUnit
      * \param incr True to increment the counter after return, false otherwise.
      * \return The command counter.
      */
-    int getCommandCounter(bool incr = false);
+    uint32_t getCommandCounter(bool incr = false);
+
+    /**
+     * \brief Check the counter of an answer and remember it (SSCP v2).
+     */
+    void acceptAnswerCounter(uint32_t counter);
+
+    /**
+     * \brief Forget the secure session, after an error it does not survive (SSCP v2).
+     */
+    void loseSession();
+
+    /**
+     * \brief Authenticate again if the secure session was lost (SSCP v2).
+     */
+    void restoreSession();
+
+    /**
+     * \brief Get the commands specific to SSCP v2 readers.
+     */
+    std::shared_ptr<SSCPCommands> getSSCPCommands();
+
+    /**
+     * \brief Receive what ScanGlobal reports apart from cards.
+     * \param handler Called from the scan functions (waitInsertion, waitRemoval, ...).
+     * \param filter What to ask for in addition to the default sources, as a combination of
+     * SSCPScanFilter. Readers which do not support it can refuse the scan.
+     */
+    void setScanEventHandler(SSCPScanEventHandler handler, unsigned char filter = 0);
+
+    /**
+     * \brief Get the ATS of the last scanned card, empty if none.
+     */
+    ByteVector getLastATS() const
+    {
+        return d_last_ats;
+    }
 
     /**
      * \brief Get the HMAC byte length.
@@ -426,7 +463,23 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnit : public ISO7816ReaderUnit
     /**
      * \brief The command counter.
      */
-    int d_cmd_counter;
+    uint32_t d_cmd_counter;
+
+    /**
+     * \brief The secure session has to be opened again before the next command.
+     */
+    bool d_session_lost;
+
+    SSCPScanEventHandler d_scan_event_handler;
+
+    unsigned char d_scan_event_filter;
+
+    /**
+     * \brief The last scan reported something else than a card.
+     */
+    bool d_last_scan_is_event;
+
+    ByteVector d_last_ats;
 };
 }
 

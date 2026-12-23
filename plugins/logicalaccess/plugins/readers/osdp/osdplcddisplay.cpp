@@ -6,6 +6,8 @@
 
 #include <logicalaccess/plugins/readers/osdp/osdplcddisplay.hpp>
 
+#include <algorithm>
+
 namespace logicalaccess
 {
 OSDPLCDDisplay::OSDPLCDDisplay()
@@ -17,10 +19,10 @@ void OSDPLCDDisplay::setMessage(std::string message)
     LLA_LOG_CTX("OSDP SetMessage");
     clear();
 
-    for (unsigned char i = 0;
-         i < 2 && (i * OSDP_CMD_TEXT_MAX_LEN) < static_cast<unsigned char>(message.size()); i++)
+    for (size_t i = 0; i < 2 && i * OSDP_CMD_TEXT_MAX_LEN < message.size(); ++i)
     {
-        setMessage(i, message.substr(i * OSDP_CMD_TEXT_MAX_LEN, (i + 1) * OSDP_CMD_TEXT_MAX_LEN));
+        setMessage(static_cast<unsigned char>(i),
+                   message.substr(i * OSDP_CMD_TEXT_MAX_LEN, OSDP_CMD_TEXT_MAX_LEN));
     }
 }
 
@@ -43,13 +45,13 @@ void OSDPLCDDisplay::setMessage(unsigned char rowid, std::string message)
     }*/
     
     s_text_cmd text;
-    text.reader = getOSDPReaderCardAdapter()->getRS485Address();
-    text.controlCode = 0x00;
+    text.reader = 0; // First reader
+    text.controlCode = 0x01; // Permanent text, no wrap
     text.tempTime = 0;
-    text.offsetRow = rowid;
-    text.offsetCol = 0;
+    text.offsetRow = static_cast<uint8_t>(rowid + 1); // From 1
+    text.offsetCol = 1;
     text.length = static_cast<unsigned char>(data.size());
-    memcpy(text.data, &data[0], data.size());
+    std::copy(data.begin(), data.end(), text.data);
 
     getOSDPReaderCardAdapter()->getOSDPCommands()->text(text);
 }

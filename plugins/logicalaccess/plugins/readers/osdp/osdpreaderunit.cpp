@@ -233,6 +233,8 @@ bool OSDPReaderUnit::connectToReader()
     bool ret = getDataTransport()->connect();
     if (ret)
     {
+        // The transport can have been replaced since the creation of the commands.
+        m_commands->getReaderCardAdapter()->setDataTransport(getDataTransport());
         m_commands->initCommands(getOSDPConfiguration()->getRS485Address(), getOSDPConfiguration()->getInstallMode());
 
         // Test if can read
@@ -250,7 +252,8 @@ bool OSDPReaderUnit::connectToReader()
         {
             ByteVector &data = result->getData();
             uint8_t mode     = getOSDPConfiguration()->getTransparentMode() ? 0x01 : 0x00;
-            if (data.size() > 2 && data[0x03] != mode)
+            // Mode 0, reply 1, then the current mode and its configuration
+            if (data.size() > 2 && data[0] == 0x00 && data[1] == 0x01 && data[2] != mode)
             {
                 result = m_commands->setProfile(mode);
                 if (result->getCommandsType() != OSDP_ACK)
@@ -263,6 +266,7 @@ bool OSDPReaderUnit::connectToReader()
             std::bind(&OSDPReaderUnit::onCardEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
         m_commands->setKeypadEventHandler(
             std::bind(&OSDPReaderUnit::onKeypadEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
+        m_commands->setCardRemovedEventHandler([this](uint8_t) { m_inserted = false; });
         m_commands->setTamperEventHandler(std::bind(&OSDPReaderUnit::onTamperEvent, this, std::placeholders::_1, std::placeholders::_2));
 
         try
@@ -279,34 +283,22 @@ bool OSDPReaderUnit::connectToReader()
     return ret;
 }
 
-void OSDPReaderUnit::onCardEvent(uint8_t readerAddress, ByteVector data, uint16_t bitCount)
+// Only the reader we talk to can answer, whatever the number of the reader which is given:
+// it is an index within the device, not its RS485 address.
+void OSDPReaderUnit::onCardEvent(uint8_t readerNumber, ByteVector data, uint16_t /*bitCount*/)
 {
-    if (readerAddress == getOSDPConfiguration()->getRS485Address())
+    LOG(LogLevel::INFOS) << "Card event from reader " << static_cast<int>(readerNumber);
+    m_inserted = true;
+    if (data.size() > 0)
     {
-        m_inserted = true;
-        if (data.size() > 0)
-        {
-            m_current_csn = data;
-        }
-    }
-    else
-    {
-         LOG(LogLevel::INFOS) << "Skipping card event from reader address "
-                              << readerAddress;
+        m_current_csn = data;
     }
 }
 
-void OSDPReaderUnit::onKeypadEvent(uint8_t readerAddress, ByteVector data, uint16_t bitCount)
+void OSDPReaderUnit::onKeypadEvent(uint8_t readerNumber, ByteVector data, uint16_t /*bitCount*/)
 {
-    if (readerAddress == getOSDPConfiguration()->getRS485Address())
-    {
-        m_last_keypad = data;
-    }
-    else
-    {
-         LOG(LogLevel::INFOS) << "Skipping keypad event from reader address "
-                              << readerAddress;
-    }
+    LOG(LogLevel::INFOS) << "Keypad event from reader " << static_cast<int>(readerNumber);
+    m_last_keypad = data;
 }
 
 void OSDPReaderUnit::onTamperEvent(bool tamperStatus, bool /*powerFailure*/)
@@ -340,7 +332,42 @@ std::vector<std::shared_ptr<Chip>> OSDPReaderUnit::getChipList()
 
 std::string OSDPReaderUnit::getReaderSerialNumber()
 {
-    return std::string();
+    try
+    {
+        std::ostringstream serial;
+        serial << std::hex << std::uppercase << std::setfill('0') << std::setw(8)
+               << m_commands->pdID().serialNumber;
+        return serial.str();
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::ERRORS) << "Cannot get the reader serial number: " << e.what();
+        return std::string();
+    }
+}
+
+void OSDPReaderUnit::setCommunicationSettings(uint8_t address, uint32_t baudrate)
+{
+    // The reader tells what it really applies, once it has answered.
+    const s_com applied = m_commands->setCommunicationSettings(address, baudrate);
+
+    getOSDPConfiguration()->setRS485Address(applied.address);
+    getDataTransport()->disconnect();
+    auto serial = std::dynamic_pointer_cast<SerialPortDataTransport>(getDataTransport());
+    if (serial)
+    {
+        serial->setPortBaudRate(applied.baudrate);
+    }
+    EXCEPTION_ASSERT_WITH_LOG(connectToReader(), LibLogicalAccessException,
+                              "Cannot connect with the new communication settings.");
+}
+
+std::shared_ptr<ReaderCardAdapter> OSDPReaderUnit::createDisplayAdapter()
+{
+    auto adapter = std::make_shared<OSDPReaderCardAdapter>(
+        m_commands, getOSDPConfiguration()->getRS485Address(), nullptr);
+    adapter->setDataTransport(getDataTransport());
+    return adapter;
 }
 
 bool OSDPReaderUnit::isConnected()
@@ -351,14 +378,14 @@ bool OSDPReaderUnit::isConnected()
 std::shared_ptr<LCDDisplay> OSDPReaderUnit::getLCDDisplay()
 {
     auto lcd = std::make_shared<OSDPLCDDisplay>();
-    lcd->setReaderCardAdapter(getDefaultReaderCardAdapter());
+    lcd->setReaderCardAdapter(createDisplayAdapter());
     return lcd;
 }
 
 std::shared_ptr<LEDBuzzerDisplay> OSDPReaderUnit::getLEDBuzzerDisplay()
 {
     auto ledbuzzer = std::make_shared<OSDPLEDBuzzerDisplay>();
-    ledbuzzer->setReaderCardAdapter(getDefaultReaderCardAdapter());
+    ledbuzzer->setReaderCardAdapter(createDisplayAdapter());
     return ledbuzzer;
 }
 

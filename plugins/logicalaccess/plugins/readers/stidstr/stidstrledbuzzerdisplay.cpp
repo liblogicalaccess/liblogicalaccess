@@ -6,6 +6,8 @@
 
 #include <logicalaccess/plugins/readers/stidstr/stidstrledbuzzerdisplay.hpp>
 #include <logicalaccess/plugins/readers/stidstr/readercardadapters/stidstrreadercardadapter.hpp>
+#include <logicalaccess/plugins/readers/stidstr/stidstrreaderunitconfiguration.hpp>
+#include <logicalaccess/plugins/readers/stidstr/commands/sscpcommands.hpp>
 
 namespace logicalaccess
 {
@@ -27,10 +29,23 @@ void STidSTRLEDBuzzerDisplay::setRedLed(bool status)
     setRedLed(status, false);
 }
 
-void STidSTRLEDBuzzerDisplay::setBuzzer(bool /*status*/)
+void STidSTRLEDBuzzerDisplay::setBuzzer(bool status)
 {
+    if (isSSCPv2())
+    {
+        setBuzzer(status, false);
+        return;
+    }
     LOG(LogLevel::WARNINGS) << "Buzzer not implement on STid STR";
     // No buzzer on STid STR, do nothing
+}
+
+bool STidSTRLEDBuzzerDisplay::isSSCPv2() const
+{
+    auto unit = std::dynamic_pointer_cast<STidSTRReaderUnit>(
+        getReaderCardAdapter()->getDataTransport()->getReaderUnit());
+    return unit &&
+           unit->getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V2;
 }
 
 void STidSTRLEDBuzzerDisplay::setPort() const
@@ -38,6 +53,14 @@ void STidSTRLEDBuzzerDisplay::setPort() const
     LOG(LogLevel::INFOS) << "Sending LED/Buzzer command for: red{" << d_red_led
                          << "} green{" << d_green_led << "} buzzer{" << d_buzzer
                          << "}...";
+    if (isSSCPv2())
+    {
+        SSCPCommands commands(getSTidSTRReaderCardAdapter());
+        const auto color = static_cast<SSCPColor>((d_red_led ? 2 : 0) | (d_green_led ? 1 : 0));
+        commands.outputColor(color, 0xFF, d_buzzer ? 0xFF : 0x00);
+        return;
+    }
+
     ByteVector data;
     data.push_back(
         static_cast<unsigned char>((d_red_led ? 2 : 0) | (d_green_led ? 1 : 0)));

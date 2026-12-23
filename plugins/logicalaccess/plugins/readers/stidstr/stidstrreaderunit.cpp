@@ -26,6 +26,10 @@
 
 #include <logicalaccess/plugins/readers/stidstr/commands/desfireev1stidstrcommands.hpp>
 #include <logicalaccess/plugins/readers/stidstr/commands/mifarestidstrcommands.hpp>
+#include <logicalaccess/plugins/readers/stidstr/commands/sscpcommands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
+#include <openssl/crypto.h>
+#include <thread>
 #include <boost/filesystem.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
@@ -43,6 +47,10 @@ namespace logicalaccess
 {
 STidSTRReaderUnit::STidSTRReaderUnit()
     : ISO7816ReaderUnit(READER_STIDSTR)
+    , d_cmd_counter(0)
+    , d_session_lost(false)
+    , d_scan_event_filter(0)
+    , d_last_scan_is_event(false)
 {
     d_readerUnitConfig.reset(new STidSTRReaderUnitConfiguration());
     ReaderUnit::setDefaultReaderCardAdapter(
@@ -118,7 +126,7 @@ bool STidSTRReaderUnit::waitInsertion(unsigned int maxwait)
                     chip = scan14443B();
                 }
             }
-            else if (getSTidSTRConfiguration()->getScanMode() == STID_SCAN_LEGACY)
+            else if (getSTidSTRConfiguration()->getScanMode() == STID_SCAN_VIRTUAL)
             {
                 chip = scanBlueNFC();
             }
@@ -203,7 +211,7 @@ bool STidSTRReaderUnit::waitRemoval(unsigned int maxwait)
                         removed = true;
                     }
                 }
-                else
+                else if (!d_last_scan_is_event) // An event says nothing about the card
                 {
                     LOG(LogLevel::INFOS) << "Card removed !";
                     d_insertedChip.reset();
@@ -315,6 +323,9 @@ std::shared_ptr<Chip> STidSTRReaderUnit::createChip(std::string type)
             rca.reset(new STidSTRReaderCardAdapter(STID_PM_NORMAL, STID_CMD_DESFIRE));
             if (getSTidSTRConfiguration()->getPN532Direct())
             {
+                // APDU go through the reader, which does not know about DESFire.
+                rca.reset(new STidSTRReaderCardAdapter());
+                rca->setResultChecker(std::make_shared<DESFireISO7816ResultChecker>());
                 commands.reset(new DESFireEV1ISO7816Commands());
             }
             else
@@ -369,6 +380,18 @@ STidSTRReaderUnit::getDefaultSTidSTRReaderCardAdapter()
 
 std::string STidSTRReaderUnit::getReaderSerialNumber()
 {
+    if (getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V2)
+    {
+        try
+        {
+            return getSSCPCommands()->getMetadataText(SSCPMetadata::SerialNumber);
+        }
+        catch (const std::exception &e)
+        {
+            LOG(LogLevel::ERRORS) << "Cannot get the reader serial number: " << e.what();
+        }
+        return std::string();
+    }
     LOG(LogLevel::WARNINGS) << "Do nothing with STid STR reader";
     return std::string();
 }
@@ -539,10 +562,11 @@ std::shared_ptr<Chip> STidSTRReaderUnit::createChipFromiso14443aBuffer(const Byt
             unsigned char uidLen = data[4];
             LOG(LogLevel::INFOS) << "UID length {" << uidLen << "}";
 
-            if (uidLen > 0)
+            if (uidLen > 0 && data.size() >= static_cast<size_t>(5 + uidLen))
             {
                 ByteVector uid =
                     ByteVector(data.begin() + 5, data.begin() + 5 + uidLen);
+                d_last_ats = sscp::parseATS(ByteVector(data.begin() + 5 + uidLen, data.end()));
 
                 LOG(LogLevel::INFOS) << "UID " << BufferHelper::getHex(uid) << "-{"
                                      << BufferHelper::getStdString(uid) << "}";
@@ -667,7 +691,7 @@ std::shared_ptr<Chip> STidSTRReaderUnit::createGenericChipFromBuffer(const ByteV
             }
             LOG(LogLevel::INFOS) << "UID length {" << uidLen << "}";
 
-            if (uidLen > 0)
+            if (uidLen > 0 && data.size() >= static_cast<size_t>(3 + uidLen))
             {
                 ByteVector uid = ByteVector(data.begin() + 3, data.begin() + 3 + uidLen);
                 LOG(LogLevel::INFOS) << "UID " << BufferHelper::getHex(uid) << "-{"
@@ -728,10 +752,10 @@ std::shared_ptr<Chip> STidSTRReaderUnit::scanGlobal(bool iso14443a, bool activeR
     LOG(LogLevel::INFOS) << "Scanning global...";
     std::shared_ptr<Chip> chip;
     ByteVector command;
-    
-    unsigned char filter1 = //((tamperSwitch ? 1 : 0) << 7) |
-                            //((configCard ? 1 : 0) << 6) |
-                            //((touchCoordinates ? 1 : 0) << 2) |
+    d_last_scan_is_event = false;
+    d_last_ats.clear();
+
+    unsigned char filter1 = d_scan_event_filter |
                             ((imageScanEngine ? 1 : 0) << 1) |
                             (keyboard ? 1 : 0);
     unsigned char filter2 = ((selectedKeyBlueNfc ? 1 : 0) << 5) |
@@ -768,17 +792,28 @@ std::shared_ptr<Chip> STidSTRReaderUnit::scanGlobal(bool iso14443a, bool activeR
                 chip = createGenericChipFromBuffer(data);
             } break;
             case 0x09: // Keyboard
-            {
-            } break;
+            case 0x0F: // Inputs
             case 0x10: // Tamper
+            case 0x12: // Touch Coordinates
             {
+                d_last_scan_is_event = true;
+                const SSCPScanEvent event =
+                    sscp::parseScanEvent(static_cast<SSCPScanEventType>(infoType), data);
+                if (d_scan_event_handler)
+                    d_scan_event_handler(event);
+            } break;
+            case 0x50: // UHF
+            {
+                const auto tags = sscp::parseUHFTags(data);
+                if (!tags.empty())
+                {
+                    chip = createChip(CHIP_GENERICTAG);
+                    chip->setChipIdentifier(tags.front().epc);
+                }
             } break;
             case 0x11: // Image Scan Engine
             {
                 chip = createGenericChipFromBuffer(data, CHIP_GENERICTAG, true);
-            } break;
-            case 0x12: // Touch Coordinates
-            {
             } break;
             case 0x40: // Config Card
             {
@@ -999,8 +1034,8 @@ void STidSTRReaderUnit::authenticateReader()
     }
 
     ByteVector command, ret;
-    // Key index - not used here
-    command.push_back(0x00);
+    const int keyIndex = getSTidSTRConfiguration()->getKeyIndex();
+    command.push_back(keyIndex < 0 ? 0x00 : static_cast<unsigned char>(0x80 | keyIndex));
     command.push_back(0x00);
 
     command.insert(command.end(), rndA.begin(), rndA.end());
@@ -1009,7 +1044,7 @@ void STidSTRReaderUnit::authenticateReader()
     {
         ret = getDefaultSTidSTRReaderCardAdapter()->sendCommand(0x0000 /* Not used */, command, STID_PM_AUTH_REQUEST);
         
-        if (ret.size() < 40)
+        if (ret.size() != 72)
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Unexpected response size");
         
         ByteVector idB2 = ByteVector(ret.begin(), ret.begin() + 4);
@@ -1018,12 +1053,15 @@ void STidSTRReaderUnit::authenticateReader()
         ByteVector rndB = ByteVector(ret.begin() + 24, ret.begin() + 40);
         ByteVector signature = ByteVector(ret.begin() + 40, ret.end());
 
-        EXCEPTION_ASSERT_WITH_LOG(rndA == rndA2, LibLogicalAccessException,
+        EXCEPTION_ASSERT_WITH_LOG(idA == idA2 && idB == idB2 && rndA == rndA2, LibLogicalAccessException,
                               "Cannot negotiate the session: RndA' != RndA.");
 
         ByteVector signature2 = calculateHMAC(ByteVector(ret.begin(), ret.begin() + 40), STID_KEYCTX_AUTH);
 
-        EXCEPTION_ASSERT_WITH_LOG(signature == signature2, LibLogicalAccessException,
+        EXCEPTION_ASSERT_WITH_LOG(signature.size() == signature2.size() &&
+                                      CRYPTO_memcmp(&signature[0], &signature2[0],
+                                                    signature.size()) == 0,
+                              LibLogicalAccessException,
                               "Cannot negotiate the session: wrong signature.");
 
         command = ByteVector(idA2.begin(), idA2.end());
@@ -1060,7 +1098,8 @@ void STidSTRReaderUnit::authenticateReader()
         d_sessionKey_aes_ba = ByteVector(hp1.end() - 16, hp1.end());
         d_sessionKey_hmac_ab = ByteVector(hp2.begin(), hp2.begin() + 16);
         d_sessionKey_hmac_ba = ByteVector(hp2.end() - 16, hp2.end());
-        d_cmd_counter = 1;
+        d_cmd_counter  = 0;
+        d_session_lost = false;
     }
     catch (std::exception &e)
     {
@@ -1144,6 +1183,19 @@ void STidSTRReaderUnit::ChangeReaderKeys(const ByteVector &key_hmac,
 {
     LOG(LogLevel::INFOS) << "Changing reader keys...";
     ByteVector command;
+    if (getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V2)
+    {
+        EXCEPTION_ASSERT_WITH_LOG(key_hmac.empty() && key_aes.size() == 16,
+                                  LibLogicalAccessException,
+                                  "SSCP v2 uses a single 16-byte long AES key.");
+        command.push_back(0x04);
+        command.insert(command.end(), key_aes.begin(), key_aes.end());
+        getDefaultSTidSTRReaderCardAdapter()->sendCommand(0x0003, command);
+
+        // Needed as soon as the session has to be opened again.
+        getSTidSTRConfiguration()->setAESKey(std::make_shared<AES128Key>(key_aes));
+        return;
+    }
     unsigned char keyMode = 0x00;
     if (key_hmac.size() > 0)
     {
@@ -1272,16 +1324,58 @@ void STidSTRReaderUnit::loadSKB()
         "Unable to load the SKB values. An unknown error occurred.");
 }
 
-int STidSTRReaderUnit::getCommandCounter(bool incr)
+uint32_t STidSTRReaderUnit::getCommandCounter(bool incr)
 {
     if (incr)
     {
-        if (d_cmd_counter >= 0xfffffffe)
-            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Command counter limit reached, please run again authentication.");
-        return d_cmd_counter++;
+        // The answer needs a value too.
+        EXCEPTION_ASSERT_WITH_LOG(d_cmd_counter < 0xfffffffe, LibLogicalAccessException,
+                                  "Command counter limit reached, please run again authentication.");
+        ++d_cmd_counter;
     }
-    else
-        return d_cmd_counter;
+    return d_cmd_counter;
+}
+
+void STidSTRReaderUnit::acceptAnswerCounter(uint32_t counter)
+{
+    EXCEPTION_ASSERT_WITH_LOG(counter > d_cmd_counter, LibLogicalAccessException,
+                              "Command counter mismatch.");
+    d_cmd_counter = counter;
+}
+
+void STidSTRReaderUnit::loseSession()
+{
+    LOG(LogLevel::WARNINGS) << "SSCP secure session lost.";
+    d_session_lost = true;
+    d_sessionKey_aes_ab.clear();
+    d_sessionKey_aes_ba.clear();
+    d_sessionKey_hmac_ab.clear();
+    d_sessionKey_hmac_ba.clear();
+}
+
+void STidSTRReaderUnit::restoreSession()
+{
+    if (!d_session_lost && d_cmd_counter >= 0xfffffffe)
+        loseSession();
+    if (d_session_lost)
+    {
+        // The reader needs some time to recover from the error.
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        authenticateReader();
+    }
+}
+
+std::shared_ptr<SSCPCommands> STidSTRReaderUnit::getSSCPCommands()
+{
+    EXCEPTION_ASSERT_WITH_LOG(getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V2,
+                              LibLogicalAccessException, "The reader does not use SSCP v2.");
+    return std::make_shared<SSCPCommands>(getDefaultSTidSTRReaderCardAdapter());
+}
+
+void STidSTRReaderUnit::setScanEventHandler(SSCPScanEventHandler handler, unsigned char filter)
+{
+    d_scan_event_handler = std::move(handler);
+    d_scan_event_filter  = filter;
 }
 
 std::shared_ptr<STidSTRReaderUnitConfiguration>

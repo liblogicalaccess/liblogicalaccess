@@ -99,6 +99,8 @@ class LLA_READERS_STIDSTR_API STidSTRLEDBuzzerDisplay : public LEDBuzzerDisplay
     }
 
   protected:
+    bool isSSCPv2() const;
+
     /**
      * \brief The red led status.
      */

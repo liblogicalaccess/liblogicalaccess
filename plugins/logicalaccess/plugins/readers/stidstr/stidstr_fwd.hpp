@@ -9,6 +9,7 @@
 
 namespace logicalaccess
 {
+class SSCPCommands;
 class STidSTRReaderCardAdapter;
 class STidSTRReaderProvider;
 class STidSTRReaderUnitConfiguration;

@@ -10,6 +10,9 @@
 #include <logicalaccess/cards/commands.hpp>
 #include <logicalaccess/plugins/readers/osdp/osdpchannel.hpp>
 
+#include <array>
+#include <chrono>
+#include <string>
 #include <vector>
 #include <functional>
 
@@ -44,6 +47,17 @@ enum class ReaderTamperStatus : uint8_t
     Normal = 0x00,
     NotConnected = 0x01,
     Tamper = 0x02
+};
+
+/* Status of an input, see inputStatus. The first two are the only ones without supervision. */
+enum class OSDPInputStatus : uint8_t
+{
+    Inactive = 0x00,
+    Active = 0x01,
+    ShortCircuit = 0x02,
+    OpenCircuit = 0x03,
+    Fault = 0x04,
+    Unknown = 0x05
 };
 
 enum class DataFormatCode : uint8_t
@@ -218,7 +232,7 @@ typedef struct t_bioreadr
     BiometricStatus status;
     BiometricType bioType;
     uint8_t bioQuality;
-    uint8_t bioLength;
+    uint16_t bioLength;
     uint8_t bioTemplate[OSDP_BIOTEMPLATE_MAX_LEN];
 } s_bioreadr;
 
@@ -235,10 +249,72 @@ typedef struct t_pivdata
     uint8_t objectId2;
     uint8_t objectId3;
     uint8_t elementId;
-    uint8_t dataOffset;
+    uint16_t dataOffset;
+    bool wideOffset; /* Send the offset on 2 bytes, as some readers expect, instead of 1 */
 } s_pivdata;
 
+/* What a smartcard authentication refers to, see NIST SP 800-78. */
+typedef struct t_card_key
+{
+    uint8_t algorithm;
+    uint8_t key;
+} s_card_key;
+
+/* Secure PIN entry. The fields are those of PIN_VERIFY_STRUCTURE from PC/SC part 10. */
+typedef struct t_pin_entry
+{
+    uint8_t reader;
+    uint8_t firstDigitTimeout; /* Seconds, 0 for the default of the reader */
+    uint8_t digitTimeout;      /* Seconds, once a key was pressed */
+    uint8_t formatString;      /* bmFormatString: PIN format, justification and position */
+    uint8_t pinBlockString;    /* bmPINBlockString: size of the PIN length and of the block */
+    uint8_t pinLengthFormat;   /* bmPINLengthFormat: position of the PIN length */
+    uint8_t minDigits;
+    uint8_t maxDigits;
+    uint8_t validationCondition; /* 1: maximum size, 2: validation key, 4: timeout */
+    uint8_t messageCount;
+    uint16_t language;
+    uint8_t messageIndex;
+    std::array<uint8_t, 3> teoPrologue;
+    ByteVector apdu; /* Where the reader inserts the PIN before it is sent to the card */
+} s_pin_entry;
+
+typedef struct t_pin_result
+{
+    uint8_t reader;
+    uint8_t status; /* Defined by the reader */
+    uint8_t tries;
+} s_pin_result;
+
+enum class OutputControlCode : uint8_t
+{
+    NOP                   = 0x00,
+    PermanentOffAbort     = 0x01, /* Permanently off, stop any timed operation */
+    PermanentOnAbort      = 0x02, /* Permanently on, stop any timed operation */
+    PermanentOffAllow     = 0x03, /* Permanently off, once the timed operation is over */
+    PermanentOnAllow      = 0x04, /* Permanently on, once the timed operation is over */
+    TemporaryOn           = 0x05, /* On until the timer expires, then back to permanent state */
+    TemporaryOff          = 0x06  /* Off until the timer expires, then back to permanent state */
+};
+
+typedef struct t_output_cmd
+{
+    uint8_t outputNumber;
+    OutputControlCode controlCode;
+    uint16_t timer; /* x 100 ms */
+} s_output_cmd;
+
+typedef struct t_manufacturer
+{
+    std::array<uint8_t, 3> vendorCode; /* As transmitted */
+    ByteVector data;
+} s_manufacturer;
+
 typedef std::function<void(uint8_t, ByteVector, uint16_t)> OsdpReaderEvent;
+typedef std::function<void(uint8_t)> OsdpCardRemovedEvent;
+/* One status byte per input, output or reader. */
+typedef std::function<void(const ByteVector&)> OsdpStatusEvent;
+typedef std::function<void(const s_manufacturer&)> OsdpManufacturerEvent;
 typedef std::function<void(s_bioreadr&)> OsdpBioReadEvent;
 typedef std::function<void(s_biomatchr&)> OsdpBioMatchEvent;
 typedef std::function<void(bool, bool)> OsdpTamperEvent;
@@ -313,15 +389,86 @@ class LLA_READERS_OSDP_API OSDPCommands : public Commands
     
     std::shared_ptr<OSDPChannel> abort() const;
     
-    std::shared_ptr<OSDPChannel> bioRead(BiometricType type, BiometricFormat format, uint8_t quality) const;
+    std::shared_ptr<OSDPChannel> bioRead(BiometricType type, BiometricFormat format, uint8_t quality, uint8_t reader = 0) const;
     
-    std::shared_ptr<OSDPChannel> bioMatch(BiometricType type, BiometricFormat format, uint8_t quality, ByteVector& bioTemplate) const;
+    std::shared_ptr<OSDPChannel> bioMatch(BiometricType type, BiometricFormat format, uint8_t quality, ByteVector& bioTemplate, uint8_t reader = 0) const;
     
+    /**
+     * \brief Request a PIV object, without waiting for it. See also readPIVData.
+     */
     std::shared_ptr<OSDPChannel> getPIVData(s_pivdata& data) const;
+
+    /**
+     * \brief Read a PIV object, whatever the number of messages it takes.
+     * \param timeout The longest time without receiving anything of the object.
+     */
+    ByteVector readPIVData(const s_pivdata &data,
+                           std::chrono::milliseconds timeout = std::chrono::seconds(10)) const;
+
+    /**
+     * \brief Run a general authenticate (OSDP_GENAUTH) with the card.
+     * \param data The dynamic authentication template.
+     * \param timeout The longest time without receiving anything of the answer.
+     * \param countReferences Whether the total length sent to the reader includes the
+     * algorithm and key references. Implementations differ: try false if the reader refuses.
+     * \return The answer of the card.
+     */
+    ByteVector generalAuthenticate(const s_card_key &key, const ByteVector &data,
+                                   std::chrono::milliseconds timeout = std::chrono::seconds(10),
+                                   bool countReferences = true) const;
+
+    /**
+     * \brief Send a challenge (OSDP_CRAUTH) to the card. See generalAuthenticate.
+     */
+    ByteVector challengeAuthenticate(const s_card_key &key, const ByteVector &challenge,
+                                     std::chrono::milliseconds timeout = std::chrono::seconds(10),
+                                     bool countReferences = true) const;
+
+    /**
+     * \brief Let the user enter a PIN on the reader, which gives it to the card.
+     * Requires the transparent mode, and a reader with the capability 15.
+     */
+    s_pin_result enterPIN(const s_pin_entry &entry,
+                          std::chrono::milliseconds timeout = std::chrono::seconds(60)) const;
     
     std::shared_ptr<OSDPChannel> sendTransparentCommand(const ByteVector &command) const;
 
     std::shared_ptr<OSDPChannel> disconnectFromSmartcard() const;
+
+    /**
+     * \brief Control one or several outputs.
+     * \return The answer: OSDP_OSTATR with the output status, or OSDP_ACK.
+     */
+    std::shared_ptr<OSDPChannel> output(const std::vector<s_output_cmd> &outputs) const;
+
+    /**
+     * \brief Send a manufacturer specific command.
+     * \return The answer, see manufacturerReply if it is OSDP_MFGREP.
+     */
+    std::shared_ptr<OSDPChannel> manufacturerCommand(const s_manufacturer &command) const;
+
+    s_manufacturer manufacturerReply(std::shared_ptr<OSDPChannel> channel) const;
+
+    /**
+     * \brief Tell the reader the size of the largest reply we accept.
+     */
+    std::shared_ptr<OSDPChannel> setMaxReplySize(uint16_t size) const;
+
+    /**
+     * \brief Ask the reader to keep the card active.
+     * \param duration The duration in milliseconds.
+     */
+    std::shared_ptr<OSDPChannel> keepActive(uint16_t duration) const;
+
+    /**
+     * \brief Get the size of the reader receive buffer from its capabilities, 0 if unknown.
+     */
+    uint16_t getReceiveBufferSize() const;
+
+    /**
+     * \brief Get the file fragment size to use for a maximum message size (0 if unknown).
+     */
+    static uint32_t getFileFragmentSize(uint32_t maxMessageSize);
 
     void setSecureChannel(std::shared_ptr<OSDPChannel> channel)
     {
@@ -353,11 +500,53 @@ class LLA_READERS_OSDP_API OSDPCommands : public Commands
         handleTamperEvent = tamperHandler;
     }
 
+    void setBioMatchEventHandler(OsdpBioMatchEvent biomatchHandler)
+    {
+        handleBioMatchEvent = biomatchHandler;
+    }
+
+    void setCardRemovedEventHandler(OsdpCardRemovedEvent handler)
+    {
+        handleCardRemovedEvent = handler;
+    }
+
+    void setInputEventHandler(OsdpStatusEvent handler)
+    {
+        handleInputEvent = handler;
+    }
+
+    void setOutputEventHandler(OsdpStatusEvent handler)
+    {
+        handleOutputEvent = handler;
+    }
+
+    void setReaderTamperEventHandler(OsdpStatusEvent handler)
+    {
+        handleReaderTamperEvent = handler;
+    }
+
+    void setManufacturerEventHandler(OsdpManufacturerEvent handler)
+    {
+        handleManufacturerEvent = handler;
+    }
+
   private:
   
     std::shared_ptr<OSDPChannel> stransmit() const;
     
     std::shared_ptr<OSDPChannel> transmit() const;
+
+    ByteVector authenticateCard(OSDPCommandsType command, OSDPCommandsType reply,
+                                const s_card_key &key, const ByteVector &data,
+                                std::chrono::milliseconds timeout, bool countReferences) const;
+
+    ByteVector receiveMultiPart(std::shared_ptr<OSDPChannel> answer, OSDPCommandsType reply,
+                                std::chrono::milliseconds timeout) const;
+
+    void abortQuietly() const;
+
+    std::shared_ptr<OSDPChannel> checkNotNak(std::shared_ptr<OSDPChannel> channel,
+                                             const std::string &command) const;
   
     std::shared_ptr<OSDPChannel> m_channel;
     
@@ -370,6 +559,16 @@ class LLA_READERS_OSDP_API OSDPCommands : public Commands
     OsdpBioMatchEvent handleBioMatchEvent;
     
     OsdpTamperEvent handleTamperEvent;
+
+    OsdpCardRemovedEvent handleCardRemovedEvent;
+
+    OsdpStatusEvent handleInputEvent;
+
+    OsdpStatusEvent handleOutputEvent;
+
+    OsdpStatusEvent handleReaderTamperEvent;
+
+    OsdpManufacturerEvent handleManufacturerEvent;
 };
 }
 

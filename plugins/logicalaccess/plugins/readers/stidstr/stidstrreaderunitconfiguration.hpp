@@ -51,6 +51,14 @@ typedef enum {
 } STidScanMode;
 
 /**
+ * \brief The reader commands to send APDU to the card.
+ */
+typedef enum {
+    STID_APDU_PN532      = 0x00, /**< Transceive (0014h) with PN532 framing, deprecated by SSCP v2 */
+    STID_APDU_TRANSCEIVE = 0x01  /**< TransceiveAPDU (005Fh), SSCP v2 only */
+} STidAPDUTransport;
+
+/**
  * \brief The STidSTR reader unit configuration base class.
  */
 class LLA_READERS_STIDSTR_API STidSTRReaderUnitConfiguration
@@ -176,6 +184,30 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnitConfiguration
 
     void setScanMode(STidScanMode mode);
 
+    /**
+     * \brief Get the reader command used to send APDU to the card.
+     * Always PN532 with SSCP v1. With SSCP v2, TransceiveAPDU unless set otherwise.
+     */
+    STidAPDUTransport getAPDUTransport() const;
+
+    /**
+     * \brief Set the reader command used to send APDU to the card with SSCP v2.
+     * No effect with SSCP v1, which only has PN532.
+     */
+    void setAPDUTransport(STidAPDUTransport transport);
+
+    /**
+     * \brief Get the index of the reader key to authenticate with (SSCP v2).
+     * \return The key index, or -1 to use the default one.
+     */
+    int getKeyIndex() const;
+
+    /**
+     * \brief Set the index of the reader key to authenticate with (SSCP v2).
+     * \param index The key index from 0 to 31, or -1 to use the default one.
+     */
+    void setKeyIndex(int index);
+
   protected:
     /**
      * \brief The reader RS485 address (if communication type RS485 used).
@@ -216,6 +248,16 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnitConfiguration
      * \brief The scan mode.
      */
     STidScanMode d_scan_mode;
+
+    /**
+     * \brief The index of the reader key, -1 if not used.
+     */
+    int d_key_index;
+
+    /**
+     * \brief The reader command used to send APDU to the card with SSCP v2.
+     */
+    STidAPDUTransport d_apdu_transport;
 };
 }
 

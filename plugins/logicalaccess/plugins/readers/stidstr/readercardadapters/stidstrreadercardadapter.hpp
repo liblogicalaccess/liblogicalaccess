@@ -140,6 +140,25 @@ class LLA_READERS_STIDSTR_API STidSTRReaderCardAdapter : public ISO7816ReaderCar
      */
     void CheckError(unsigned char statusCode) const;
 
+    void CheckError(STidCmdType statusType, unsigned char statusCode) const;
+
+    /**
+     * \brief Exchange a command with a SSCP v2 reader, on the secure session.
+     */
+    ByteVector exchangeSecured(const ByteVector &command, long timeout);
+
+    /**
+     * \brief Process the content of a SSCP v2 frame received on the secure session.
+     */
+    ByteVector receiveSecuredMessage(const ByteVector &data);
+
+    /**
+     * \brief Get how long to wait for an answer, transmission included.
+     */
+    long getSecuredTimeout(size_t frameSize) const;
+
+    bool isSecuredExchange() const;
+
     /**
      * \brief Get the initialization vector for encryption.
      * \return The IV.

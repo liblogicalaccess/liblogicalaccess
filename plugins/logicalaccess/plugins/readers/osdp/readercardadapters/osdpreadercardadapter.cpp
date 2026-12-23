@@ -7,8 +7,23 @@
 #include <logicalaccess/plugins/readers/osdp/readercardadapters/osdpreadercardadapter.hpp>
 #include <logicalaccess/bufferhelper.hpp>
 
+#include <chrono>
+#include <thread>
+
 namespace logicalaccess
 {
+namespace
+{
+const std::chrono::seconds CARD_ANSWER_TIMEOUT(5);
+
+bool isCardAnswer(OSDPChannel &answer) // osdp_PR01SCREP
+{
+    const ByteVector &data = answer.getData();
+    return answer.getCommandsType() == OSDP_XRD && data.size() >= 4 && data[0] == 0x01 &&
+           data[1] == 0x02;
+}
+}
+
 OSDPReaderCardAdapter::OSDPReaderCardAdapter(
     std::shared_ptr<OSDPCommands> command, unsigned char address,
     std::shared_ptr<DESFireISO7816ResultChecker> resultChecker)
@@ -28,20 +43,25 @@ ByteVector OSDPReaderCardAdapter::sendCommand(const ByteVector &command, long /*
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "NAK: Impossible to send Transparent Content");
 
-    if (result->getCommandsType() == OSDP_ACK)
+    // The answer of the card comes later, with a poll.
+    const auto deadline = std::chrono::steady_clock::now() + CARD_ANSWER_TIMEOUT;
+    while (!isCardAnswer(*result))
     {
-        LOG(LogLevel::INFOS) << "OSDP: No XRD receive, try to send poll";
+        const ByteVector &event = result->getData();
+        const bool cardRemoved  = result->getCommandsType() == OSDP_XRD && event.size() >= 4 &&
+                                 event[0] == 0x01 && event[1] == 0x01 && event[3] == 0x00;
+        const bool cardError = result->getCommandsType() == OSDP_XRD && event.size() >= 2 &&
+                               event[0] == 0x01 && event[1] == 0x00;
+        EXCEPTION_ASSERT_WITH_LOG(result->getCommandsType() != OSDP_NAK && !cardRemoved &&
+                                      !cardError &&
+                                      std::chrono::steady_clock::now() < deadline,
+                                  LibLogicalAccessException,
+                                  "Impossible to send Transparent Content");
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
         result = m_commands->poll();
     }
 
     ByteVector &data = result->getData();
-
-    if (result->getCommandsType() != OSDP_XRD ||
-        (result->getCommandsType() == OSDP_XRD &&
-         data[0x01] != 0x02)) // is Not APDU answer - osdp_PR01SCREP = 0x02
-        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                 "Impossible to send Transparent Content");
-
     ByteVector res(data.begin() + 4, data.end());
 
     if (res.size() > 0 && d_resultChecker)

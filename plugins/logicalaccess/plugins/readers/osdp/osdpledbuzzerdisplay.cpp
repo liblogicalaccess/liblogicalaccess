@@ -33,7 +33,7 @@ void OSDPLEDBuzzerDisplay::setGreenLed(bool status)
 void OSDPLEDBuzzerDisplay::setLED(OSDPColor color)
 {
     s_led_cmd led;
-    led.reader = getOSDPReaderCardAdapter()->getRS485Address();
+    led.reader = 0; // First reader
     led.ledNumber = 0;
     led.tempControlCode = TemporaryControleCode::NOP;
     led.tempOnTime = 0;
@@ -55,8 +55,8 @@ void OSDPLEDBuzzerDisplay::setBuzzer(bool status)
     if (status)
     {
         s_buz_cmd buz;
-        buz.reader = getOSDPReaderCardAdapter()->getRS485Address();
-        buz.toneCode = 0x00;
+        buz.reader = 0; // First reader
+        buz.toneCode = 0x02; // Default tone
         buz.onTime = 10; // x * 100ms
         buz.offTime = 0;
         buz.count = 1;
