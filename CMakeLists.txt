@@ -12,6 +12,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(LLA_BUILD_PKCS TRUE CACHE BOOL "Build PKCS11 support")
 set(LLA_BUILD_TPM FALSE CACHE BOOL "Build Windows TPM 2.0 key storage")
 
+# LibraryManager looks for the plugins in a few folders: build them all in the same one, so
+# that the tests can load them. Windows builds copy them next to the tests instead.
+if (UNIX AND NOT ANDROID AND NOT CMAKE_LIBRARY_OUTPUT_DIRECTORY)
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif ()
+
 include(GenerateExportHeader)
 
 if (NOT BUILD_TESTING STREQUAL OFF)

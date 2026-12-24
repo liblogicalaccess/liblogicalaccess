@@ -10,20 +10,24 @@ on:
       - develop
 jobs:
   build-gcc:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: "Setup"
         run: |
           sudo apt-get update
-          sudo apt-get install -y libpcsclite-dev
+          sudo apt-get install -y libpcsclite-dev pcscd
           pip3 install conan
           conan profile detect
       - name: "Checkout LLA"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           path: lla
       - name: "Checkout cppkcs11"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           repository: liblogicalaccess/cppkcs11
           path: cppkcs
@@ -40,8 +44,10 @@ jobs:
         working-directory: lla
       - name: "Test"
         run: |
-          cd build
-          ctest -V
+          # The PC/SC tests need the service, not a reader. Polkit refuses non-interactive users.
+          sudo systemctl stop pcscd.socket pcscd.service
+          sudo pcscd --disable-polkit
+          ctest --test-dir build/Release --output-on-failure
         working-directory: lla
 
   build-clang:
@@ -50,15 +56,15 @@ jobs:
       - name: "Setup"
         run: |
           sudo apt-get update
-          sudo apt-get install -y libpcsclite-dev
+          sudo apt-get install -y libpcsclite-dev pcscd
           pip3 install conan
           conan profile detect
       - name: "Checkout LLA"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           path: lla
       - name: "Checkout cppkcs11"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           repository: liblogicalaccess/cppkcs11
           path: cppkcs
@@ -78,23 +84,29 @@ jobs:
         working-directory: lla
       - name: "Test"
         run: |
-          cd build
-          ctest -V
+          # The PC/SC tests need the service, not a reader. Polkit refuses non-interactive users.
+          sudo systemctl stop pcscd.socket pcscd.service
+          sudo pcscd --disable-polkit
+          ctest --test-dir build/Release --output-on-failure
         working-directory: lla
 
   build-windows:
-    runs-on: windows-2019
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: "Setup"
         run: |
           pip3 install conan
           conan profile detect
       - name: "Checkout LLA"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           path: lla
       - name: "Checkout cppkcs11"
-        uses: actions/checkout@v2
+        uses: actions/checkout@v5
         with:
           repository: liblogicalaccess/cppkcs11
           path: cppkcs

@@ -414,7 +414,13 @@ TEST(LibraryManager, LaterFolderWinsForDuplicateFilename)
     void *original = manager()->getFctFromName(symbol, LibraryManager::CARDS_TYPE);
     ASSERT_NE(nullptr, original);
 
-    const boost::filesystem::path source = boost::filesystem::path(originalFolders.back()) / ("generictagcards" EXTENSION_LIB);
+#ifdef _WIN32
+    const std::string prefix;
+#else
+    const std::string prefix = "lib";
+#endif
+    const boost::filesystem::path source =
+        boost::filesystem::path(originalFolders.back()) / (prefix + "generictagcards" EXTENSION_LIB);
     ASSERT_TRUE(boost::filesystem::exists(source)) << source.string();
 
     const boost::filesystem::path extraFolder = workDir() / boost::filesystem::unique_path("lla-plugins-%%%%-%%%%");

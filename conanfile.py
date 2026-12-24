@@ -20,6 +20,9 @@ class LLAConan(ConanFile):
         if self.settings.os == "Windows":
             self.options['openssl'].no_asm = True
             self.options['boost'].shared = False
+            if self.settings.arch == 'armv8':
+                # RF IDeas doesn't provide its library for ARM64.
+                del self.options.LLA_BUILD_RFIDEAS
         else:
             self.options['boost'].shared = True
             del self.options.LLA_BUILD_RFIDEAS
@@ -68,10 +71,7 @@ class LLAConan(ConanFile):
         if self.settings.os == "Windows":
             # For MSVC we need to restrict configuration type to avoid issues.
             tc.variables['CMAKE_CONFIGURATION_TYPES'] = self.settings.build_type
-            if self.options.LLA_BUILD_RFIDEAS:
-                tc.variables['LLA_BUILD_RFIDEAS'] = True
-            else:
-                tc.variables['LLA_BUILD_RFIDEAS'] = False
+            tc.variables['LLA_BUILD_RFIDEAS'] = bool(self.options.get_safe('LLA_BUILD_RFIDEAS'))
         
         tc.generate()
         
@@ -112,12 +112,12 @@ class LLAConan(ConanFile):
         if self.settings.os == 'Windows':
             # Those are some windows specific stuff.
             self.cpp_info.libs.append('keyboardreaders')
-            if self.settings.arch == 'x86_64':
-                self.cpp_info.libs.append('islogkbdhooklib64')
-            else:
+            if self.settings.arch == 'x86':
                 self.cpp_info.libs.append('islogkbdhooklib32')
+            else:
+                self.cpp_info.libs.append('islogkbdhooklib64')
             
-            if self.options.LLA_BUILD_RFIDEAS:
+            if self.options.get_safe('LLA_BUILD_RFIDEAS'):
                 self.cpp_info.libs.append('rfideasreaders')
         
         # Linux / Windows common plugins.
