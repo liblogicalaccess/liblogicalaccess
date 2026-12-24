@@ -21,6 +21,8 @@ DESFireAccessInfo::DESFireAccessInfo()
     writeKey   = DESFireCrypto::getDefaultKey(DF_KEY_DES);
     readKeyno  = 0;
     writeKeyno = 0;
+    uidKey     = std::make_shared<DESFireKey>();
+    uidKeyno   = 0;
 }
 
 DESFireAccessInfo::~DESFireAccessInfo()
@@ -65,6 +67,14 @@ void DESFireAccessInfo::serialize(boost::property_tree::ptree &parentNode)
     masterCardKey->serialize(mcknode);
     node.add_child("MasterCardKey", mcknode);
 
+    if (!uidKey->isEmpty())
+    {
+        boost::property_tree::ptree uidknode;
+        uidKey->serialize(uidknode);
+        node.add_child("UIDKey", uidknode);
+        node.put("UIDKeyno", uidKeyno);
+    }
+
     parentNode.add_child(getDefaultXmlNodeName(), node);
 }
 
@@ -78,6 +88,15 @@ void DESFireAccessInfo::unSerialize(boost::property_tree::ptree &node)
     writeKeyno = node.get_child("WriteKeyno").get_value<unsigned char>();
     masterApplicationKey->unSerialize(node.get_child("MasterApplicationKey"), "");
     masterCardKey->unSerialize(node.get_child("MasterCardKey"), "");
+
+    // Optional, and missing from the older configurations.
+    uidKey   = std::make_shared<DESFireKey>();
+    uidKeyno = 0;
+    if (auto uidknode = node.get_child_optional("UIDKey"))
+    {
+        uidKey->unSerialize(*uidknode, "");
+        uidKeyno = node.get_child("UIDKeyno").get_value<unsigned char>();
+    }
 }
 
 std::string DESFireAccessInfo::getDefaultXmlNodeName() const
@@ -101,6 +120,7 @@ bool DESFireAccessInfo::operator==(const AccessInfo &ai) const
     return (readKey == dfAi->readKey && readKeyno == dfAi->readKeyno &&
             writeKey == dfAi->writeKey && writeKeyno == dfAi->writeKeyno &&
             masterApplicationKey == dfAi->masterApplicationKey &&
-            masterCardKey == dfAi->masterCardKey);
+            masterCardKey == dfAi->masterCardKey &&
+            uidKey == dfAi->uidKey && uidKeyno == dfAi->uidKeyno);
 }
 }

@@ -9,11 +9,60 @@
 #include <logicalaccess/plugins/cards/desfire/desfireev1location.hpp>
 #include <logicalaccess/myexception.hpp>
 
+#include <algorithm>
+
 namespace logicalaccess
 {
+namespace
+{
+/**
+ * A key number of the application holds one key: the UID key can be one of the other keys, but not
+ * replace it.
+ */
+void checkUIDKey(const DESFireAccessInfo &ai)
+{
+    if (ai.uidKey->isEmpty())
+        return;
+
+    EXCEPTION_ASSERT_WITH_LOG(ai.uidKeyno < AR_FREE, std::invalid_argument,
+                              "The UID key number is invalid.");
+    EXCEPTION_ASSERT_WITH_LOG(
+        (ai.uidKeyno != 0 || *ai.uidKey == *ai.masterApplicationKey) &&
+            (ai.uidKeyno != ai.readKeyno || *ai.uidKey == *ai.readKey) &&
+            (ai.uidKeyno != ai.writeKeyno || *ai.uidKey == *ai.writeKey),
+        std::invalid_argument,
+        "UIDKey must be equal to the other keys with the same number.");
+}
+}
+
 DESFireStorageCardService::DESFireStorageCardService(std::shared_ptr<Chip> chip)
     : StorageCardService(chip)
 {
+}
+
+void DESFireStorageCardService::retrieveRealUID(std::shared_ptr<DESFireLocation> location,
+                                                std::shared_ptr<DESFireAccessInfo> ai,
+                                                bool applicationRequired)
+{
+    if (ai->uidKey->isEmpty() || getDESFireChip()->hasRealUID())
+        return;
+
+    const auto commands = getDESFireChip()->getDESFireCommands();
+    try
+    {
+        commands->selectApplication(location->aid);
+    }
+    catch (const std::exception &)
+    {
+        if (applicationRequired)
+            throw;
+        LOG(LogLevel::WARNINGS) << "No application to get the real UID from.";
+        return;
+    }
+
+    // The commands get the real UID after the first authentication.
+    getDESFireChip()->getCrypto()->setKey(location->aid, 0, ai->uidKeyno, ai->uidKey);
+    commands->authenticate(ai->uidKeyno);
 }
 
 void DESFireStorageCardService::erase()
@@ -44,6 +93,7 @@ void DESFireStorageCardService::erase(std::shared_ptr<Location> location,
     // Format the card if MCK specified.
     if (!dfAiToUse->masterCardKey->isEmpty())
     {
+        retrieveRealUID(dfLocation, dfAiToUse, false);
         getDESFireChip()->getCrypto()->setKey(0, 0, 0, dfAiToUse->masterCardKey);
         getDESFireChip()->getDESFireCommands()->selectApplication(0);
         getDESFireChip()->getDESFireCommands()->authenticate(0);
@@ -52,6 +102,7 @@ void DESFireStorageCardService::erase(std::shared_ptr<Location> location,
     // Format the application if MAK specified.
     else if (!dfAiToUse->masterApplicationKey->isEmpty())
     {
+        retrieveRealUID(dfLocation, dfAiToUse);
         getDESFireChip()->getCrypto()->setKey(dfLocation->aid, 0, 0,
                                               dfAiToUse->masterApplicationKey);
 
@@ -133,6 +184,13 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
                                   std::invalid_argument,
                                   "ReadKey and MasterApplicationKey must be equal if ReadKey number is 0");
     }
+    if (dfAiToWrite)
+    {
+        checkUIDKey(*dfAiToWrite);
+    }
+
+    // The application may have to be created.
+    retrieveRealUID(dfLocation, dfAiToUse, !dfAiToWrite);
 
     getDESFireChip()->getCrypto()->clearKeys();
 
@@ -197,6 +255,11 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
                 maxNbKeys = 1;
             }
 
+            if (!dfAiToWrite->uidKey->isEmpty())
+            {
+                maxNbKeys = (std::max)(maxNbKeys, dfAiToWrite->uidKeyno + 1);
+            }
+
             getDESFireChip()->getDESFireCommands()->createApplication(
                 dfLocation, KS_DEFAULT, maxNbKeys);
         }
@@ -212,6 +275,14 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
     {
         cryptoMethod =
             std::dynamic_pointer_cast<DESFireEV1Location>(dfLocation)->cryptoMethod;
+    }
+
+    // The keys of an application created above are the default ones.
+    const bool applicationCreated = createArbo && dfAiToWrite;
+    if (!applicationCreated && !dfAiToUse->uidKey->isEmpty())
+    {
+        getDESFireChip()->getCrypto()->setKey(dfLocation->aid, 0, dfAiToUse->uidKeyno,
+                                              dfAiToUse->uidKey);
     }
 
     if (!dfAiToUse->masterApplicationKey->isEmpty())
@@ -342,72 +413,44 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
         }
         if (changeKeys)
         {
-            if (!dfAiToWrite->writeKey->isEmpty() &&
-                dfAiToUse->writeKey != dfAiToWrite->writeKey &&
-                dfAiToWrite->writeKeyno != 0x00)
-            {
+            const auto changeApplicationKey = [&](const std::string &name, unsigned char keyno,
+                                                  std::shared_ptr<DESFireKey> currentKey,
+                                                  std::shared_ptr<DESFireKey> newKey) {
+                if (newKey->isEmpty() || currentKey == newKey)
+                    return;
+
                 try
                 {
                     if (appKeySettings & KS_CHANGE_KEY_WITH_TARGETED_KEYNO)
                     {
-                        getDESFireChip()->getDESFireCommands()->authenticate(
-                            dfAiToWrite->writeKeyno);
+                        getDESFireChip()->getDESFireCommands()->authenticate(keyno);
                     }
 
-                    getDESFireChip()->getDESFireCommands()->changeKey(
-                        dfAiToWrite->writeKeyno, dfAiToWrite->writeKey);
+                    LOG(LogLevel::INFOS) << "Changing key: " << name << ".";
+                    getDESFireChip()->getDESFireCommands()->changeKey(keyno, newKey);
                 }
                 catch (std::exception &ex)
                 {
-                    THROW_EXCEPTION_WITH_LOG(CardException,
-                                             std::string("Write key: ") + ex.what());
+                    THROW_EXCEPTION_WITH_LOG(CardException, name + ": " + ex.what());
                 }
-            }
+            };
 
-            if (!dfAiToWrite->readKey->isEmpty() &&
-                dfAiToUse->readKey != dfAiToWrite->readKey &&
-                dfAiToWrite->readKeyno != 0x00)
-            {
-                try
-                {
-                    if (appKeySettings & KS_CHANGE_KEY_WITH_TARGETED_KEYNO)
-                    {
-                        getDESFireChip()->getDESFireCommands()->authenticate(
-                            dfAiToWrite->readKeyno);
-                    }
-
-                    LOG(LogLevel::INFOS) << "Changing readKey.";
-                    getDESFireChip()->getDESFireCommands()->changeKey(
-                        dfAiToWrite->readKeyno, dfAiToWrite->readKey);
-                }
-                catch (std::exception &ex)
-                {
-                    THROW_EXCEPTION_WITH_LOG(CardException,
-                                             std::string("Read key: ") + ex.what());
-                }
-            }
-
-            if (!dfAiToWrite->masterApplicationKey->isEmpty() &&
-                dfAiToUse->masterApplicationKey != dfAiToWrite->masterApplicationKey)
-            {
-                try
-                {
-                    if (appKeySettings & KS_CHANGE_KEY_WITH_TARGETED_KEYNO)
-                    {
-                        getDESFireChip()->getDESFireCommands()->authenticate(0);
-                    }
-
-                    LOG(LogLevel::INFOS) << "Changing masterApplicationKey.";
-                    getDESFireChip()->getDESFireCommands()->changeKey(
-                        0, dfAiToWrite->masterApplicationKey);
-                }
-                catch (std::exception &ex)
-                {
-                    THROW_EXCEPTION_WITH_LOG(CardException,
-                                             std::string("Master application key: ") +
-                                                 ex.what());
-                }
-            }
+            // The key 0 is the master application key, changed last.
+            if (dfAiToWrite->writeKeyno != 0)
+                changeApplicationKey("Write key", dfAiToWrite->writeKeyno,
+                                     dfAiToUse->writeKey, dfAiToWrite->writeKey);
+            if (dfAiToWrite->readKeyno != 0)
+                changeApplicationKey("Read key", dfAiToWrite->readKeyno,
+                                     dfAiToUse->readKey, dfAiToWrite->readKey);
+            // Already changed if it is one of the other keys.
+            if (dfAiToWrite->uidKeyno != 0 &&
+                dfAiToWrite->uidKeyno != dfAiToWrite->writeKeyno &&
+                dfAiToWrite->uidKeyno != dfAiToWrite->readKeyno)
+                changeApplicationKey("UID key", dfAiToWrite->uidKeyno, dfAiToUse->uidKey,
+                                     dfAiToWrite->uidKey);
+            changeApplicationKey("Master application key", 0,
+                                 dfAiToUse->masterApplicationKey,
+                                 dfAiToWrite->masterApplicationKey);
 
             if (!dfAiToWrite->masterCardKey->isEmpty() &&
                 dfAiToUse->masterCardKey != dfAiToWrite->masterCardKey)
@@ -474,6 +517,8 @@ ByteVector DESFireStorageCardService::readData(std::shared_ptr<Location> locatio
 
     if (needLoadKey)
     {
+        retrieveRealUID(dfLocation, dfAiToUse);
+
         if (dfAiToUse->readKey && !dfAiToUse->readKey->isEmpty())
         {
             getDESFireChip()->getCrypto()->setKey(

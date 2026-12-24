@@ -84,6 +84,19 @@ class LLA_CARDS_DESFIRE_API DESFireStorageCardService : public StorageCardServic
                               std::shared_ptr<AccessInfo> aiToUse) override;
 
   protected:
+    /**
+     * \brief Get the real UID of a card with a random UID, using the UID key of the access infos.
+     *
+     * Does nothing without UID key, or when the real UID is already known. Otherwise the
+     * application is selected and authenticated with the UID key.
+     * \param location The location, for its application.
+     * \param ai The access infos.
+     * \param applicationRequired False to ignore an application missing from the card.
+     */
+    void retrieveRealUID(std::shared_ptr<DESFireLocation> location,
+                         std::shared_ptr<DESFireAccessInfo> ai,
+                         bool applicationRequired = true);
+
     std::shared_ptr<DESFireChip> getDESFireChip() const
     {
         return std::dynamic_pointer_cast<DESFireChip>(getChip());

@@ -88,6 +88,17 @@ class LLA_CARDS_DESFIRE_API DESFireAccessInfo : public AccessInfo
     std::shared_ptr<DESFireKey> writeKey;
 
     /**
+     * \brief Optional key of the application, to get the real UID of the cards with a random UID.
+     *
+     * It is used before the other keys, so that these can be diversified with the real UID: it
+     * cannot be diversified with the UID itself. Empty if not used.
+     *
+     * Current limitation: the key has to be on the same application as the data. A key of
+     * another application, or of the card itself, is not supported for now.
+     */
+    std::shared_ptr<DESFireKey> uidKey;
+
+    /**
      * \brief The read key number.
      */
     unsigned char readKeyno;
@@ -96,6 +107,11 @@ class LLA_CARDS_DESFIRE_API DESFireAccessInfo : public AccessInfo
      * \brief The write key number.
      */
     unsigned char writeKeyno;
+
+    /**
+     * \brief The UID key number.
+     */
+    unsigned char uidKeyno;
 };
 }
 
