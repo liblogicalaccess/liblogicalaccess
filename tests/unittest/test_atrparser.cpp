@@ -36,9 +36,16 @@ TEST(test_atr_parser, test_hardcoded)
     ASSERT_EQ("Prox", ATRParser::guessCardType("3B8F8001804F0CA0000003064000000000000028",
                                                PCSC_RUT_OMNIKEY_XX27));
 
-    ASSERT_EQ("MifarePlus_SL1_2K",
+    // A Mifare Plus in security level 1 has the ATR of a Mifare Classic.
+    ASSERT_EQ("Mifare1K",
               ATRParser::guessCardType("3B8F8001804F0CA000000306030001000000006A",
                                        PCSC_RUT_ACS_ACR_1222L));
+    ASSERT_EQ("Mifare4K",
+              ATRParser::guessCardType("3B8F8001804F0CA0000003060300020000000069"));
+
+    // The security level and the size are read from the card.
+    ASSERT_EQ("MifarePlusS", ATRParser::guessCardType("3B878001C1052F2F0035C730"));
+    ASSERT_EQ("MifarePlusX", ATRParser::guessCardType("3B878001C1052F2F01BCD6A9"));
 }
 
 TEST(test_atr_parser, test_cps)

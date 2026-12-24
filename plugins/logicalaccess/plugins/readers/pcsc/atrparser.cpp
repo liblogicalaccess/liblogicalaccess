@@ -18,13 +18,10 @@ ATRParser::ATRParser(const ByteVector &atr)
                            "MifarePlus_SL1_2K");
     register_hardcoded_atr("3B8F8001804F0CA000000306030037000000005C",
                            "MifarePlus_SL1_4K");
-    // register_hardcoded_atr("3B8F8001804F0CA0000003060300020000000069",
-    //"MifarePlus_SL1_4K");
-    register_hardcoded_atr("3B8F8001804F0CA000000306030001000000006A",
-                           "MifarePlus_SL1_2K", PCSC_RUT_ACS_ACR_1222L);
+    // In security level 1, most readers give the ATR of the Mifare Classic 1K or 4K.
+    // PCSCReaderUnit::adjustChip() tells them apart with the ATS.
     register_hardcoded_atr("3B8F8001804F0CA00000030603FFA00000000034",
                            "MifarePlus_SL1_4K", PCSC_RUT_SPRINGCARD);
-    register_hardcoded_atr("3B878001C1052F2F0035C730", "MifarePlus_SL3_2K");
     register_hardcoded_atr("3BF59100FF918171FE400041080000000D", "Mifare1K");
     register_hardcoded_atr("3BF59100FF918171FE400041090000000C", "MifareMini");
     register_hardcoded_atr("3BF59100FF918171FE400041180000001D", "Mifare4K");

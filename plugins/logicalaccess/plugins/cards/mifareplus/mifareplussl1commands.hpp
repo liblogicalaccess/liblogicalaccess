@@ -141,58 +141,64 @@ class MifarePlusSL1Policy : public MifarePlusSL1Commands
                       MifareKeyType keytype) override
     {
         fixup();
-        classic_impl.authenticate(blockno, keyno, keytype);
+        classic().authenticate(blockno, keyno, keytype);
     }
 
     ByteVector readBinary(unsigned char blockno, size_t len) override
     {
         fixup();
-        return classic_impl.readBinary(blockno, len);
+        return classic().readBinary(blockno, len);
     }
 
     void updateBinary(unsigned char blockno, const ByteVector &buf) override
     {
         fixup();
-        classic_impl.updateBinary(blockno, buf);
+        classic().updateBinary(blockno, buf);
     }
 
     bool loadKey(unsigned char keyno, MifareKeyType keytype,
                  std::shared_ptr<MifareKey> key, bool vol) override
     {
         fixup();
-        return classic_impl.loadKey(keyno, keytype, key, vol);
+        return classic().loadKey(keyno, keytype, key, vol);
     }
 
     void loadKey(std::shared_ptr<Location> location, MifareKeyType keytype,
                  std::shared_ptr<MifareKey> key) override
     {
         fixup();
-        classic_impl.loadKey(location, keytype, key);
+        classic().loadKey(location, keytype, key);
     }
 
     void authenticate(unsigned char blockno, std::shared_ptr<KeyStorage> key_storage,
                       MifareKeyType keytype) override
     {
         fixup();
-        classic_impl.authenticate(blockno, key_storage, keytype);
+        classic().authenticate(blockno, key_storage, keytype);
     }
 
     void increment(uint8_t blockno, uint32_t value) override
     {
         fixup();
-        classic_impl.increment(blockno, value);
+        classic().increment(blockno, value);
     }
 
     void decrement(uint8_t blockno, uint32_t value) override
     {
         fixup();
-        classic_impl.decrement(blockno, value);
+        classic().decrement(blockno, value);
     }
 
     void copyValueBlock(uint8_t source, uint8_t target) override
     {
         fixup();
-        classic_impl.copyValueBlock(source, target);
+        classic().copyValueBlock(source, target);
+    }
+
+    /// The reader specific commands may be protected, the ones of the base class aren't.
+    MifareCommands &classic()
+    {
+        return classic_impl;
     }
 
     MifareSL1Impl sl1_impl_;

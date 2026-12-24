@@ -342,7 +342,7 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
      * If we find something, we'll override the commands objects and reconfigure
      * the chip.
      */
-    void detect_mifareplus_security_level(std::shared_ptr<Chip> c);
+    std::shared_ptr<Chip> detect_mifareplus_security_level(std::shared_ptr<Chip> c);
 
     /**
      * \brief The reader unit name.

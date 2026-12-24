@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -15,6 +16,7 @@
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL3Chip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl1commands.hpp>
+#include <logicalaccess/plugins/cards/mifareplus/mifareplussl1storagecardservice.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl3accessinfo.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl3commands.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl3storagecardservice.hpp>
@@ -587,9 +589,7 @@ class DetectingReaderUnit : public PCSCReaderUnit
 
     std::string detect(const std::string &type)
     {
-        d_insertedChip = createChip(type);
-        detect_mifareplus_security_level(d_insertedChip);
-        return d_insertedChip->getCardType();
+        return detect_mifareplus_security_level(createChip(type))->getCardType();
     }
 };
 }
@@ -686,6 +686,151 @@ TEST(MifarePlusSL1, PolicyUsesTheReaderSpecificAuthentication)
     EXPECT_EQ(0x9002, RecordingSL1Commands::lastKeySlot());
     EXPECT_TRUE(commands.switchLevel3(defaultKey()));
     EXPECT_EQ(0x9003, RecordingSL1Commands::lastKeySlot());
+}
+
+namespace
+{
+/// Connects a card in security level 1 to a reader of this type.
+class Level1Reader : public PCSCReaderUnit
+{
+  public:
+    explicit Level1Reader(PCSCReaderUnitType type = PCSC_RUT_DEFAULT)
+        : PCSCReaderUnit("Test reader")
+        , type_(type)
+    {
+    }
+
+    PCSCReaderUnitType getPCSCType() const override
+    {
+        return type_;
+    }
+
+    /// An empty ATS answer means that the reader refuses to give it.
+    std::shared_ptr<Chip> connect(const std::string &type, ByteVector ats)
+    {
+        transport = std::make_shared<FakeDataTransport>([ats](const ByteVector &command) {
+            if (command == ByteVector{0xFF, 0xCA, 0x01, 0x00, 0x00})
+            {
+                ByteVector answer = ats;
+                const ByteVector status =
+                    ats.empty() ? ByteVector{0x6A, 0x81} : ByteVector{0x90, 0x00};
+                answer.insert(answer.end(), status.begin(), status.end());
+                return answer;
+            }
+            if (command == ByteVector{0xFF, 0xCA, 0x00, 0x00, 0x00})
+                return ByteVector{1, 2, 3, 4, 0x90, 0x00};
+            return ByteVector{0x6A, 0x81};
+        });
+        setDataTransport(transport);
+        return adjustChip(createChip(type));
+    }
+
+    void force(const std::string &type)
+    {
+        d_card_type = type;
+    }
+
+    std::shared_ptr<FakeDataTransport> transport;
+
+  private:
+    PCSCReaderUnitType type_;
+};
+
+const ByteVector plusXAts        = {0x0C, 0x75, 0x77, 0x80, 0x02, 0xC1,
+                                    0x05, 0x2F, 0x2F, 0x01, 0xBC, 0xD6};
+const ByteVector plusSHistorical = {0xC1, 0x05, 0x2F, 0x2F, 0x00, 0x35, 0xC7};
+}
+
+TEST(MifarePlusDetection, FindsLevel1FromTheAts)
+{
+    const auto reader = std::make_shared<Level1Reader>();
+    for (const ByteVector &ats : {plusXAts, plusSHistorical})
+    {
+        const auto chip = reader->connect("Mifare4K", ats);
+        EXPECT_EQ("MifarePlus_SL1_4K", chip->getCardType());
+        EXPECT_EQ("Mifare", chip->getGenericCardType());
+        EXPECT_EQ((ByteVector{1, 2, 3, 4}), chip->getChipIdentifier());
+        EXPECT_EQ("MifarePlus_SL1_2K", reader->connect("Mifare1K", ats)->getCardType());
+    }
+
+    // Only the ATS and the identifier are read.
+    for (const ByteVector &command : reader->transport->sent)
+    {
+        EXPECT_EQ(0xFF, command[0]);
+        EXPECT_EQ(0xCA, command[1]);
+    }
+}
+
+TEST(MifarePlusDetection, KeepsTheOtherCards)
+{
+    const auto reader = std::make_shared<Level1Reader>();
+    // No ATS, the one of a SmartMX, a truncated signature.
+    for (const ByteVector &ats :
+         {ByteVector{}, ByteVector{0x05, 0x78, 0x77, 0x80, 0x02}, ByteVector{0xC1, 0x05, 0x2F}})
+    {
+        EXPECT_EQ("Mifare4K", reader->connect("Mifare4K", ats)->getCardType());
+        EXPECT_EQ("Mifare1K", reader->connect("Mifare1K", ats)->getCardType());
+    }
+    EXPECT_EQ("MifareMini", reader->connect("MifareMini", plusXAts)->getCardType());
+
+    // The type asked by the application isn't changed.
+    reader->force("Mifare4K");
+    EXPECT_EQ("Mifare4K", reader->connect("Mifare4K", plusXAts)->getCardType());
+}
+
+/// A Mifare Plus in security level 1 must be read with the same commands as a Mifare
+/// Classic, on every reader->
+TEST(MifarePlusSL1, SendsTheMifareClassicCommandsOfTheReader)
+{
+    for (const auto type :
+         {PCSC_RUT_DEFAULT, PCSC_RUT_SCM, PCSC_RUT_CHERRY, PCSC_RUT_SPRINGCARD,
+          PCSC_RUT_OMNIKEY_XX27, PCSC_RUT_OMNIKEY_XX21, PCSC_RUT_ACS_ACR,
+          PCSC_RUT_ACS_ACR_1222L, PCSC_RUT_ID3_CL1356})
+    {
+        SCOPED_TRACE(static_cast<int>(type));
+        std::vector<std::vector<ByteVector>> sent;
+        for (const std::string card : {"Mifare4K", "MifarePlus_SL1_4K"})
+        {
+            const auto reader = std::make_shared<Level1Reader>(type);
+            const auto transport = std::make_shared<FakeDataTransport>(
+                [](const ByteVector &) { return ByteVector{0x90, 0x00}; });
+            reader->setDataTransport(transport);
+            const auto commands = std::dynamic_pointer_cast<MifareCommands>(
+                reader->createChip(card)->getCommands());
+            ASSERT_TRUE(commands);
+
+            const auto key = std::make_shared<MifareKey>("ff ff ff ff ff ff");
+            const auto run = [](const std::function<void()> &call) {
+                try
+                {
+                    call();
+                }
+                catch (const std::exception &)
+                {
+                    // The empty answers don't matter, only what is sent does.
+                }
+            };
+            run([&] { commands->loadKey(0, KT_KEY_A, key, true); });
+            run([&] { commands->authenticate(4, 0, KT_KEY_A); });
+            run([&] { commands->readBinary(4, 16); });
+            run([&] { commands->updateBinary(4, ByteVector(16, 1)); });
+            run([&] { commands->increment(4, 1); });
+            run([&] { commands->decrement(4, 1); });
+            run([&] { commands->copyValueBlock(4, 5); });
+            sent.push_back(transport->sent);
+        }
+        EXPECT_FALSE(sent[0].empty());
+        EXPECT_EQ(sent[0], sent[1]);
+    }
+}
+
+TEST(MifarePlusSL1, HasTheServicesOfAMifareClassic)
+{
+    const auto chip = std::make_shared<MifarePlusSL1_4kChip>();
+    EXPECT_TRUE(chip->getService(CST_NFC_TAG));
+    EXPECT_TRUE(chip->getService(CST_ACCESS_CONTROL));
+    EXPECT_TRUE(std::dynamic_pointer_cast<MifarePlusSL1StorageCardService>(
+        chip->getService(CST_STORAGE)));
 }
 
 TEST(MifareSectorAccessBits, FromArrayIsTheInverseOfToArray)

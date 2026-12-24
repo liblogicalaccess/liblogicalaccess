@@ -68,7 +68,7 @@ unsigned int MifareCommands::getSectorFromMAD(long aid,
     sector = findReferencedSector(aid, &madbuf[0], madbuf.size());
 
     if ((sector == static_cast<unsigned int>(-1)) &&
-        getChip()->getCardType() == "Mifare4K")
+        getMifareChip()->getNbSectors() >= 40)
     {
         madbuf = readSector(16, 0, madKeyA, std::shared_ptr<MifareKey>(), sab);
         if (!madbuf.size())

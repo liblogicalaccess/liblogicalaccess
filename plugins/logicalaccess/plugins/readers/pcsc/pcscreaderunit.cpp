@@ -709,7 +709,6 @@ bool PCSCReaderUnit::connect(PCSCShareMode share_mode)
         LOG(LogLevel::INFOS) << "SCardConnect Success !";
         if (d_insertedChip)
         {
-            detect_mifareplus_security_level(d_insertedChip);
             d_insertedChip = adjustChip(d_insertedChip);
         }
         ret = true;
@@ -1284,7 +1283,14 @@ void PCSCReaderUnit::configure_mifareplus_chip(
         case PCSC_RUT_OMNIKEY_XX23: // TODO: check it is really the same APDU for Omnikey 5022-CL and 5023-CL
             commands = std::make_shared<MifarePlusSL1Policy<MifarePlusOmnikeyXX21SL1Commands, MifareOmnikeyXX21Commands>>();
             break;
-        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusACSACR1222L_SL1Commands, MifarePCSCCommands>>(); break;
+        case PCSC_RUT_ACS_ACR_1222L: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusACSACR1222L_SL1Commands, MifareACR1222LCommands>>(); break;
+        case PCSC_RUT_ACS_ACR: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1Commands, MifareACR1222LCommands>>(); break;
+        case PCSC_RUT_SCM: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1Commands, MifareSCMCommands>>(); break;
+        case PCSC_RUT_CHERRY: commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1Commands, MifareCherryCommands>>(); break;
+        case PCSC_RUT_ID3_CL1356:
+            commands      = std::make_shared<MifarePlusSL1Policy<MifarePlusSL1Commands, MifareCL1356Commands>>();
+            resultChecker = std::make_shared<ID3ResultChecker>();
+            break;
         case PCSC_RUT_SPRINGCARD:
             commands = std::make_shared<MifarePlusSL1Policy<MifarePlusSpringcardSL1Commands, MifareSpringCardCommands>>();
             break;
@@ -1314,7 +1320,8 @@ void PCSCReaderUnit::configure_mifareplus_chip(
     resultChecker = std::make_shared<MifarePlusISO7816ResultChecker>();
 }
 
-void PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
+std::shared_ptr<Chip>
+PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
 {
     if (c->getCardType() == "MifarePlusS" || c->getCardType() == "MifarePlusX")
     {
@@ -1322,7 +1329,7 @@ void PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
         assert(mfp);
 
         if (mfp->getSecurityLevel() != -1)
-            return; // we already know the current SL.
+            return c; // we already know the current SL.
 
         std::shared_ptr<MifarePlusSL0Commands> mfp_utils =
             std::dynamic_pointer_cast<MifarePlusSL0Commands>(c->getCommands());
@@ -1330,16 +1337,14 @@ void PCSCReaderUnit::detect_mifareplus_security_level(std::shared_ptr<Chip> c)
 
         if (mfp_utils->probeLevel3())
         {
-            d_insertedChip = createChip(mfp_utils->probeLevel3_4K() ? "MifarePlus_SL3_4K"
-                                                                    : "MifarePlus_SL3_2K");
+            return createChip(mfp_utils->probeLevel3_4K() ? "MifarePlus_SL3_4K"
+                                                          : "MifarePlus_SL3_2K");
         }
-        else
-        {
-            // Level 0 can only be recognized by writing to the card. This is left to the
-            // application, with MifarePlusSL0Commands::isLevel0().
-            LOG(LogLevel::WARNINGS) << "The security level of the mifare plus is unknown.";
-        }
+        // Level 0 can only be recognized by writing to the card. This is left to the
+        // application, with MifarePlusSL0Commands::isLevel0().
+        LOG(LogLevel::WARNINGS) << "The security level of the mifare plus is unknown.";
     }
+    return c;
 }
 
 std::shared_ptr<ResultChecker> PCSCReaderUnit::createDefaultResultChecker() const
@@ -1463,6 +1468,20 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
 
     EXCEPTION_ASSERT_WITH_LOG(probe != nullptr,
         LibLogicalAccessException, "Failed to create the PC/SC card probe while adjusting the chip.");
+
+    c = detect_mifareplus_security_level(c);
+
+    // Most readers give the same ATR for a Mifare Classic and a Mifare Plus in security
+    // level 1.
+    if ((c->getCardType() == CHIP_MIFARE1K || c->getCardType() == CHIP_MIFARE4K) &&
+        d_card_type == CHIP_UNKNOWN && probe->is_mifare_plus())
+    {
+        const auto plus = createChip(c->getCardType() == CHIP_MIFARE4K
+                                         ? "MifarePlus_SL1_4K"
+                                         : "MifarePlus_SL1_2K");
+        if (plus)
+            c = plus;
+    }
 
     // DESFire adjustment.
     // Check whether this is DESFire EV1, EV2, EV3, or DUOX and adjust the cryptographic context

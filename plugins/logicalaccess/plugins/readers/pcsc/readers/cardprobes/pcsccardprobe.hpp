@@ -35,6 +35,13 @@ class LLA_READERS_PCSC_API PCSCCardProbe : public CardProbe
      */
     bool get_mifare_ultralight_version(MifareUltralightVersion &version);
 
+    /**
+     * Look for the signature of the Mifare Plus S and X in the ATS of the card.
+     *
+     * A Mifare Classic has no ATS. Return false if the reader doesn't give it.
+     */
+    bool is_mifare_plus();
+
     bool maybe_mifare_classic() override;
 
     bool has_desfire_random_uid(ByteVector *uid) override;

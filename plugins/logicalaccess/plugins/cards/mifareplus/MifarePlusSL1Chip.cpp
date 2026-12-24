@@ -2,7 +2,6 @@
 // Created by xaqq on 7/1/15.
 //
 
-#include <logicalaccess/services/accesscontrol/accesscontrolcardservice.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl1storagecardservice.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifareplussl1accessinfo.hpp>
@@ -27,19 +26,11 @@ MifarePlusSL1_4kChip::MifarePlusSL1_4kChip()
 
 std::shared_ptr<CardService> MifarePlusSL1Chip::getService(CardServiceType serviceType)
 {
-    std::shared_ptr<CardService> service;
+    if (serviceType == CST_STORAGE)
+        return std::make_shared<MifarePlusSL1StorageCardService>(shared_from_this());
 
-    switch (serviceType)
-    {
-    case CST_ACCESS_CONTROL:
-        service.reset(new AccessControlCardService(shared_from_this()));
-        break;
-    case CST_STORAGE:
-        service.reset(new MifarePlusSL1StorageCardService(shared_from_this()));
-        break;
-    default: break;
-    }
-    return service;
+    // Everything else works as on a Mifare Classic.
+    return MifareChip::getService(serviceType);
 }
 
 int MifarePlusSL1Chip::getSecurityLevel() const

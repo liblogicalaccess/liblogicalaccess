@@ -1,6 +1,8 @@
 #include <logicalaccess/plugins/readers/pcsc/readers/cardprobes/pcsccardprobe.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
 
+#include <algorithm>
+
 #include <logicalaccess/cards/chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarecommands.hpp>
@@ -241,6 +243,35 @@ bool PCSCCardProbe::get_mifare_ultralight_version(MifareUltralightVersion &versi
             reset_after_failure();
         return false;
     }
+}
+
+bool PCSCCardProbe::is_mifare_plus()
+{
+    static const ByteVector signature = {0xC1, 0x05, 0x2F, 0x2F};
+
+    bool found = false;
+    try
+    {
+        LLA_LOG_CTX("Probe::is_mifare_plus");
+        auto pcsc_ru = dynamic_cast<PCSCReaderUnit *>(reader_unit_);
+        if (!pcsc_ru)
+            return false;
+
+        // Some readers answer with the whole ATS, others with its historical bytes only.
+        const ByteVector ats = pcsc_ru->getDefaultPCSCReaderCardAdapter()
+                                   ->sendAPDUCommand(0xFF, 0xCA, 0x01, 0x00, 0x00)
+                                   .getData();
+        found = std::search(ats.begin(), ats.end(), signature.begin(), signature.end()) !=
+                ats.end();
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::INFOS) << "No ATS : " << e.what();
+    }
+
+    // The reader may have asked the card for its ATS, which ends the Mifare Classic mode.
+    reset_after_failure();
+    return found;
 }
 
 void PCSCCardProbe::reset_after_failure() const
