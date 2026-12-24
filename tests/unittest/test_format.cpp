@@ -26,6 +26,7 @@
 #include "logicalaccess/services/accesscontrol/encodings/littleendiandatarepresentation.hpp"
 #include "logicalaccess/services/accesscontrol/encodings/nodatarepresentation.hpp"
 #include <gtest/gtest.h>
+#include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/services/accesscontrol/encodings/bcdnibbledatatype.hpp>
 
 using namespace logicalaccess;
@@ -392,6 +393,32 @@ TEST(test_format_utils, test_binary_field)
     BinaryDataField bdf;
     BitsetStream unused;
     bdf.getLinearData(unused);
+}
+
+TEST(test_format_utils, test_binary_field_save_and_reload)
+{
+    for (const ByteVector &value :
+         {ByteVector(), ByteVector{0x01}, ByteVector{0x01, 0x02, 0x00, 0xAB}})
+    {
+        BinaryDataField field;
+        field.setValue(value);
+        for (int i = 0; i < 2; ++i)
+        {
+            BinaryDataField reloaded;
+            reloaded.XmlSerializable::unSerialize(field.XmlSerializable::serialize(), "");
+            EXPECT_EQ(value, reloaded.getValue());
+            field.setValue(reloaded.getValue());
+        }
+    }
+
+    // Older versions wrote a space after the last byte.
+    BinaryDataField field;
+    boost::property_tree::ptree node;
+    field.serialize(node);
+    auto &fieldNode = node.get_child("BinaryDataField");
+    fieldNode.put("Value", "01 02 ab ");
+    field.unSerialize(fieldNode);
+    EXPECT_EQ((ByteVector{0x01, 0x02, 0xAB}), field.getValue());
 }
 
 TEST(test_format_utils, test_format_CustomFormat_bcdnibble)

@@ -8,44 +8,34 @@
 #include <logicalaccess/services/accesscontrol/encodings/bigendiandatarepresentation.hpp>
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/binarydatafield.hpp>
-#include <cstring>
+#include <iomanip>
+#include <sstream>
 #include <boost/property_tree/ptree.hpp>
 
 namespace logicalaccess
 {
-BinaryFieldValue::BinaryFieldValue()
-    : Key()
+namespace
 {
-    Key::clear();
+/// Bytes separated by spaces: "01 02 ab"
+std::string toString(const ByteVector &data)
+{
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (size_t i = 0; i < data.size(); ++i)
+        oss << (i ? " " : "") << std::setw(2) << static_cast<unsigned int>(data[i]);
+    return oss.str();
 }
 
-BinaryFieldValue::BinaryFieldValue(const std::string &str)
-    : Key()
+/// A space after the last byte is accepted: older versions wrote one.
+ByteVector fromString(const std::string &str)
 {
-    Key::fromString(str);
+    ByteVector data;
+    std::istringstream iss(str);
+    unsigned int byte;
+    while (iss >> std::hex >> byte)
+        data.push_back(static_cast<unsigned char>(byte));
+    return data;
 }
-
-BinaryFieldValue::BinaryFieldValue(const ByteVector &buf)
-    : Key()
-{
-    Key::setData(buf);
-}
-
-void BinaryFieldValue::serialize(boost::property_tree::ptree &parentNode)
-{
-    boost::property_tree::ptree node;
-    Key::serialize(node);
-    parentNode.add_child(getDefaultXmlNodeName(), node);
-}
-
-void BinaryFieldValue::unSerialize(boost::property_tree::ptree &node)
-{
-    Key::unSerialize(node);
-}
-
-std::string BinaryFieldValue::getDefaultXmlNodeName() const
-{
-    return "BinaryFieldValue";
 }
 
 BinaryDataField::BinaryDataField()
@@ -61,12 +51,12 @@ BinaryDataField::~BinaryDataField()
 
 void BinaryDataField::setValue(ByteVector value)
 {
-    d_value = BinaryFieldValue(value);
+    d_value = value;
 }
 
 ByteVector BinaryDataField::getValue() const
 {
-    return d_value.getData();
+    return d_value;
 }
 
 void BinaryDataField::setPaddingChar(unsigned char padding)
@@ -82,7 +72,7 @@ unsigned char BinaryDataField::getPaddingChar() const
 BitsetStream BinaryDataField::getLinearData(const BitsetStream &) const
 {
     unsigned int fieldDataLengthBytes = (d_length + 7) / 8;
-    ByteVector tmp = d_value.getData();
+    const ByteVector &tmp = d_value;
 
     BitsetStream paddedBuffer(d_padding, fieldDataLengthBytes);
     unsigned int copyValueLength = static_cast<unsigned int>(tmp.size()) * 8 > d_length
@@ -111,7 +101,7 @@ void BinaryDataField::setLinearData(const ByteVector &data)
 
     paddedBuffer.concat(revertBinaryData(_data, getPosition(), d_length));
 
-    d_value = BinaryFieldValue(paddedBuffer.getData());
+    d_value = paddedBuffer.getData();
 }
 
 bool BinaryDataField::checkSkeleton(std::shared_ptr<DataField> field) const
@@ -139,7 +129,7 @@ void BinaryDataField::serialize(boost::property_tree::ptree &parentNode)
     boost::property_tree::ptree node;
 
     ValueDataField::serialize(node);
-    node.put("Value", d_value.getString());
+    node.put("Value", toString(d_value));
     node.put("Padding", d_padding);
 
     parentNode.add_child(getDefaultXmlNodeName(), node);
@@ -148,7 +138,7 @@ void BinaryDataField::serialize(boost::property_tree::ptree &parentNode)
 void BinaryDataField::unSerialize(boost::property_tree::ptree &node)
 {
     ValueDataField::unSerialize(node);
-    d_value   = BinaryFieldValue(node.get_child("Value").get_value<std::string>());
+    d_value   = fromString(node.get_child("Value").get_value<std::string>());
     d_padding = node.get_child("Padding").get_value<unsigned char>();
 }
 
