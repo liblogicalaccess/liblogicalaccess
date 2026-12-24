@@ -1,7 +1,7 @@
 /**
  * \file sha.hpp
  * \author Julien KAUFFMANN <julien.kauffmann@freelan.org>
- * \brief SHA hash functions.
+ * \brief Hash functions.
  */
 
 #ifndef SHA_HPP
@@ -35,6 +35,16 @@ LLA_CRYPTO_API ByteVector SHA256Hash(const std::string &str);
  * Compute the sha1 hash of `in`.
  */
 LLA_CRYPTO_API ByteVector SHA1Hash(const ByteVector &in);
+
+/**
+ * Compute the sha512 hash of `in`.
+ */
+LLA_CRYPTO_API ByteVector SHA512Hash(const ByteVector &in);
+
+/**
+ * Compute the md5 hash of `in`. Only to detect errors: md5 is broken as a security measure.
+ */
+LLA_CRYPTO_API ByteVector MD5Hash(const ByteVector &in);
 }
 }
 

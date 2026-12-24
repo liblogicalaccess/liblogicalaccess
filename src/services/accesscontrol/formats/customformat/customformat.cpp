@@ -11,6 +11,7 @@
 #include <logicalaccess/services/accesscontrol/encodings/bigendiandatarepresentation.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/numberdatafield.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/paritydatafield.hpp>
+#include <logicalaccess/services/accesscontrol/formats/customformat/checksumdatafield.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/binarydatafield.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/tlvdatafield.hpp>
 #include <logicalaccess/bufferhelper.hpp>
@@ -66,7 +67,7 @@ ByteVector CustomFormat::getLinearData() const
 {
     BitsetStream data(getDataLength());
     std::list<std::shared_ptr<DataField>> sortedFieldList = d_fieldList;
-    sortedFieldList.sort(FieldSortPredicate);
+    sortFields(sortedFieldList);
     unsigned int lastpos = 0;
     for (std::list<std::shared_ptr<DataField>>::const_iterator i =
              sortedFieldList.begin();
@@ -88,7 +89,7 @@ ByteVector CustomFormat::getLinearData() const
 void CustomFormat::setLinearData(const ByteVector &data)
 {
     std::list<std::shared_ptr<DataField>> sortedFieldList = d_fieldList;
-    sortedFieldList.sort(FieldSortPredicate);
+    sortFields(sortedFieldList);
     unsigned int lastpos = 0;
     for (std::list<std::shared_ptr<DataField>>::iterator i = sortedFieldList.begin();
          i != sortedFieldList.end(); ++i)
@@ -149,6 +150,10 @@ void CustomFormat::unSerialize(boost::property_tree::ptree &node)
         else if (v.first == "ParityDataField")
         {
             dataField.reset(new ParityDataField());
+        }
+        else if (v.first == "ChecksumDataField")
+        {
+            dataField.reset(new ChecksumDataField());
         }
         else if (v.first == "TLVDataField")
         {

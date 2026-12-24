@@ -22,10 +22,14 @@
 #include "logicalaccess/services/accesscontrol/formats/customformat/customformat.hpp"
 #include "logicalaccess/services/accesscontrol/formats/customformat/binarydatafield.hpp"
 #include "logicalaccess/services/accesscontrol/formats/customformat/paritydatafield.hpp"
+#include "logicalaccess/services/accesscontrol/formats/customformat/checksumdatafield.hpp"
+#include "logicalaccess/bufferhelper.hpp"
+#include "logicalaccess/myexception.hpp"
 #include "logicalaccess/services/accesscontrol/formats/customformat/stringdatafield.hpp"
 #include "logicalaccess/services/accesscontrol/encodings/littleendiandatarepresentation.hpp"
 #include "logicalaccess/services/accesscontrol/encodings/nodatarepresentation.hpp"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/services/accesscontrol/encodings/bcdnibbledatatype.hpp>
 
@@ -501,4 +505,191 @@ TEST(test_format_utils, test_format_CustomFormat_bcdnibble_little_endian_bits)
     auto formatBuf = formatCustom->getLinearData();
     auto expected  = ByteVector{0b11000100};
     ASSERT_EQ(expected, formatBuf);
+}
+
+namespace
+{
+std::shared_ptr<BinaryDataField> binaryField(unsigned int position, const ByteVector &value)
+{
+    auto field = std::make_shared<BinaryDataField>();
+    field->setPosition(position);
+    field->setDataLength(static_cast<unsigned int>(value.size()) * 8);
+    field->setValue(value);
+    return field;
+}
+
+std::shared_ptr<ChecksumDataField> checksumField(unsigned int position, ChecksumType type,
+                                                 std::vector<unsigned int> bits = {})
+{
+    auto field = std::make_shared<ChecksumDataField>(type);
+    field->setName("Check");
+    field->setPosition(position);
+    field->setBitsUsePositions(bits);
+    return field;
+}
+
+std::shared_ptr<ParityDataField> parityField(unsigned int position,
+                                             std::vector<unsigned int> bits)
+{
+    auto field = std::make_shared<ParityDataField>();
+    field->setPosition(position);
+    field->setBitsUsePositions(bits);
+    return field;
+}
+
+std::shared_ptr<CustomFormat> customFormat(std::vector<std::shared_ptr<DataField>> fields)
+{
+    auto format = std::make_shared<CustomFormat>();
+    format->setFieldList(fields);
+    return format;
+}
+
+std::vector<unsigned int> bitRange(unsigned int first, unsigned int end)
+{
+    std::vector<unsigned int> bits;
+    for (; first < end; ++first)
+        bits.push_back(first);
+    return bits;
+}
+
+const ByteVector digits = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+}
+
+TEST(test_format_utils, checksum_algorithms)
+{
+    // Usual check values of the algorithms: checksums of "123456789".
+    const std::vector<std::pair<ChecksumType, std::string>> expected = {
+        {CHECKSUM_XOR, "31"},
+        {CHECKSUM_SUM, "dd"},
+        {CHECKSUM_CRC8, "f4"},
+        {CHECKSUM_CRC16, "bb3d"},
+        {CHECKSUM_CRC_CCITT, "29b1"},
+        {CHECKSUM_CRC_A, "bf05"},
+        {CHECKSUM_CRC_B, "906e"},
+        {CHECKSUM_CRC32, "cbf43926"},
+        {CHECKSUM_MD5, "25f9e794323b453885f5181f1b624d0b"},
+        {CHECKSUM_SHA1, "f7c3bc1d808e04732adf679965ccc34ca7ae3441"},
+        {CHECKSUM_SHA256, "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225"},
+        {CHECKSUM_SHA512, "d9e6762dd1c8eaf6d61b3c6192fc408d4d6d5f1176d0c29169bc24e71c3f274ad27fcd5811b313d681f7e55ec02d73d499c95455b6b5bb503acf574fba8ffe85"}};
+
+    for (const auto &e : expected)
+    {
+        SCOPED_TRACE(e.first);
+        auto format = customFormat({binaryField(0, digits), checksumField(72, e.first)});
+        EXPECT_EQ(72 + e.second.size() * 4, format->getDataLength());
+        const ByteVector data = format->getLinearData();
+        EXPECT_EQ(BufferHelper::fromHexString(e.second),
+                  ByteVector(data.begin() + 9, data.end()));
+        EXPECT_NO_THROW(format->setLinearData(data));
+    }
+    EXPECT_THROW(ChecksumDataField(static_cast<ChecksumType>(0x7F)), LibLogicalAccessException);
+}
+
+TEST(test_format_utils, checksum_little_endian)
+{
+    auto checksum = checksumField(72, CHECKSUM_CRC_A);
+    checksum->setDataRepresentation(std::make_shared<LittleEndianDataRepresentation>());
+    auto format           = customFormat({binaryField(0, digits), checksum});
+    const ByteVector data = format->getLinearData();
+    EXPECT_EQ((ByteVector{0x05, 0xBF}), ByteVector(data.begin() + 9, data.end()));
+    EXPECT_NO_THROW(format->setLinearData(data));
+}
+
+TEST(test_format_utils, checksum_detects_every_changed_bit)
+{
+    auto format = customFormat({binaryField(0, digits), checksumField(72, CHECKSUM_CRC16)});
+    const ByteVector data = format->getLinearData();
+    for (unsigned int bit = 0; bit < data.size() * 8; ++bit)
+    {
+        ByteVector changed = data;
+        changed[bit / 8] ^= 0x80 >> (bit % 8);
+        EXPECT_THROW(format->setLinearData(changed), LibLogicalAccessException) << bit;
+    }
+    EXPECT_THROW(format->setLinearData(ByteVector(data.begin(), data.end() - 1)),
+                 LibLogicalAccessException);
+}
+
+TEST(test_format_utils, checksum_of_chosen_bits)
+{
+    // Only the second byte, and not aligned on a byte in the format.
+    auto format = customFormat({binaryField(0, {0x12, 0x34}), parityField(16, {0}),
+                                checksumField(17, CHECKSUM_XOR, bitRange(8, 16))});
+    // 0x12 0x34, parity 0, then 0x34
+    EXPECT_EQ((ByteVector{0x12, 0x34, 0x1A, 0x00}), format->getLinearData());
+    EXPECT_NO_THROW(format->setLinearData({0x12, 0x34, 0x1A, 0x00}));
+    EXPECT_NO_THROW(format->setLinearData({0x14, 0x34, 0x1A, 0x00})); // not covered
+
+    // 0 bits complete the last byte.
+    format = customFormat(
+        {binaryField(0, {0xFF, 0xFF}), checksumField(16, CHECKSUM_XOR, bitRange(0, 12))});
+    EXPECT_EQ((ByteVector{0xFF, 0xFF, 0x0F}), format->getLinearData());
+
+    // Bits outside of the format.
+    format = customFormat(
+        {binaryField(0, {0x12}), checksumField(8, CHECKSUM_XOR, bitRange(100, 108))});
+    EXPECT_THROW(format->getLinearData(), LibLogicalAccessException);
+}
+
+TEST(test_format_utils, checksum_counts_its_own_bits_as_zero)
+{
+    auto format = customFormat({checksumField(0, CHECKSUM_SUM, bitRange(0, 24)),
+                                binaryField(8, {0x12, 0x34})});
+    EXPECT_EQ((ByteVector{0x46, 0x12, 0x34}), format->getLinearData());
+    EXPECT_NO_THROW(format->setLinearData({0x46, 0x12, 0x34}));
+}
+
+TEST(test_format_utils, computed_fields_are_written_after_the_ones_they_cover)
+{
+    // The checksum, first, covers the last parity. The other parity depends on nothing else.
+    std::vector<std::shared_ptr<DataField>> fields = {
+        checksumField(0, CHECKSUM_XOR, bitRange(16, 24)), binaryField(8, {0x80}),
+        parityField(16, {9}), parityField(23, {8})};
+    for (int i = 0; i < 4; ++i)
+    {
+        auto format = customFormat(fields);
+        EXPECT_EQ((ByteVector{0x01, 0x80, 0x01}), format->getLinearData());
+        EXPECT_NO_THROW(format->setLinearData({0x01, 0x80, 0x01}));
+        std::rotate(fields.begin(), fields.begin() + 1, fields.end());
+    }
+
+    // A checksum over a checksum.
+    auto format = customFormat({checksumField(24, CHECKSUM_SUM), checksumField(16, CHECKSUM_XOR),
+                                binaryField(0, {0x01, 0x03})});
+    EXPECT_EQ((ByteVector{0x01, 0x03, 0x02, 0x06}), format->getLinearData());
+}
+
+TEST(test_format_utils, checksum_without_position)
+{
+    auto checksum = checksumField(UNKNOWN_FIELD_POSITION, CHECKSUM_XOR, bitRange(0, 16));
+    auto format   = customFormat({binaryField(0, {0x01, 0x03}), checksum});
+    EXPECT_EQ((ByteVector{0x01, 0x03, 0x02}), format->getLinearData());
+    EXPECT_NO_THROW(format->setLinearData({0x01, 0x03, 0x02}));
+
+    checksum->setBitsUsePositions({});
+    EXPECT_THROW(format->getLinearData(), LibLogicalAccessException);
+}
+
+TEST(test_format_utils, computed_fields_save_and_reload)
+{
+    auto checksum = checksumField(17, CHECKSUM_CRC_B, {0, 5, 300});
+    checksum->setDataRepresentation(std::make_shared<LittleEndianDataRepresentation>());
+    auto format = customFormat({binaryField(0, {0x12, 0x34}), parityField(16, {1, 2, 300}),
+                                checksum, checksumField(33, CHECKSUM_SHA256)});
+    auto reloaded = std::make_shared<CustomFormat>();
+    reloaded->XmlSerializable::unSerialize(format->XmlSerializable::serialize(), "");
+
+    EXPECT_EQ(4u, reloaded->getFieldList().size());
+    EXPECT_TRUE(format->checkSkeleton(reloaded));
+    EXPECT_EQ(format->XmlSerializable::serialize(), reloaded->XmlSerializable::serialize());
+
+    auto field = std::dynamic_pointer_cast<ChecksumDataField>(reloaded->getFieldForPosition(17));
+    ASSERT_TRUE(field != nullptr);
+    EXPECT_EQ("Check", field->getName());
+    EXPECT_TRUE(checksum->checkSkeleton(field));
+    field->setBitsUsePositions({0, 5});
+    EXPECT_FALSE(checksum->checkSkeleton(field));
+    field->setBitsUsePositions({0, 5, 300});
+    field->setChecksumType(CHECKSUM_CRC_A);
+    EXPECT_FALSE(checksum->checkSkeleton(field));
+    EXPECT_FALSE(checksum->checkSkeleton(parityField(17, {0, 5, 300})));
 }

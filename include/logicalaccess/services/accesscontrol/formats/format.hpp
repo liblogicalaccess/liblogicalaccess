@@ -43,9 +43,6 @@ typedef enum {
     FT_RAW                 = 0xFF
 } FormatType;
 
-bool LLA_CORE_API FieldSortPredicate(const std::shared_ptr<DataField> &lhs,
-                                             const std::shared_ptr<DataField> &rhs);
-
 /**
  * \brief A format.
  */
@@ -180,6 +177,12 @@ class LLA_CORE_API Format : public XmlSerializable
     void setRepeatable(bool v);
 
   protected:
+    /**
+     * \brief Sort the fields in the order to write them: by position, then the computed fields
+     * (parity, checksum), each one after the computed fields it covers.
+     */
+    static void sortFields(std::list<std::shared_ptr<DataField>> &fields);
+
     /**
      * \brief The field list.
      */

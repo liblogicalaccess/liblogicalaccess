@@ -9,13 +9,12 @@
 #include <logicalaccess/services/accesscontrol/formats/format.hpp>
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 
-#include <boost/foreach.hpp>
 #include <boost/property_tree/ptree.hpp>
 
 namespace logicalaccess
 {
 ParityDataField::ParityDataField()
-    : DataField()
+    : ComputedDataField()
 {
     d_length     = 1;
     d_parityType = PT_EVEN;
@@ -56,16 +55,6 @@ void ParityDataField::setParityType(ParityType type)
 ParityType ParityDataField::getParityType() const
 {
     return d_parityType;
-}
-
-void ParityDataField::setBitsUsePositions(std::vector<unsigned int> positions)
-{
-    d_bitsUsePositions = positions;
-}
-
-std::vector<unsigned int> ParityDataField::getBitsUsePositions() const
-{
-    return d_bitsUsePositions;
 }
 
 BitsetStream ParityDataField::getLinearData(const BitsetStream &data) const
@@ -145,48 +134,22 @@ bool ParityDataField::checkSkeleton(std::shared_ptr<DataField> field) const
     return ret;
 }
 
-bool ParityDataField::checkFieldDependecy(std::shared_ptr<DataField> field)
-{
-    bool depend = false;
-
-    for (std::vector<unsigned int>::const_iterator i = d_bitsUsePositions.begin();
-         !depend && i != d_bitsUsePositions.end(); ++i)
-    {
-        depend = (((*i) >= field->getPosition()) &&
-                  ((*i) < (field->getPosition() + field->getDataLength())));
-    }
-
-    return depend;
-}
-
 void ParityDataField::serialize(boost::property_tree::ptree &parentNode)
 {
     boost::property_tree::ptree node;
 
     DataField::serialize(node);
     node.put("ParityType", d_parityType);
-    boost::property_tree::ptree bnode;
-    for (std::vector<unsigned int>::iterator i = d_bitsUsePositions.begin();
-         i != d_bitsUsePositions.end(); ++i)
-    {
-        bnode.add("Bit", *i);
-    }
-    node.add_child("BitsPositions", bnode);
+    serializeBitsUsePositions(node);
     parentNode.add_child(getDefaultXmlNodeName(), node);
 }
 
 void ParityDataField::unSerialize(boost::property_tree::ptree &node)
 {
-    d_bitsUsePositions.clear();
     DataField::unSerialize(node);
     d_parityType =
         static_cast<ParityType>(node.get_child("ParityType").get_value<unsigned int>());
-    BOOST_FOREACH (boost::property_tree::ptree::value_type const &v,
-                   node.get_child("BitsPositions"))
-    {
-        unsigned int bit = v.second.get_value<unsigned int>();
-        d_bitsUsePositions.push_back(bit);
-    }
+    unSerializeBitsUsePositions(node);
 }
 
 std::string ParityDataField::getDefaultXmlNodeName() const

@@ -7,7 +7,7 @@
 #ifndef LOGICALACCESS_PARITYDATAFIELD_HPP
 #define LOGICALACCESS_PARITYDATAFIELD_HPP
 
-#include <logicalaccess/services/accesscontrol/formats/customformat/datafield.hpp>
+#include <logicalaccess/services/accesscontrol/formats/customformat/computeddatafield.hpp>
 #include <logicalaccess/services/accesscontrol/encodings/datatype.hpp>
 
 namespace logicalaccess
@@ -15,7 +15,7 @@ namespace logicalaccess
 /**
  * \brief A parity data field.
  */
-class LLA_CORE_API ParityDataField : public DataField
+class LLA_CORE_API ParityDataField : public ComputedDataField
 {
   public:
     /**
@@ -54,25 +54,6 @@ class LLA_CORE_API ParityDataField : public DataField
      * \return The parity type.
      */
     ParityType getParityType() const;
-
-    /**
-     * \brief Set the bits to use positions to calculate parity.
-     * \param positions The bits positions.
-     */
-    void setBitsUsePositions(std::vector<unsigned int> positions);
-
-    /**
-     * \brief Get the bits to use positions to calculate parity.
-     * \return The bits positions.
-     */
-    std::vector<unsigned int> getBitsUsePositions() const;
-
-    /**
-     * \brief Check the field dependecy with another one.
-     * \param field The field to check with.
-     * \return True if the field is dependent, false otherwise.
-     */
-    bool checkFieldDependecy(std::shared_ptr<DataField> field);
 
     /**
      * \brief Get linear data.
@@ -117,8 +98,6 @@ class LLA_CORE_API ParityDataField : public DataField
 
   protected:
     ParityType d_parityType;
-
-    std::vector<unsigned int> d_bitsUsePositions;
 };
 }
 

@@ -24,9 +24,11 @@
 #include <logicalaccess/services/accesscontrol/formats/customformat/stringdatafield.hpp>
 #include <logicalaccess/services/accesscontrol/encodings/bigendiandatarepresentation.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/numberdatafield.hpp>
-#include <logicalaccess/services/accesscontrol/formats/customformat/paritydatafield.hpp>
+#include <logicalaccess/services/accesscontrol/formats/customformat/computeddatafield.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/binarydatafield.hpp>
 #include <logicalaccess/bufferhelper.hpp>
+
+#include <algorithm>
 
 namespace logicalaccess
 {
@@ -35,48 +37,41 @@ Format::Format()
 {
 }
 
-bool FieldSortPredicate(const std::shared_ptr<DataField> &lhs,
-                        const std::shared_ptr<DataField> &rhs)
+void Format::sortFields(std::list<std::shared_ptr<DataField>> &fields)
 {
-    bool before;
-    if (std::dynamic_pointer_cast<ParityDataField>(lhs))
+    fields.sort([](const std::shared_ptr<DataField> &lhs,
+                   const std::shared_ptr<DataField> &rhs) {
+        return lhs->getPosition() < rhs->getPosition();
+    });
+
+    std::list<std::shared_ptr<DataField>> sorted;
+    std::list<std::shared_ptr<ComputedDataField>> computed;
+    for (const auto &field : fields)
     {
-        if (std::dynamic_pointer_cast<ParityDataField>(rhs))
-        {
-            if (std::dynamic_pointer_cast<ParityDataField>(rhs)->checkFieldDependecy(lhs))
-            {
-                before = true;
-            }
-            else
-            {
-                if (std::dynamic_pointer_cast<ParityDataField>(lhs)->checkFieldDependecy(
-                        rhs))
-                {
-                    before = false;
-                }
-                else
-                {
-                    before = lhs->getPosition() < rhs->getPosition();
-                }
-            }
-        }
+        if (auto computedField = std::dynamic_pointer_cast<ComputedDataField>(field))
+            computed.push_back(computedField);
         else
-        {
-            before = false;
-        }
+            sorted.push_back(field);
     }
-    else
+
+    // The computed fields come last, each one after the computed fields it covers.
+    while (!computed.empty())
     {
-        if (std::dynamic_pointer_cast<ParityDataField>(rhs))
-        {
-            before = true;
-        }
-        else
-        {
-            before = lhs->getPosition() < rhs->getPosition();
-        }
+        auto next = std::find_if(
+            computed.begin(), computed.end(),
+            [&computed](const std::shared_ptr<ComputedDataField> &field) {
+                return std::none_of(computed.begin(), computed.end(),
+                                    [&field](const std::shared_ptr<ComputedDataField> &other) {
+                                        return other != field &&
+                                               field->checkFieldDependecy(other);
+                                    });
+            });
+        if (next == computed.end()) // They cover each other: no order is right.
+            next = computed.begin();
+        sorted.push_back(*next);
+        computed.erase(next);
     }
-    return before;
+    fields.swap(sorted);
 }
 
 unsigned char Format::calculateParity(const BitsetStream &data, ParityType parityType,
@@ -241,7 +236,7 @@ std::shared_ptr<DataField> Format::getFieldFromName(std::string field) const
 
 std::vector<std::shared_ptr<DataField>> Format::getFieldList()
 {
-    d_fieldList.sort(FieldSortPredicate);
+    sortFields(d_fieldList);
     return std::vector<std::shared_ptr<DataField>>(d_fieldList.begin(),
                                                    d_fieldList.end());
 }
