@@ -24,6 +24,7 @@
 #include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
 #include <logicalaccess/plugins/cards/epass/epasschip.hpp>
 #include <logicalaccess/plugins/cards/felica/felicachip.hpp>
+#include <logicalaccess/plugins/cards/felica/felicalitechip.hpp>
 #include <logicalaccess/plugins/cards/generictag/generictagchip.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
 #include <logicalaccess/plugins/cards/iso7816/iso7816chip.hpp>
@@ -962,7 +963,7 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
         // Dummy command that simply holds reader card adapter and data transport.
         commands = std::make_shared<DummyCommands>();
     }
-    else if (type == CHIP_FELICA)
+    else if (chip->getGenericCardType() == CHIP_FELICA)
     {
         commands = createFeliCaCommands(readerType);
     }
@@ -1570,6 +1571,21 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         {
             st25->setChipIdentifier(c->getChipIdentifier());
             c = st25;
+        }
+    }
+
+    // The ATR doesn't tell the FeliCa Lite and Lite-S from the other FeliCa cards.
+    if (c->getCardType() == CHIP_FELICA && d_card_type == CHIP_UNKNOWN)
+    {
+        const auto commands = std::dynamic_pointer_cast<FeliCaCommands>(c->getCommands());
+        const auto type =
+            commands ? FeliCaLiteCommands::readCardType(*commands, c->getChipIdentifier())
+                     : std::string();
+        const auto lite = type.empty() ? nullptr : createChip(type);
+        if (lite)
+        {
+            lite->setChipIdentifier(c->getChipIdentifier());
+            c = lite;
         }
     }
     return c;

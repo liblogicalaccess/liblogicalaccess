@@ -58,6 +58,19 @@ void FeliCaCommands::write(unsigned short code, const std::vector<unsigned short
     write(codes, blocks, data);
 }
 
+ByteVector FeliCaCommands::readAtOnce(unsigned short code,
+                                      const std::vector<unsigned short> &blocks)
+{
+    return read(code, blocks);
+}
+
+void FeliCaCommands::writeAtOnce(unsigned short code,
+                                 const std::vector<unsigned short> &blocks,
+                                 const ByteVector &data)
+{
+    write(code, blocks, data);
+}
+
 ByteVector FeliCaCommands::completeBlocks(const std::vector<unsigned short> &blocks,
                                           ByteVector data)
 {
@@ -71,6 +84,13 @@ ByteVector FeliCaCommands::completeBlocks(const std::vector<unsigned short> &blo
 
 void FeliCaCommands::checkStatusFlags(unsigned char flag1, unsigned char flag2)
 {
+    if (flag1 == 0xFF && flag2 == 0x71)
+    {
+        // Only a warning: the data is written.
+        LOG(LogLevel::WARNINGS) << "The FeliCa card was written more than its memory is "
+                                   "guaranteed for.";
+        return;
+    }
     EXCEPTION_ASSERT_WITH_LOG(flag1 == 0x00, CardException,
                               "The card refused the command. Status flags: " +
                                   BufferHelper::getHex(ByteVector{flag1, flag2}));

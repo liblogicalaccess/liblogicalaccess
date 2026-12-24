@@ -20,7 +20,8 @@ add_library(felicacards
 SET_TARGET_PROPERTIES(felicacards PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_STRING})
 
 target_link_libraries(felicacards
-        logicalaccess)
+        logicalaccess
+        logicalaccess-cryptolib)
 LLA_GENERATE_EXPORTS(LLA_CARDS_FELICA)
 
 install(FILES ${INCLUDE} DESTINATION ${HEADER_RELATIVE_INSTALL_DIR})

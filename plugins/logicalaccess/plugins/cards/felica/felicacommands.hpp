@@ -82,6 +82,19 @@ class LLA_CARDS_FELICA_API FeliCaCommands : public Commands
                        const std::vector<unsigned short> &blocks,
                        const ByteVector &data) = 0;
 
+    /**
+     * \brief Read blocks with a single command of the card, never one by one: the MAC of a
+     * FeliCa Lite is computed on the blocks of the same command.
+     */
+    virtual ByteVector readAtOnce(unsigned short code,
+                                  const std::vector<unsigned short> &blocks);
+
+    /**
+     * \brief Write blocks with a single command of the card, never one by one.
+     */
+    virtual void writeAtOnce(unsigned short code, const std::vector<unsigned short> &blocks,
+                             const ByteVector &data);
+
   protected:
     /**
      * \brief Check that the data matches the blocks to write, and complete the last one.

@@ -21,7 +21,7 @@ FeliCaStorageCardService::~FeliCaStorageCardService()
 }
 
 void FeliCaStorageCardService::erase(std::shared_ptr<Location> location,
-                                     std::shared_ptr<AccessInfo> /*aiToUse*/)
+                                     std::shared_ptr<AccessInfo> aiToUse)
 {
     EXCEPTION_ASSERT_WITH_LOG(location, std::invalid_argument,
                               "location cannot be null.");
@@ -32,15 +32,12 @@ void FeliCaStorageCardService::erase(std::shared_ptr<Location> location,
     EXCEPTION_ASSERT_WITH_LOG(flocation, std::invalid_argument,
                               "location must be a FeliCaLocation.");
 
-    std::shared_ptr<FeliCaCommands> cmd = getFeliCaChip()->getFeliCaCommands();
-    EXCEPTION_ASSERT_WITH_LOG(cmd, CardException,
-                              "FeliCa commands not implemented on this reader.");
-
     // One by one: many cards can't write several blocks at once.
     for (int i = flocation->block; i < 14; ++i)
     {
-        cmd->write(flocation->code, static_cast<unsigned short>(i),
-                   ByteVector(16, 0x00));
+        auto block   = std::make_shared<FeliCaLocation>(*flocation);
+        block->block = static_cast<unsigned short>(i);
+        writeData(block, aiToUse, nullptr, ByteVector(16, 0x00), CB_DEFAULT);
     }
 }
 

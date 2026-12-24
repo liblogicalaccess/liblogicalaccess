@@ -72,6 +72,20 @@ ByteVector FeliCaSpringCardCommands::read(const std::vector<unsigned short> &cod
     return data;
 }
 
+ByteVector FeliCaSpringCardCommands::readAtOnce(unsigned short code,
+                                                const std::vector<unsigned short> &blocks)
+{
+    // READ BINARY only reads one block per command.
+    return FeliCaNativePCSCCommands::read(std::vector<unsigned short>{code}, blocks);
+}
+
+void FeliCaSpringCardCommands::writeAtOnce(unsigned short code,
+                                           const std::vector<unsigned short> &blocks,
+                                           const ByteVector &data)
+{
+    FeliCaNativePCSCCommands::write(std::vector<unsigned short>{code}, blocks, data);
+}
+
 void FeliCaSpringCardCommands::write(const std::vector<unsigned short> &codes,
                                      const std::vector<unsigned short> &blocks,
                                      const ByteVector &data)

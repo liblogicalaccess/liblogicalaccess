@@ -55,6 +55,12 @@ class LLA_READERS_PCSC_API FeliCaSpringCardCommands : public FeliCaNativePCSCCom
                const std::vector<unsigned short> &blocks,
                const ByteVector &data) override;
 
+    ByteVector readAtOnce(unsigned short code,
+                          const std::vector<unsigned short> &blocks) override;
+
+    void writeAtOnce(unsigned short code, const std::vector<unsigned short> &blocks,
+                     const ByteVector &data) override;
+
   protected:
     ByteVector sendFrame(const ByteVector &frame) override;
 };
