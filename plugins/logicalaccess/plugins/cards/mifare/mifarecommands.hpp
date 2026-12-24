@@ -220,6 +220,15 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
     bool readValueBlock(uint8_t blockno, int32_t &value, uint8_t &backup_block);
 
     /**
+     * \brief Copy a value block, with its backup address, to another block of the same
+     * sector.
+     *
+     * Uses the Restore and Transfer commands of the card if the reader has them. If not,
+     * the block is read and written, which requires the right to write the target.
+     */
+    virtual void copyValueBlock(uint8_t source, uint8_t target);
+
+    /**
      * \brief Get number of data blocks for a sector.
      * \param sector The sector.
      * \return The number of blocks.
@@ -235,6 +244,12 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
 
   protected:
     std::shared_ptr<MifareChip> getMifareChip() const;
+
+    /**
+     * \brief Throw if a value block can't be copied from a block to the other: they must be
+     * data blocks of the same sector.
+     */
+    static void checkValueBlocks(uint8_t source, uint8_t target);
 };
 }
 

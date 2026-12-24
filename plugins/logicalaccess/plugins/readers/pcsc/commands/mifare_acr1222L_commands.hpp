@@ -32,6 +32,11 @@ class LLA_READERS_PCSC_API MifareACR1222LCommands : public MifarePCSCCommands
     void increment(uint8_t blockno, uint32_t value) override;
 
     void decrement(uint8_t blockno, uint32_t value) override;
+
+    /**
+     * \brief Copy a value block with the Restore and Transfer commands of the card.
+     */
+    void copyValueBlock(uint8_t source, uint8_t target) override;
 };
 }
 

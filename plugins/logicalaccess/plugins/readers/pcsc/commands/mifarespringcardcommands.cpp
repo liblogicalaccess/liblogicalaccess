@@ -82,39 +82,32 @@ void MifareSpringCardCommands::authenticate(unsigned char blockno, unsigned char
         0xFF, 0x86, 0x00, 0x00, static_cast<unsigned char>(command.size()), command);
 }
 
-void MifareSpringCardCommands::restore(unsigned char blockno)
+void MifareSpringCardCommands::changeValue(unsigned char operation, unsigned char source,
+                                           uint32_t operand, unsigned char target)
 {
-    ByteVector buf;
-    buf.push_back(0x00);
-    buf.push_back(0x00);
-    buf.push_back(0x00);
-    buf.push_back(0x00);
-
+    // The operand is the most significant byte first (H663, H512, CSB6 and SpringCore
+    // manuals).
+    const ByteVector data = {static_cast<unsigned char>(operand >> 24),
+                             static_cast<unsigned char>(operand >> 16),
+                             static_cast<unsigned char>(operand >> 8),
+                             static_cast<unsigned char>(operand), target};
     getPCSCReaderCardAdapter()->sendAPDUCommand(
-        0xFF, 0xF5, 0xC2, blockno, static_cast<unsigned char>(buf.size()), buf);
+        0xFF, 0xF5, operation, source, static_cast<unsigned char>(data.size()), data);
+}
+
+void MifareSpringCardCommands::copyValueBlock(uint8_t source, uint8_t target)
+{
+    checkValueBlocks(source, target);
+    changeValue(0xC2, source, 0, target);
 }
 
 void MifareSpringCardCommands::increment(unsigned char blockno, uint32_t value)
 {
-    ByteVector buf;
-
-    buf.push_back(static_cast<unsigned char>(value & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 16) & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 24) & 0xff));
-    getPCSCReaderCardAdapter()->sendAPDUCommand(
-        0xFF, 0xF5, 0xC1, blockno, static_cast<unsigned char>(buf.size()), buf);
+    changeValue(0xC1, blockno, value, blockno);
 }
 
 void MifareSpringCardCommands::decrement(unsigned char blockno, uint32_t value)
 {
-    ByteVector buf;
-
-    buf.push_back(static_cast<unsigned char>(value & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 16) & 0xff));
-    buf.push_back(static_cast<unsigned char>((value >> 24) & 0xff));
-    getPCSCReaderCardAdapter()->sendAPDUCommand(
-        0xFF, 0xF5, 0xC0, blockno, static_cast<unsigned char>(buf.size()), buf);
+    changeValue(0xC0, blockno, value, blockno);
 }
 }

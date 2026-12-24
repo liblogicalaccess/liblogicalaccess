@@ -24,6 +24,7 @@
 #include <logicalaccess/plugins/readers/ok5553/commands/mifareultralightok5553commands.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifareminichip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightchip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <boost/filesystem.hpp>
@@ -254,7 +255,8 @@ std::shared_ptr<Chip> OK5553ReaderUnit::createChip(std::string type)
         std::shared_ptr<ReaderCardAdapter> rca;
         std::shared_ptr<Commands> commands;
 
-        if (type == CHIP_MIFARE1K || type == CHIP_MIFARE4K || type == CHIP_MIFARE)
+        if (type == CHIP_MIFARE1K || type == CHIP_MIFARE4K || type == CHIP_MIFAREMINI ||
+            type == CHIP_MIFARE)
         {
             commands.reset(new MifareOK5553Commands);
             rca = getDefaultReaderCardAdapter();

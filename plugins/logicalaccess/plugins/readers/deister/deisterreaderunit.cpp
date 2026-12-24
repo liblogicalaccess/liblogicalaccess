@@ -222,7 +222,8 @@ std::shared_ptr<Chip> DeisterReaderUnit::createChip(std::string type)
     {
         std::shared_ptr<ReaderCardAdapter> rca;
 
-        if (type == "Mifare1K" || type == "Mifare4K" || type == "Mifare")
+        if (type == "Mifare1K" || type == "Mifare4K" || type == "MifareMini" ||
+            type == "Mifare")
             rca = getDefaultReaderCardAdapter();
         else
             return chip;

@@ -29,6 +29,7 @@
 #include <logicalaccess/plugins/cards/iso7816/iso7816chip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifareminichip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
@@ -849,7 +850,8 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     std::shared_ptr<Commands> commands;
     std::shared_ptr<ResultChecker> resultChecker = createDefaultResultChecker();
 
-    if (type == CHIP_MIFARE1K || type == CHIP_MIFARE4K || type == CHIP_MIFARE)
+    if (type == CHIP_MIFARE1K || type == CHIP_MIFARE4K || type == CHIP_MIFAREMINI ||
+        type == CHIP_MIFARE)
     {
         commands = createMifareCommands(readerType, resultChecker);
     }

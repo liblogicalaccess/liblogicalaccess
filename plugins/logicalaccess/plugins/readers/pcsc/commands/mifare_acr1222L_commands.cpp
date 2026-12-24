@@ -33,3 +33,11 @@ void logicalaccess::MifareACR1222LCommands::decrement(uint8_t blockno, uint32_t 
 
     getPCSCReaderCardAdapter()->sendAPDUCommand(0xFF, 0xD7, 0x00, blockno, 0x05, buf);
 }
+
+void logicalaccess::MifareACR1222LCommands::copyValueBlock(uint8_t source, uint8_t target)
+{
+    checkValueBlocks(source, target);
+    // "Restore Value Block" (ACR122U) or "Copy Value Block" (ACR1552U)
+    getPCSCReaderCardAdapter()->sendAPDUCommand(0xFF, 0xD7, 0x00, source, 0x02,
+                                                {0x03, target});
+}

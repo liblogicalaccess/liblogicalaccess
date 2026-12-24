@@ -62,10 +62,9 @@ class LLA_READERS_PCSC_API MifareSpringCardCommands : public MifarePCSCCommands
                       MifareKeyType keytype) override;
 
     /**
-    * \brief Store block value to volatile memory.
-    * \param blockno The block number.
-    */
-    virtual void restore(unsigned char blockno);
+     * \brief Copy a value block with the Restore and Transfer commands of the card.
+     */
+    void copyValueBlock(uint8_t source, uint8_t target) override;
 
     /**
     * \brief Increment a block value.
@@ -80,6 +79,14 @@ class LLA_READERS_PCSC_API MifareSpringCardCommands : public MifarePCSCCommands
     * \param value The decrement value.
     */
     void decrement(unsigned char blockno, uint32_t value) override;
+
+  private:
+    /**
+     * \brief Send the MIFARE CLASSIC VALUE instruction: the operation, then a transfer to
+     * the target.
+     */
+    void changeValue(unsigned char operation, unsigned char source, uint32_t operand,
+                     unsigned char target);
 };
 }
 

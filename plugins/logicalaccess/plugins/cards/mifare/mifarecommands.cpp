@@ -573,4 +573,32 @@ bool MifareCommands::readValueBlock(uint8_t blockno, int32_t &value,
     }
     return false;
 }
+
+void MifareCommands::checkValueBlocks(uint8_t source, uint8_t target)
+{
+    // 32 sectors of 4 blocks, then sectors of 16 blocks
+    const auto sectorOf = [](uint8_t block) {
+        return block < 128 ? block / 4 : 32 + (block - 128) / 16;
+    };
+    const int sector  = sectorOf(source);
+    const int trailer = getSectorStartBlock(sector) + getNbBlocks(sector);
+    EXCEPTION_ASSERT_WITH_LOG(sectorOf(target) == sector, std::invalid_argument,
+                              "The blocks must be in the same sector.");
+    EXCEPTION_ASSERT_WITH_LOG(source != trailer && target != trailer,
+                              std::invalid_argument,
+                              "The sector trailer can't be a value block.");
+    EXCEPTION_ASSERT_WITH_LOG(source != 0 && target != 0, std::invalid_argument,
+                              "The manufacturer block can't be a value block.");
+}
+
+void MifareCommands::copyValueBlock(uint8_t source, uint8_t target)
+{
+    checkValueBlocks(source, target);
+
+    int32_t value  = 0;
+    uint8_t backup = 0;
+    EXCEPTION_ASSERT_WITH_LOG(readValueBlock(source, value, backup), CardException,
+                              "The source isn't a value block.");
+    writeValueBlock(target, value, backup);
+}
 }

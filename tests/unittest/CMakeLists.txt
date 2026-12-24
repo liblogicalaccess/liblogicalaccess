@@ -83,7 +83,7 @@ add_gtest_test(test_key.cpp)
 add_gtest_test(test_felica.cpp)
 target_link_libraries(test_felica PUBLIC felicacards iso7816readers)
 add_gtest_test(test_mifareclassic.cpp)
-target_link_libraries(test_mifareclassic PUBLIC mifarecards)
+target_link_libraries(test_mifareclassic PUBLIC mifarecards iso7816readers)
 target_compile_definitions(test_mifareclassic PRIVATE
     MIFARECARDS_LIBRARY="$<TARGET_FILE_NAME:mifarecards>")
 add_gtest_test(test_mifareultralight.cpp)

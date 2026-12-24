@@ -26,6 +26,7 @@ ATRParser::ATRParser(const ByteVector &atr)
                            "MifarePlus_SL1_4K", PCSC_RUT_SPRINGCARD);
     register_hardcoded_atr("3B878001C1052F2F0035C730", "MifarePlus_SL3_2K");
     register_hardcoded_atr("3BF59100FF918171FE400041080000000D", "Mifare1K");
+    register_hardcoded_atr("3BF59100FF918171FE400041090000000C", "MifareMini");
     register_hardcoded_atr("3BF59100FF918171FE400041180000001D", "Mifare4K");
     register_hardcoded_atr("3BF59100FF918171FE400041880000008D", "Mifare1K");
     register_hardcoded_atr("3B09410411DD822F000088", "Mifare1K");

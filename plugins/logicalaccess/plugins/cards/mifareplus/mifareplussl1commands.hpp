@@ -189,6 +189,12 @@ class MifarePlusSL1Policy : public MifarePlusSL1Commands
         classic_impl.decrement(blockno, value);
     }
 
+    void copyValueBlock(uint8_t source, uint8_t target) override
+    {
+        fixup();
+        classic_impl.copyValueBlock(source, target);
+    }
+
     MifareSL1Impl sl1_impl_;
     MifareClassicImpl classic_impl;
 };

@@ -6,16 +6,26 @@
 #include <boost/dll/shared_library.hpp>
 #include <boost/property_tree/ptree.hpp>
 
+#include <logicalaccess/cards/locationnode.hpp>
 #include <logicalaccess/dynlibrary/idynlibrary.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarecommands.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifareminichip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarelocation.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarenfctagcardservice.hpp>
+#include <logicalaccess/plugins/readers/iso7816/iso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifare_acr1222L_commands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifarespringcardcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
+#include <logicalaccess/plugins/readers/pcsc/readercardadapters/pcscreadercardadapter.hpp>
 #include <logicalaccess/services/nfctag/ndefmessage.hpp>
 #include <logicalaccess/services/storage/storagecardservice.hpp>
+
+#include "fake_datatransport.hpp"
 
 using namespace logicalaccess;
 
@@ -430,4 +440,116 @@ TEST(MifareClassic, ErasedPublisherSectorIsNotReferencedAnymore)
     EXPECT_EQ(21u, card.commands->getSectorFromMAD(0x4859, KEY));
     EXPECT_EQ(static_cast<unsigned int>(-1),
               card.commands->getSectorFromMAD(0x4858, KEY));
+}
+
+TEST(MifareClassic, CopyValueBlock)
+{
+    // Without the commands of the card: read, then write.
+    Card<Mifare1KChip> card;
+    card.commands->writeValueBlock(5, -42, 9);
+    card.commands->copyValueBlock(5, 6);
+    EXPECT_EQ(card.commands->memory[5], card.commands->memory[6]);
+
+    const auto before = card.commands->memory;
+    EXPECT_THROW(card.commands->copyValueBlock(4, 6), CardException); // Not a value
+    EXPECT_THROW(card.commands->copyValueBlock(5, 8), std::invalid_argument);
+    EXPECT_THROW(card.commands->copyValueBlock(5, 7), std::invalid_argument);
+    EXPECT_THROW(card.commands->copyValueBlock(7, 5), std::invalid_argument);
+    EXPECT_THROW(card.commands->copyValueBlock(1, 0), std::invalid_argument);
+    EXPECT_EQ(before, card.commands->memory);
+
+    // The sectors of 16 blocks of a 4K card
+    card.commands->writeValueBlock(128, 1000, 0);
+    card.commands->copyValueBlock(128, 142);
+    EXPECT_EQ(card.commands->memory[128], card.commands->memory[142]);
+    EXPECT_THROW(card.commands->copyValueBlock(128, 143), std::invalid_argument);
+    EXPECT_THROW(card.commands->copyValueBlock(128, 144), std::invalid_argument);
+}
+
+namespace
+{
+template <typename Commands>
+struct Reader
+{
+    Reader()
+        : transport(std::make_shared<FakeDataTransport>(
+              [](const ByteVector &) { return ByteVector{0x90, 0x00}; }))
+    {
+        auto adapter = std::make_shared<PCSCReaderCardAdapter>();
+        adapter->setDataTransport(transport);
+        adapter->setResultChecker(std::make_shared<ISO7816ResultChecker>());
+        commands.setReaderCardAdapter(adapter);
+    }
+
+    std::shared_ptr<FakeDataTransport> transport;
+    Commands commands;
+};
+}
+
+TEST(MifareClassic, ValueBlocksOnSpringCard)
+{
+    // MIFARE CLASSIC VALUE instruction: the most significant byte of the operand is first.
+    Reader<MifareSpringCardCommands> reader;
+    const auto &sent = reader.transport->sent;
+    reader.commands.increment(5, 0x01020304);
+    EXPECT_EQ((ByteVector{0xFF, 0xF5, 0xC1, 5, 5, 0x01, 0x02, 0x03, 0x04, 5}), sent.back());
+    reader.commands.decrement(5, 1);
+    EXPECT_EQ((ByteVector{0xFF, 0xF5, 0xC0, 5, 5, 0x00, 0x00, 0x00, 0x01, 5}), sent.back());
+    reader.commands.copyValueBlock(5, 6);
+    EXPECT_EQ((ByteVector{0xFF, 0xF5, 0xC2, 5, 5, 0x00, 0x00, 0x00, 0x00, 6}), sent.back());
+    EXPECT_THROW(reader.commands.copyValueBlock(5, 7), std::invalid_argument);
+    EXPECT_EQ(3u, sent.size());
+}
+
+TEST(MifareClassic, ValueBlocksOnACS)
+{
+    // Example 3 of the ACR122U manual, "Restore Value Block"
+    Reader<MifareACR1222LCommands> reader;
+    reader.commands.copyValueBlock(5, 6);
+    EXPECT_EQ((ByteVector{0xFF, 0xD7, 0x00, 0x05, 0x02, 0x03, 0x06}),
+              reader.transport->sent.back());
+    EXPECT_THROW(reader.commands.copyValueBlock(5, 9), std::invalid_argument);
+    EXPECT_EQ(1u, reader.transport->sent.size());
+}
+
+TEST(MifareMini, IsCreatedFromItsATR)
+{
+    const std::string type =
+        ATRParser::guessCardType("3B8F8001804F0CA000000306030026000000004D");
+    EXPECT_EQ("MifareMini", type);
+    EXPECT_EQ("MifareMini", ATRParser::guessCardType("3BF59100FF918171FE400041090000000C"));
+
+    auto chip = std::dynamic_pointer_cast<MifareChip>(
+        std::make_shared<PCSCReaderUnit>("Test")->createChip(type));
+    ASSERT_TRUE(chip);
+    EXPECT_EQ("MifareMini", chip->getCardType());
+    EXPECT_EQ("Mifare", chip->getGenericCardType());
+    EXPECT_TRUE(chip->getMifareCommands());
+    EXPECT_EQ(5u, chip->getNbSectors());
+    EXPECT_EQ(5u, chip->getRootLocationNode()->getChildrens().size());
+}
+
+TEST(MifareMini, DirectoryAndNdefStayInTheCard)
+{
+    Card<MifareMiniChip> card;
+    EXPECT_THROW(card.commands->setSectorToMAD(0x4857, 5, KEY, NOKEY), std::invalid_argument);
+    card.commands->setSectorToMAD(0x4857, 1, KEY, NOKEY);
+    EXPECT_EQ(1u, card.commands->getSectorFromMAD(0x4857, KEY));
+
+    // Sectors 2 to 4: 144 bytes, with 10 bytes around the text
+    const auto before = card.commands->memory;
+    EXPECT_THROW(card.nfc()->writeNDEF(textMessage(135)), CardException);
+    EXPECT_EQ(before, card.commands->memory);
+
+    card.nfc()->writeNDEF(textMessage(134));
+    EXPECT_TRUE(card.hasValidMad());
+    const ByteVector mad = card.directory(1, 32);
+    for (int sector = 2; sector < 5; ++sector)
+        EXPECT_EQ((ByteVector{0x03, 0xE1}),
+                  ByteVector(mad.begin() + sector * 2, mad.begin() + sector * 2 + 2));
+    for (int sector = 5; sector < 16; ++sector)
+        EXPECT_EQ((ByteVector{0x05, 0x00}),
+                  ByteVector(mad.begin() + sector * 2, mad.begin() + sector * 2 + 2));
+    for (int block = 20; block < 64; ++block)
+        EXPECT_EQ(before.at(block), card.commands->memory[block]) << block;
 }

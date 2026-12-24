@@ -13,6 +13,7 @@
 #include <logicalaccess/plugins/cards/mifare/mifarelocation.hpp>
 #include <logicalaccess/services/nfctag/ndefmessage.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <algorithm>
 #include <unordered_map>
 
 namespace logicalaccess
@@ -142,8 +143,10 @@ void MifareNFCTagCardService::writeNFC(std::shared_ptr<NfcData> records, int sec
 
   ByteVector bigBuffer = NfcData::dataToTLV(records);
   const int nbSectors = static_cast<int>((bigBuffer.size() + 47) / 48);
-  EXCEPTION_ASSERT_WITH_LOG(sector >= 1 && sector + nbSectors <= 16, CardException,
-                            "The message doesn't fit in the sectors 1 to 15.");
+  // The directory of sector 0 is for the sectors 1 to 15.
+  const int endOfCard = static_cast<int>((std::min)(getMifareChip()->getNbSectors(), 16u));
+  EXCEPTION_ASSERT_WITH_LOG(sector >= 1 && sector + nbSectors <= endOfCard, CardException,
+                            "The message doesn't fit in the sectors of the card.");
 
   sab.setAReadBWriteConfiguration();
   if (*(aiToWrite->madKeyA.get()) != *(madKey.get()))
@@ -190,6 +193,11 @@ void MifareNFCTagCardService::writeNFC(std::shared_ptr<NfcData> records, int sec
   {
     madSector.at(i * 2) = 0x03;
     madSector.at(i * 2 + 1) = 0xE1;
+  }
+  for (int i = endOfCard; i < 16; ++i) // Mifare Mini: "above memory size" (AN10787)
+  {
+    madSector.at(i * 2) = 0x05;
+    madSector.at(i * 2 + 1) = 0x00;
   }
   updateMADCrc(madSector);
   getMifareChip()->getMifareCommands()->writeSector(0, 1, madSector, aiToWrite->madKeyA, aiToWrite->madKeyB, sab, true);
@@ -293,7 +301,7 @@ ByteVector MifareNFCTagCardService::getCardData()
   MifareAccessInfo::SectorAccessBits sab;
   std::shared_ptr<MifareCommands> cmd = getMifareChip()->getMifareCommands();
 
-  data = cmd->readSectors(0, 15, 0, key, key, sab);
+  data = cmd->readSectors(0, (std::min)(getMifareChip()->getNbSectors(), 16u) - 1, 0, key, key, sab);
   data.erase(data.begin(), data.begin() + 16);
   return data;
 }

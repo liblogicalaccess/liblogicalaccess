@@ -4,6 +4,7 @@
 #include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarechip.hpp>
+#include <logicalaccess/plugins/cards/mifare/mifareminichip.hpp>
 
 extern "C" {
 LLA_CARDS_MIFARE_API char *getLibraryName()
@@ -24,6 +25,14 @@ LLA_CARDS_MIFARE_API void getMifare4KChip(std::shared_ptr<logicalaccess::Chip> *
     if (chip != nullptr)
     {
         *chip = std::make_shared<logicalaccess::Mifare4KChip>();
+    }
+}
+
+LLA_CARDS_MIFARE_API void getMifareMiniChip(std::shared_ptr<logicalaccess::Chip> *chip)
+{
+    if (chip != nullptr)
+    {
+        *chip = std::make_shared<logicalaccess::MifareMiniChip>();
     }
 }
 
@@ -54,6 +63,13 @@ LLA_CARDS_MIFARE_API bool getChipInfoAt(unsigned int index, char *chipname,
         {
             *getterfct = (void *)&getMifare4KChip;
             sprintf(chipname, CHIP_MIFARE4K);
+            ret = true;
+        }
+        break;
+        case 2:
+        {
+            *getterfct = (void *)&getMifareMiniChip;
+            sprintf(chipname, CHIP_MIFAREMINI);
             ret = true;
         }
         break;

@@ -311,7 +311,8 @@ std::shared_ptr<Chip> STidSTRReaderUnit::createChip(std::string type)
         std::shared_ptr<ReaderCardAdapter> rca;
         std::shared_ptr<Commands> commands;
 
-        if (type == "Mifare1K" || type == "Mifare4K" || type == "Mifare")
+        if (type == "Mifare1K" || type == "Mifare4K" || type == "MifareMini" ||
+            type == "Mifare")
         {
             LOG(LogLevel::INFOS) << "Mifare classic Chip created";
             rca.reset(new STidSTRReaderCardAdapter(STID_PM_NORMAL, STID_CMD_MIFARE_CLASSIC));
