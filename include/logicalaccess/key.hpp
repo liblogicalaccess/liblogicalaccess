@@ -80,9 +80,12 @@ class LLA_CORE_API Key : public XmlSerializable,
 
     /**
      * \brief Set the key from a string representation of it.
-     * \param str The string representation.
-     * \return true on success, false otherwise.
-     * \warning On failure, the content of the key is undefined.
+     * \param str The bytes in hexadecimal, two digits each, with or without spaces between
+     * them. An empty string clears the key.
+     * \return Always true.
+     * \throw LibLogicalAccessException if the string isn't valid or if it has less bytes
+     * than getLength(). The key isn't modified. When getLength() is 0, any number of bytes
+     * is accepted. Additional bytes are ignored.
      */
     virtual bool fromString(const std::string &str);
 

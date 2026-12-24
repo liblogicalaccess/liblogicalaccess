@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <cctype>
 #include <cstring>
 
 #include <logicalaccess/plugins/llacommon/logs.hpp>
@@ -78,23 +79,60 @@ std::string Key::getString(bool withSpace) const
 
 bool Key::fromString(const std::string &str)
 {
-    std::istringstream iss(str);
-    clear();
-    if (str != "")
+    if (str.empty())
     {
-        unsigned int tmp;
-        for (size_t i = 0; i < getLength() || getLength() == 0; ++i)
-        {
-            if (!iss.good())
-            {
-                return false;
-            }
-
-            iss >> std::hex >> tmp;
-            d_data.push_back(static_cast<unsigned char>(tmp));
-        }
+        clear();
+        return true;
     }
 
+    // The messages must not contain any part of the key.
+    ByteVector data;
+    data.reserve(str.size() / 2 + 1);
+    try
+    {
+        int high = -1; // First digit of the current byte, -1 between two bytes.
+        for (const char ch : str)
+        {
+            const auto uch = static_cast<unsigned char>(ch);
+            if (std::isxdigit(uch))
+            {
+                const int digit =
+                    std::isdigit(uch) ? uch - '0' : std::tolower(uch) - 'a' + 10;
+                if (high < 0)
+                {
+                    high = digit;
+                    continue;
+                }
+                data.push_back(static_cast<unsigned char>((high << 4) | digit));
+                high = -1;
+                continue;
+            }
+            EXCEPTION_ASSERT_WITH_LOG(std::isspace(uch), LibLogicalAccessException,
+                                      "Invalid key: only hexadecimal digits and spaces "
+                                      "are allowed.");
+            EXCEPTION_ASSERT_WITH_LOG(high < 0, LibLogicalAccessException,
+                                      "Invalid key: each byte needs two digits.");
+        }
+        EXCEPTION_ASSERT_WITH_LOG(high < 0, LibLogicalAccessException,
+                                  "Invalid key: each byte needs two digits.");
+        EXCEPTION_ASSERT_WITH_LOG(!data.empty() && data.size() >= getLength(),
+                                  LibLogicalAccessException,
+                                  "Invalid key: " + std::to_string(data.size()) +
+                                      " bytes instead of " +
+                                      std::to_string(getLength()) + ".");
+        if (getLength() > 0 && data.size() > getLength())
+        {
+            LOG(LogLevel::WARNINGS) << "The key has " << data.size() << " bytes, only the first "
+                                    << getLength() << " are used.";
+        }
+        setData(data);
+    }
+    catch (...)
+    {
+        security::secureZeroBuffer(data);
+        throw;
+    }
+    security::secureZeroBuffer(data);
     return true;
 }
 
