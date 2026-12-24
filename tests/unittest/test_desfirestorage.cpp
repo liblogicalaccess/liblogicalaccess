@@ -109,6 +109,11 @@ class RandomUIDCard : public DESFireEV1ISO7816Commands
         requireAuthentication();
         files.insert(location->file);
     }
+    void deleteFile(unsigned char fileno) override
+    {
+        requireAuthentication();
+        files.erase(fileno);
+    }
     ByteVector readData(unsigned char, unsigned int, unsigned int length, EncryptionMode) override
     {
         requireAuthentication();
@@ -125,6 +130,9 @@ class RandomUIDCard : public DESFireEV1ISO7816Commands
         const auto crypto  = getDESFireChip()->getCrypto();
         const auto aid     = crypto->d_currentAid;
         const auto current = crypto->getKey(0, keyno);
+        // The key type of an application cannot be changed.
+        if (aid != 0 && key->getKeyType() != DF_KEY_AES)
+            throw CardException("Wrong key type");
         // The current key is a part of the command.
         if (cardSecret(aid, keyno, current) != keys.at(aid).at(keyno))
             throw CardException("Wrong current key");
@@ -320,6 +328,29 @@ TEST_F(DESFireStorageTest, ChangesTheUIDKey)
     service.writeData(location, ai, next, {5, 6, 7, 8}, CB_DEFAULT);
     EXPECT_EQ(ByteVector(16, 0x77), card->keys[AID][UID_KEYNO]);
     EXPECT_EQ(cardSecret(AID, READ_KEYNO, ai->readKey), card->keys[AID][READ_KEYNO]);
+}
+
+TEST_F(DESFireStorageTest, ErasesTheApplicationWithTheMasterApplicationKey)
+{
+    encodeCard();
+    card->files       = {1, 2};
+    ai->masterCardKey = std::make_shared<DESFireKey>();
+    service.erase(location, ai);
+    EXPECT_EQ((Authentications{{AID, UID_KEYNO}, {AID, 0}}), card->authentications);
+    EXPECT_TRUE(card->files.empty());
+    EXPECT_EQ(ByteVector(16, 0), card->keys[AID][0]);
+    EXPECT_EQ(cardSecret(AID, READ_KEYNO, ai->readKey), card->keys[AID][READ_KEYNO]);
+}
+
+TEST_F(DESFireStorageTest, EraseWithAWrongMasterApplicationKeyChangesNothing)
+{
+    encodeCard();
+    const auto keys          = card->keys;
+    ai->masterCardKey        = std::make_shared<DESFireKey>();
+    ai->masterApplicationKey = aesKey(0x99);
+    EXPECT_THROW(service.erase(location, ai), CardException);
+    EXPECT_EQ((std::set<unsigned char>{1}), card->files);
+    EXPECT_EQ(keys, card->keys);
 }
 
 TEST_F(DESFireStorageTest, RejectsConflictingUIDKeysBeforeUsingTheCard)

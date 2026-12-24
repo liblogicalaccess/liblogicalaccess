@@ -107,6 +107,7 @@ void DESFireStorageCardService::erase(std::shared_ptr<Location> location,
                                               dfAiToUse->masterApplicationKey);
 
         getDESFireChip()->getDESFireCommands()->selectApplication(dfLocation->aid);
+        getDESFireChip()->getDESFireCommands()->authenticate(0);
 
         ByteVector files = getDESFireChip()->getDESFireCommands()->getFileIDs();
         for (ByteVector::const_iterator file = files.cbegin(); (file != files.cend());
@@ -115,9 +116,10 @@ void DESFireStorageCardService::erase(std::shared_ptr<Location> location,
             getDESFireChip()->getDESFireCommands()->deleteFile(*file);
         }
 
+        // The key type is the one of the application, it cannot be changed.
         getDESFireChip()->getDESFireCommands()->changeKey(
-            0, std::make_shared<DESFireKey>(
-                   std::string("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00")));
+            0, DESFireCrypto::getDefaultKey(
+                   dfAiToUse->masterApplicationKey->getKeyType()));
     }
     // Otherwise format the file.
     else
