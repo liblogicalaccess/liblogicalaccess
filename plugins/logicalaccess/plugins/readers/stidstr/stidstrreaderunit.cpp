@@ -146,7 +146,8 @@ bool STidSTRReaderUnit::waitInsertion(unsigned int maxwait)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
             }
-        } while (!inserted && std::chrono::steady_clock::now() < clock_timeout);
+        } while (!inserted &&
+                 (maxwait == 0 || std::chrono::steady_clock::now() < clock_timeout));
     }
     catch (...)
     {
@@ -220,7 +221,8 @@ bool STidSTRReaderUnit::waitRemoval(unsigned int maxwait)
 
                 if (!removed)
                     std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            } while (!removed && std::chrono::steady_clock::now() < clock_timeout);
+            } while (!removed &&
+                     (maxwait == 0 || std::chrono::steady_clock::now() < clock_timeout));
         }
     }
     catch (...)
@@ -251,8 +253,12 @@ void STidSTRReaderUnit::disconnect()
 
 bool STidSTRReaderUnit::connectToReader()
 {
-    bool connected = getDataTransport()->connect();
-    if (connected)
+    if (!getDataTransport()->connect())
+        return false;
+
+    // Do not keep the port open if the reader cannot be used.
+    bool connected = false;
+    try
     {
         if (getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V1)
         {
@@ -274,11 +280,13 @@ bool STidSTRReaderUnit::connectToReader()
         {
             authenticateReader();
         }
-    }
 
-    if (connected)
-    {
         connected = ISO7816ReaderUnit::connectToReader();
+    }
+    catch (...)
+    {
+        getDataTransport()->disconnect();
+        throw;
     }
 
     return connected;
@@ -646,10 +654,10 @@ std::shared_ptr<Chip> STidSTRReaderUnit::scan14443B()
         if (haveCard && response.size() > 4)
         {
             unsigned char uidLen = response[1];
-            if (uidLen > 0)
+            if (uidLen > 0 && response.size() >= static_cast<size_t>(2 + uidLen))
             {
                 ByteVector uid =
-                    ByteVector(response.begin() + 2, response.begin() + 5 + uidLen);
+                    ByteVector(response.begin() + 2, response.begin() + 2 + uidLen);
 
                 LOG(LogLevel::INFOS) << "UID length {" << uidLen << "}";
                 chip = createChip(CHIP_UNKNOWN);
@@ -1117,9 +1125,9 @@ unsigned int STidSTRReaderUnit::getHMACLength() const
 ByteVector STidSTRReaderUnit::calculateHMAC(const ByteVector &buf, STidKeyContext kctx) const
 {
     auto key = getKeyFromContext(kctx);
-    unsigned int len = getHMACLength();
-    ByteVector r;
-    r.resize(len, 0x00);
+    // OpenSSL writes the whole digest, SSCP v1 only uses its first bytes.
+    unsigned int len = EVP_MAX_MD_SIZE;
+    ByteVector r(len, 0x00);
     if (getSTidSTRConfiguration()->getProtocolVersion() == STID_SSCP_V1)
     {
         HMAC(EVP_sha1(), &key[0], static_cast<int>(key.size()), &buf[0],
@@ -1130,6 +1138,7 @@ ByteVector STidSTRReaderUnit::calculateHMAC(const ByteVector &buf, STidKeyContex
         HMAC(EVP_sha256(), &key[0], static_cast<int>(key.size()), &buf[0],
             buf.size(), &r[0], &len);
     }
+    r.resize(getHMACLength());
     return r;
 }
 
@@ -1316,9 +1325,8 @@ void STidSTRReaderUnit::getTamperSwitchInfos(bool &useTamperSwitch,
 void STidSTRReaderUnit::loadSKB()
 {
     LOG(LogLevel::INFOS) << "Loading SKB...";
-    unsigned char statusCode = 0;
-    ByteVector response      = getDefaultSTidSTRReaderCardAdapter()->sendCommand(
-        0x000E, ByteVector(), statusCode);
+    ByteVector response = getDefaultSTidSTRReaderCardAdapter()->sendCommand(
+        0x000E, ByteVector());
 
     EXCEPTION_ASSERT_WITH_LOG(
         response.size() == 0, LibLogicalAccessException,

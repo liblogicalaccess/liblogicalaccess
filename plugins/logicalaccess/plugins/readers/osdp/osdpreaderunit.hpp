@@ -156,6 +156,11 @@ class LLA_READERS_OSDP_API OSDPReaderUnit : public ReaderUnit
     }
 
 
+    /**
+     * \brief Start the secure channel, then set the mode of the reader.
+     */
+    void startSession();
+
     void checkPDAuthentication(std::shared_ptr<OSDPChannel> challenge);
     
     std::shared_ptr<LCDDisplay> getLCDDisplay() override;

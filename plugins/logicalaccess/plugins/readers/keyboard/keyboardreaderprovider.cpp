@@ -43,9 +43,10 @@ KeyboardReaderProvider::~KeyboardReaderProvider()
 void KeyboardReaderProvider::release()
 {
 #ifdef _WINDOWS
+    // The thread uses the events.
+    stopWatchingActiveConsole();
     freeKbdEvent();
     freeKbdFileMapping();
-    stopWatchingActiveConsole();
 #endif
 }
 
@@ -97,18 +98,25 @@ long KeyboardReaderProvider::createKbdFileMapping()
 
     fillSecurityDescriptor(&sa, nullptr);
 
-    shKeyboard = CreateFileMapping(nullptr, &sa, PAGE_READWRITE, 0,
+    shKeyboard = CreateFileMapping(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0,
                                    sizeof(KeyboardSharedStruct), sharedName);
     if (!shKeyboard)
     {
         ret = GetLastError();
         LOG(LogLevel::ERRORS) << "CreateFileMapping error {" << ret << "}";
-        return ret;
     }
-    sKeyboard = static_cast<KeyboardSharedStruct *>(
-        MapViewOfFile(shKeyboard, FILE_MAP_ALL_ACCESS, 0, 0, 0));
-
-    LOG(LogLevel::INFOS) << "Keyboard structure size {" << sizeof(sKeyboard) << "}";
+    else
+    {
+        sKeyboard = static_cast<KeyboardSharedStruct *>(
+            MapViewOfFile(shKeyboard, FILE_MAP_ALL_ACCESS, 0, 0, 0));
+        if (!sKeyboard)
+        {
+            ret = GetLastError();
+            LOG(LogLevel::ERRORS) << "MapViewOfFile error {" << ret << "}";
+            CloseHandle(shKeyboard);
+            shKeyboard = nullptr;
+        }
+    }
 
     if (sa.lpSecurityDescriptor)
     {
@@ -183,6 +191,7 @@ void KeyboardReaderProvider::freeKbdFileMapping()
     LOG(LogLevel::INFOS) << "Releasing file mapping...";
     if (shKeyboard)
     {
+        UnmapViewOfFile(sKeyboard);
         CloseHandle(shKeyboard);
 
         shKeyboard = nullptr;
@@ -376,15 +385,17 @@ void KeyboardReaderProvider::stopWatchingActiveConsole()
         {
             LOG(LogLevel::ERRORS) << "Listening thread timeout! Killing it!";
             TerminateThread(hWatchThrd, 0);
-            hWatchThrd = nullptr;
         }
+        CloseHandle(hWatchThrd);
+        hWatchThrd = nullptr;
     }
     else
     {
         LOG(LogLevel::ERRORS) << "Thread handle is NULL!";
     }
 
-    for (SessionHookMap::iterator it; it != processHookedSessions.end(); ++it)
+    for (SessionHookMap::iterator it = processHookedSessions.begin();
+         it != processHookedSessions.end(); ++it)
     {
         LOG(LogLevel::INFOS) << "Terminating hook process {" << (*it).second << "}...";
         bool ret = terminateProcess((*it).second, 0);

@@ -19,12 +19,10 @@ namespace logicalaccess
   {
     if (data.size() == 5)
     {
-      unsigned char  blplb = data[4] << 4;
-      blplb = blplb >> 4;
       _dynamicLockBytesPosition = data[2];
-      _additionalDataSize = data[2] - 64;
+      _additionalDataSize = positionToByteAddr(data[2], data[4] >> 4) - 64;
       _numberOfDynamicLockBits = data[3];
-      _bytesLockedPerLockBit = blplb;
+      _bytesLockedPerLockBit = data[4] & 0x0F;
       this->calculateLockPosition();
     }
   }
@@ -42,16 +40,7 @@ namespace logicalaccess
 
   std::shared_ptr<LockControlTlv> LockControlTlv::tlvToLockControl(ByteVector tlv)
   {
-    std::shared_ptr<LockControlTlv>  lockControl = nullptr;
-
-    if (tlv.size() == 5)
-    {
-      lockControl->setDynamicLockBytesPosition(tlv[2]);
-      unsigned char  blplb = tlv[4] << 4;
-      blplb = blplb >> 4;
-      lockControl = std::make_shared<LockControlTlv>(tlv[2] - 64, tlv[3], blplb);
-    }
-    return lockControl;
+    return tlv.size() == 5 ? std::make_shared<LockControlTlv>(tlv) : nullptr;
   }
 
   ByteVector LockControlTlv::lockControlToTLV(std::shared_ptr<LockControlTlv> lockControl)

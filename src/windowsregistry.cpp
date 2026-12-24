@@ -35,7 +35,7 @@ bool WindowsRegistry::writeBinary(const std::string &keypath, const std::string 
     }
 
     LPCTSTR value = TEXT(keyname.c_str());
-    ret           = RegSetValueEx(hKey, value, 0, REG_BINARY, (CONST BYTE *)&data[0],
+    ret           = RegSetValueEx(hKey, value, 0, REG_BINARY, data.data(),
                         static_cast<DWORD>(data.size()));
     if (ret == ERROR_SUCCESS)
     {
@@ -44,6 +44,7 @@ bool WindowsRegistry::writeBinary(const std::string &keypath, const std::string 
     else
     {
         LOG(ERRORS) << "Error writing the registry key. Error code: " << ret;
+        RegCloseKey(hKey);
         return false;
     }
 
@@ -89,11 +90,13 @@ bool WindowsRegistry::readBinary(const std::string &keypath, const std::string &
     {
         // Not found actually means that all techno are enabled.
         out = {1, 2, 3, 4, 5, 6};
+        RegCloseKey(hKey);
         return true;
     }
     else
     {
         LOG(ERRORS) << "Error reading the registry key. Error code: " << ret;
+        RegCloseKey(hKey);
         return false;
     }
 

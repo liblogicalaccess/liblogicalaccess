@@ -2,7 +2,6 @@
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <sstream>
-#include <cmath>
 
 namespace logicalaccess
 {
@@ -44,7 +43,9 @@ ByteVector ASN1::encode_oid(const std::vector<unsigned int> &oid)
         //   Bits 0 through 6 of each byte contains the encoded value.
         else
         {
-            int mb = static_cast<int>(ceil(log2(oid[i]) / 7));
+            int mb = 1;
+            for (unsigned int value = oid[i] >> 7; value != 0; value >>= 7)
+                ++mb;
             for (int j = mb - 1; j >= 0; --j)
             {
                 unsigned char b = static_cast<unsigned char>((oid[i] >> (7 * j)) & 0xff);

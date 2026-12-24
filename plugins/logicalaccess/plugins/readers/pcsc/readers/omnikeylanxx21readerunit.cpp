@@ -110,6 +110,7 @@ void OmnikeyLANXX21ReaderUnit::sendControlMode(DWORD dwControlCode) const
     {
         LOG(LogLevel::ERRORS) << "Error {" << std::hex << dwStatus << "} - {"
                               << *(ULONG *)outBuffer << std::dec << "}";
+        SCardDisconnect(hCardHandle, SCARD_LEAVE_CARD);
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "LAN SCardControl returned an error.");
     }

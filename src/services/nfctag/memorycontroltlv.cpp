@@ -25,7 +25,7 @@ namespace logicalaccess
   {
     if (data.size() == 5)
     {
-      _byteAddr = data[2];
+      _byteAddr = positionToByteAddr(data[2], data[4] & 0x0F);
       _size = data[3];
       this->calculateReservedPosition();
     }
@@ -38,13 +38,7 @@ namespace logicalaccess
 
   std::shared_ptr<MemoryControlTlv> MemoryControlTlv::tlvToMemoryControl(ByteVector tlv)
   {
-    std::shared_ptr<MemoryControlTlv> mem = nullptr;
-
-    if (tlv.size() == 5)
-    {
-      mem = std::make_shared<MemoryControlTlv>(tlv[2], tlv[3]);
-    }
-    return mem;
+    return tlv.size() == 5 ? std::make_shared<MemoryControlTlv>(tlv) : nullptr;
   }
 
   ByteVector MemoryControlTlv::memoryControlToTLV(std::shared_ptr<MemoryControlTlv> data)

@@ -112,6 +112,11 @@ ByteVector DataClockFormat::getLinearData() const
 
 void DataClockFormat::setLinearData(const ByteVector &data)
 {
+    if (data.size() * 8 < getDataLength())
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Data length too small.");
+    }
+
     unsigned int pos = 0;
     BitsetStream _data;
     _data.concat(data);

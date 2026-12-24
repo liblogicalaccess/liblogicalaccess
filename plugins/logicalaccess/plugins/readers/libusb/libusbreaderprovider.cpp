@@ -53,6 +53,8 @@ std::shared_ptr<ReaderUnit> LibUSBReaderProvider::createReaderUnit()
 
 bool LibUSBReaderProvider::refreshReaderList()
 {
+    d_readers.clear();
+
     libusb_device **devices;
     ssize_t device_count = libusb_get_device_list(d_context, &devices);
     
@@ -62,7 +64,7 @@ bool LibUSBReaderProvider::refreshReaderList()
     anyYubikeyReader->setName("Any Yubikey");
     d_readers.push_back(anyYubikeyReader);
     std::shared_ptr<LibUSBReaderUnit> anyOnlykeyReader(new LibUSBReaderUnit(nullptr));
-    anyYubikeyReader->setVendorID(LIBUSB_DEVICE_ONLYKEY_VENDORID);
+    anyOnlykeyReader->setVendorID(LIBUSB_DEVICE_ONLYKEY_VENDORID);
     anyOnlykeyReader->setReaderProvider(std::weak_ptr<ReaderProvider>(shared_from_this()));
     anyOnlykeyReader->setName("Any Onlykey");
     d_readers.push_back(anyOnlykeyReader);

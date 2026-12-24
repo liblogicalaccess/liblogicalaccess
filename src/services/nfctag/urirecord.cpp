@@ -14,8 +14,8 @@
        m_type = type;
        m_payload = payload;
        m_id = id;
-       m_prefixe = static_cast<UriType>(payload[0]);
-       m_uri = std::string(payload.begin() + 1, payload.end());
+       m_prefixe = payload.empty() ? NO_PREFIX : static_cast<UriType>(payload[0]);
+       m_uri = payload.empty() ? "" : std::string(payload.begin() + 1, payload.end());
    }
 
    void UriRecord::setUri(std::string uri)

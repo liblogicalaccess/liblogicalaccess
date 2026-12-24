@@ -32,22 +32,28 @@ CustomFormat::CustomFormat()
 
 CustomFormat::~CustomFormat() {}
 
+namespace
+{
+/// End of the fields with a known position: the other fields come after them.
+unsigned int endOfPositionedFields(const std::list<std::shared_ptr<DataField>> &fields)
+{
+    unsigned int end = 0;
+    for (const auto &field : fields)
+    {
+        if (field->getPosition() != UNKNOWN_FIELD_POSITION)
+            end = (std::max)(end, field->getPosition() + field->getDataLength());
+    }
+    return end;
+}
+}
+
 unsigned int CustomFormat::getDataLength() const
 {
-    unsigned int dataLength = 0;
-    for (std::list<std::shared_ptr<DataField>>::const_iterator i = d_fieldList.cbegin();
-         i != d_fieldList.cend(); ++i)
+    unsigned int dataLength = endOfPositionedFields(d_fieldList);
+    for (const auto &field : d_fieldList)
     {
-        unsigned int pos = (*i)->getPosition();
-        if (pos == UNKNOWN_FIELD_POSITION)
-        {
-            pos = dataLength;
-        }
-        unsigned int maxLength = pos + (*i)->getDataLength();
-        if (maxLength > dataLength)
-        {
-            dataLength = maxLength;
-        }
+        if (field->getPosition() == UNKNOWN_FIELD_POSITION)
+            dataLength += field->getDataLength();
     }
 
     return dataLength;
@@ -68,7 +74,7 @@ ByteVector CustomFormat::getLinearData() const
     BitsetStream data(getDataLength());
     std::list<std::shared_ptr<DataField>> sortedFieldList = d_fieldList;
     sortFields(sortedFieldList);
-    unsigned int lastpos = 0;
+    unsigned int nextpos = endOfPositionedFields(sortedFieldList);
     for (std::list<std::shared_ptr<DataField>>::const_iterator i =
              sortedFieldList.begin();
          i != sortedFieldList.end(); ++i)
@@ -77,11 +83,10 @@ ByteVector CustomFormat::getLinearData() const
         unsigned int pos = (*i)->getPosition();
         if (pos == UNKNOWN_FIELD_POSITION)
         {
-            pos = lastpos;
+            pos = nextpos;
+            nextpos += tmp.getBitSize();
         }
         data.writeAt(pos, tmp.getData(), 0, tmp.getBitSize());
-
-        lastpos = pos + tmp.getBitSize();
     }
     return data.getData();
 }
@@ -90,21 +95,30 @@ void CustomFormat::setLinearData(const ByteVector &data)
 {
     std::list<std::shared_ptr<DataField>> sortedFieldList = d_fieldList;
     sortFields(sortedFieldList);
-    unsigned int lastpos = 0;
-    for (std::list<std::shared_ptr<DataField>>::iterator i = sortedFieldList.begin();
-         i != sortedFieldList.end(); ++i)
+    unsigned int nextpos = endOfPositionedFields(sortedFieldList);
+    for (const auto &field : sortedFieldList)
     {
-        unsigned int pos = (*i)->getPosition();
-        if (pos == UNKNOWN_FIELD_POSITION)
+        if (field->getPosition() != UNKNOWN_FIELD_POSITION)
         {
-            (*i)->setPosition(lastpos);
+            field->setLinearData(data);
+            continue;
         }
-        (*i)->setLinearData(data);
-        if (pos == UNKNOWN_FIELD_POSITION)
+
+        field->setPosition(nextpos);
+        if (field->getPosition() == UNKNOWN_FIELD_POSITION)
+        {
+            // The field never has a position (TLV): give it the data from its first bit.
+            BitsetStream fieldData;
+            fieldData.concat(data, nextpos);
+            field->setLinearData(fieldData.getData());
+        }
+        else
+        {
+            field->setLinearData(data);
             // Reset position to the unknown flag
-            (*i)->setPosition(UNKNOWN_FIELD_POSITION);
-        pos = lastpos;
-        lastpos = pos + (*i)->getDataLength();
+            field->setPosition(UNKNOWN_FIELD_POSITION);
+        }
+        nextpos += field->getDataLength();
     }
 }
 

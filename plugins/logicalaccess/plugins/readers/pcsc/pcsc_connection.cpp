@@ -37,10 +37,12 @@ logicalaccess::PCSCConnection::~PCSCConnection()
     }
 }
 
-void logicalaccess::PCSCConnection::reconnect()
+void logicalaccess::PCSCConnection::reconnect(int action)
 {
     LONG lReturn =
-        SCardReconnect(handle_, share_mode_, protocol_, disposition, &active_protocol_);
+        SCardReconnect(handle_, share_mode_, protocol_,
+                       action > 0 ? static_cast<DWORD>(action) : disposition,
+                       &active_protocol_);
     if (lReturn != SCARD_S_SUCCESS)
     {
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,

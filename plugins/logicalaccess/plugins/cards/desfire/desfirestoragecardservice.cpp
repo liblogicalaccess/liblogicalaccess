@@ -180,7 +180,7 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
             std::invalid_argument,
             "WriteKey and MasterApplicationKey must be equal if WriteKey number is 0");
     }
-    if (dfAiToUse->readKeyno == 0 && dfAiToUse->readKey->isEmpty() && dfAiToUse->masterApplicationKey->isEmpty())
+    if (dfAiToUse->readKeyno == 0 && !dfAiToUse->readKey->isEmpty() && !dfAiToUse->masterApplicationKey->isEmpty())
     {
         EXCEPTION_ASSERT_WITH_LOG(*dfAiToUse->readKey == *dfAiToUse->masterApplicationKey,
                                   std::invalid_argument,
@@ -235,26 +235,15 @@ void DESFireStorageCardService::writeData(std::shared_ptr<Location> location,
     {
         if (createArbo && dfAiToWrite)
         {
-            int maxNbKeys = 0;
-            if (dfAiToWrite->readKeyno > dfAiToWrite->writeKeyno)
+            // 0xe is the free access, 0xf denies it.
+            int maxNbKeys = 1;
+            if (dfAiToWrite->readKeyno < 0xe)
             {
-                if (dfAiToWrite->readKeyno < 0xe)
-                {
-                    maxNbKeys = dfAiToWrite->readKeyno + 1;
-                }
+                maxNbKeys = (std::max)(maxNbKeys, dfAiToWrite->readKeyno + 1);
             }
-
-            if (maxNbKeys == 0)
+            if (dfAiToWrite->writeKeyno < 0xe)
             {
-                if (dfAiToWrite->writeKeyno < 0xe)
-                {
-                    maxNbKeys = dfAiToWrite->writeKeyno + 1;
-                }
-            }
-
-            if (maxNbKeys == 0)
-            {
-                maxNbKeys = 1;
+                maxNbKeys = (std::max)(maxNbKeys, dfAiToWrite->writeKeyno + 1);
             }
 
             if (!dfAiToWrite->uidKey->isEmpty())

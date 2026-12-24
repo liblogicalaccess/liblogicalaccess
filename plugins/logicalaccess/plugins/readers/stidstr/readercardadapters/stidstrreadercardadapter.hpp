@@ -114,7 +114,7 @@ class LLA_READERS_STIDSTR_API STidSTRReaderCardAdapter : public ISO7816ReaderCar
 
     void unsignMessage(ByteVector& data) const;
 
-    ByteVector cipherMessage(const ByteVector& data, bool includesIV = false);
+    ByteVector cipherMessage(const ByteVector& data, bool newIV = false);
 
     ByteVector uncipherMessage(const ByteVector& data);
 

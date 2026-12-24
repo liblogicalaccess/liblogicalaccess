@@ -25,6 +25,8 @@ class LLA_CARDS_MIFAREPLUS_API MifarePlusSL1AccessInfo : public MifareAccessInfo
 
     std::string getCardType() const override;
 
+    bool operator==(const AccessInfo &ai) const override;
+
     /**
      * Key for card authentication in SL1.
      */

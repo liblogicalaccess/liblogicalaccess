@@ -1,4 +1,5 @@
 #include <string>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/plugins/readers/osdp/osdpreaderprovider.hpp>
 
 extern "C" {
@@ -8,7 +9,7 @@ LLA_READERS_OSDP_API char *getLibraryName()
 }
 
 LLA_READERS_OSDP_API void
-getOSDPReader(std::shared_ptr<logicalaccess::OSDPReaderProvider> *rp)
+getOSDPReader(std::shared_ptr<logicalaccess::ReaderProvider> *rp)
 {
     if (rp != nullptr)
     {
@@ -19,23 +20,8 @@ getOSDPReader(std::shared_ptr<logicalaccess::OSDPReaderProvider> *rp)
 LLA_READERS_OSDP_API bool getReaderInfoAt(unsigned int index, char *readername,
                                           size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getOSDPReader;
-            sprintf(readername, READER_OSDP);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_OSDP, &getOSDPReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 }

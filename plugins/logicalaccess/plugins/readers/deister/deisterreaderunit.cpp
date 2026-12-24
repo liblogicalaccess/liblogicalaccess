@@ -161,6 +161,9 @@ std::shared_ptr<Chip> DeisterReaderUnit::getChipInAir()
     {
         if (pollBuf.size() > 0)
         {
+            EXCEPTION_ASSERT_WITH_LOG(pollBuf.size() >= 7 && pollBuf.size() - 7 >= pollBuf[6],
+                                      LibLogicalAccessException,
+                                      "Bad polling answer, too short");
             EXCEPTION_ASSERT_WITH_LOG(pollBuf[0] == 0x00, LibLogicalAccessException,
                                       "Bad polling answer, LOC byte");
             EXCEPTION_ASSERT_WITH_LOG(pollBuf[1] == 0x00, LibLogicalAccessException,

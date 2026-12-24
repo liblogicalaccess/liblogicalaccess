@@ -80,12 +80,18 @@ void OK5553ReaderUnit::setCardType(std::string cardType)
 bool OK5553ReaderUnit::waitInsertion(unsigned int maxwait)
 {
     bool inserted = false;
-    if (removalIdentifier.size() > 0)
+    if (d_nextChip)
     {
-        d_insertedChip =
-            createChip((d_card_type == CHIP_UNKNOWN) ? CHIP_GENERICTAG : d_card_type);
-        d_insertedChip->setChipIdentifier(removalIdentifier);
-        removalIdentifier.clear();
+        if (d_card_type == CHIP_UNKNOWN)
+        {
+            d_insertedChip = d_nextChip;
+        }
+        else
+        {
+            d_insertedChip = createChip(d_card_type);
+            d_insertedChip->setChipIdentifier(d_nextChip->getChipIdentifier());
+        }
+        d_nextChip.reset();
         inserted = true;
     }
     else
@@ -104,7 +110,7 @@ bool OK5553ReaderUnit::waitInsertion(unsigned int maxwait)
 bool OK5553ReaderUnit::waitRemoval(unsigned int maxwait)
 {
     bool removed = false;
-    removalIdentifier.clear();
+    d_nextChip.reset();
     if (d_insertedChip)
     {
         unsigned int currentWait = 0;
@@ -117,8 +123,8 @@ bool OK5553ReaderUnit::waitRemoval(unsigned int maxwait)
                 if (tmpId != d_insertedChip->getChipIdentifier())
                 {
                     d_insertedChip.reset();
-                    removalIdentifier = tmpId;
-                    removed           = true;
+                    d_nextChip = chip;
+                    removed    = true;
                 }
                 else
                 {

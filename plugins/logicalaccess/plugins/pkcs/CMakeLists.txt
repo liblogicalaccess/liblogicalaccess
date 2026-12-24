@@ -6,7 +6,9 @@ if (MSVC)
     add_definitions(-DVERSION_PRODUCTNAME_VALUE="${VERSION_PRODUCTNAME_VALUE}")
 endif ()
 
-set(SRCS libraryentry.cpp sessionpool.cpp)
+# pkcs11.h is the public domain header of https://github.com/latchset/pkcs11-headers
+# (public-domain/2.40).
+set(SRCS libraryentry.cpp pkcs11client.cpp sessionpool.cpp)
 
 add_library(
         pkcscryptounified
@@ -19,8 +21,9 @@ SET_TARGET_PROPERTIES(pkcscryptounified PROPERTIES VERSION ${LIBLOGICALACCESS_VE
 
 target_link_libraries(
         pkcscryptounified
-        cppkcs11::cppkcs11
         logicalaccess
+        logicalaccess-cryptolib
+        ${CMAKE_DL_LIBS}
 )
 
 install(FILES ${INCLUDE} DESTINATION include/logicalaccess/plugins/pkcs)

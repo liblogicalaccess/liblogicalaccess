@@ -1,3 +1,4 @@
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/plugins/cards/epass/epasschip.hpp>
 
 #include <logicalaccess/cards/chip.hpp>
@@ -21,21 +22,8 @@ LLA_CARDS_EPASS_API void getEPassChip(std::shared_ptr<logicalaccess::Chip> *chip
 LLA_CARDS_EPASS_API bool getChipInfoAt(unsigned int index, char *chipname,
                                        size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getEPassChip;
-            sprintf(chipname, CHIP_EPASS);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_EPASS, &getEPassChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

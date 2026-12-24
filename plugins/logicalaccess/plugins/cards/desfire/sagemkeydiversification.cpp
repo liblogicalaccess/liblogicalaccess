@@ -20,6 +20,8 @@ void SagemKeyDiversification::initDiversification(ByteVector identifier,
 {
     if (identifier.size() > 0)
     {
+        EXCEPTION_ASSERT_WITH_LOG(identifier.size() == 7, LibLogicalAccessException,
+                                  "This key diversification needs a 7-byte UID.");
         diversify.resize(2 * identifier.size() + 2);
         diversify[0] = 0xFF;
         memcpy(&diversify[1], &identifier[0], identifier.size());

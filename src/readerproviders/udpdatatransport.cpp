@@ -4,13 +4,14 @@
  * \brief UDP data transport.
  */
 
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/readerproviders/udpdatatransport.hpp>
 #include <logicalaccess/cards/readercardadapter.hpp>
 #include <logicalaccess/boost_version_types.hpp>
 
 #include <boost/foreach.hpp>
 #include <boost/optional.hpp>
-#include <boost/array.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <thread>
 
@@ -96,6 +97,8 @@ void UDPDataTransport::send(const ByteVector &data)
     if (data.size() > 0)
     {
         std::shared_ptr<boost::asio::ip::udp::socket> socket = getSocket();
+        EXCEPTION_ASSERT_WITH_LOG(socket, LibLogicalAccessException,
+                                  "The UDP socket is not connected.");
         socket->send(boost::asio::buffer(data));
     }
 }
@@ -104,6 +107,8 @@ ByteVector UDPDataTransport::receive(long int timeout)
 {
     ByteVector res;
     std::shared_ptr<boost::asio::ip::udp::socket> socket = getSocket();
+    EXCEPTION_ASSERT_WITH_LOG(socket, LibLogicalAccessException,
+                              "The UDP socket is not connected.");
 
     long int currentWait = 0;
     size_t lenav         = socket->available();
@@ -117,7 +122,7 @@ ByteVector UDPDataTransport::receive(long int timeout)
 
     if (lenav > 0)
     {
-        boost::array<char, 128> recv_buf;
+        ByteVector recv_buf(lenav);
         boost::asio::ip::udp::endpoint sender_endpoint;
         // TODO: Need to set up a timeout here !
         size_t len = socket->receive_from(boost::asio::buffer(recv_buf), sender_endpoint);

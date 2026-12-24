@@ -74,7 +74,7 @@ static void base64DecodeBlock(const unsigned char in[4], unsigned char out[3],
         }
     }
 
-    static char tin[4] = {0x00, 0x00, 0x00, 0x00};
+    char tin[4] = {0x00, 0x00, 0x00, 0x00};
 
     memcpy(tin, in, 4);
 
@@ -278,11 +278,8 @@ unsigned long BufferHelper::getUInt32(const ByteVector &buffer, size_t &offset)
 
 long BufferHelper::getInt32(const ByteVector &buffer, size_t &offset)
 {
-    long tmp = static_cast<long>(buffer[offset++]);
-    tmp |= static_cast<long>(buffer[offset++]) << 8;
-    tmp |= static_cast<long>(buffer[offset++]) << 16;
-    tmp |= static_cast<long>(buffer[offset++]) << 24;
-    return tmp;
+    // Through 32 bits, to keep the sign where long has 64 bits.
+    return static_cast<int32_t>(static_cast<uint32_t>(getUInt32(buffer, offset)));
 }
 
 void BufferHelper::setUInt64(ByteVector &buffer, const unsigned long long &value)

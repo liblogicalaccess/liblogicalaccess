@@ -70,9 +70,10 @@ setCryptoContextDESFireISO7816Commands(std::shared_ptr<logicalaccess::Commands> 
 {
     if (commands != nullptr && chip != nullptr)
     {
-        std::dynamic_pointer_cast<logicalaccess::DESFireChip>(*chip)
-            ->getCrypto()
-            ->setCryptoContext((*chip)->getChipIdentifier());
+        const auto desfireChip =
+            std::dynamic_pointer_cast<logicalaccess::DESFireChip>(*chip);
+        if (desfireChip && desfireChip->getCrypto())
+            desfireChip->getCrypto()->setCryptoContext(desfireChip->getChipIdentifier());
     }
 }
 
@@ -91,9 +92,10 @@ LLA_READERS_ISO7816_API void setCryptoContextDESFireEV1ISO7816Commands(
 {
     if (commands != nullptr && chip != nullptr)
     {
-        std::dynamic_pointer_cast<logicalaccess::DESFireChip>(*chip)
-            ->getCrypto()
-            ->setCryptoContext((*chip)->getChipIdentifier());
+        const auto desfireChip =
+            std::dynamic_pointer_cast<logicalaccess::DESFireChip>(*chip);
+        if (desfireChip && desfireChip->getCrypto())
+            desfireChip->getCrypto()->setCryptoContext(desfireChip->getChipIdentifier());
     }
 }
 

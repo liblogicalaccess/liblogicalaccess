@@ -33,7 +33,7 @@ target_link_libraries(libusbreaders
 		iso7816readers
 		logicalaccess
 		libusb::libusb
-		boost::boost
+		Boost::boost
 		)
 
 LLA_GENERATE_EXPORTS(LLA_READERS_LIBUSB)

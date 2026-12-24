@@ -8,11 +8,21 @@
 #include <logicalaccess/plugins/cards/iso7816/iso7816nfctag4cardservice.hpp>
 #include <logicalaccess/services/nfctag/ndefmessage.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <algorithm>
 
 #include <logicalaccess/plugins/cards/iso7816/iso7816commands.hpp>
 
 namespace logicalaccess
 {
+namespace
+{
+/// What writeCapabilityContainer() announces for READ BINARY and UPDATE BINARY.
+constexpr size_t MAX_READ_SIZE  = 0x3A;
+constexpr size_t MAX_WRITE_SIZE = 0x34;
+/// The offset of READ BINARY and UPDATE BINARY has 15 bits.
+constexpr size_t MAX_OFFSET = 0x7FFF;
+}
+
 void ISO7816NFCTag4CardService::writeCapabilityContainer(unsigned short isoFID,
                                                          unsigned short isoFIDNDEFFile,
                                                          unsigned short NDEFFileSize)
@@ -58,7 +68,15 @@ void ISO7816NFCTag4CardService::writeNDEFFile(ByteVector recordsData,
     data.insert(data.end(), recordsData.begin(), recordsData.end());
 
     iso7816cmd->selectFile(P1_SELECT_MF_DF_EF, P2_FIRST_RECORD, isoFIDNDEFFile);
-    iso7816cmd->updateBinary(data, 0, isoFIDNDEFFile);
+    EXCEPTION_ASSERT_WITH_LOG(data.size() <= MAX_OFFSET, LibLogicalAccessException,
+                              "The NDEF message is too long.");
+    // The file is selected: no short file identifier, for the offsets over 255.
+    for (size_t offset = 0; offset < data.size(); offset += MAX_WRITE_SIZE)
+    {
+        const size_t size = (std::min)(MAX_WRITE_SIZE, data.size() - offset);
+        iso7816cmd->updateBinary(
+            ByteVector(data.begin() + offset, data.begin() + offset + size), offset, 0);
+    }
 }
 
 void ISO7816NFCTag4CardService::writeNDEFFile(std::shared_ptr<NdefMessage> records,
@@ -73,17 +91,26 @@ ISO7816NFCTag4CardService::readNDEFFile(const ByteVector &appDFName,
 {
     std::shared_ptr<ISO7816Commands> iso7816command = getISO7816Commands();
 
-    size_t length = 0x02;
-
 	iso7816command->selectFile(P1_SELECT_BY_DFNAME, P2_FIRST_RECORD, appDFName);
 	iso7816command->selectFile(P1_SELECT_MF_DF_EF, P2_FIRST_RECORD, isoFIDNDEFFile);
-    ByteVector data = iso7816command->readBinary(length, 0, isoFIDNDEFFile);
+    ByteVector data = iso7816command->readBinary(2, 0, 0);
 
-    if (length != 0x02)
+    if (data.size() != 0x02)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "Cannot read NDEF Length");
-    length = (data[0] << 8) | data[1];
-    data   = iso7816command->readBinary(length, 2, isoFIDNDEFFile);
+    const size_t length = (data[0] << 8) | data[1];
+    EXCEPTION_ASSERT_WITH_LOG(length + 2 <= MAX_OFFSET, LibLogicalAccessException,
+                              "The NDEF message is too long.");
+    data.clear();
+    while (data.size() < length)
+    {
+        const ByteVector part = iso7816command->readBinary(
+            (std::min)(MAX_READ_SIZE, length - data.size()), 2 + data.size(), 0);
+        EXCEPTION_ASSERT_WITH_LOG(!part.empty() && part.size() <= length - data.size(),
+                                  LibLogicalAccessException,
+                                  "Cannot read the NDEF message.");
+        data.insert(data.end(), part.begin(), part.end());
+    }
     return std::make_shared<NdefMessage>(data);
 }
 

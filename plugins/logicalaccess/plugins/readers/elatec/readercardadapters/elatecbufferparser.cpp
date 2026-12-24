@@ -16,7 +16,12 @@ ElatecBufferParser::getValidBuffer(boost::circular_buffer<unsigned char> &circul
     if (circular_buffer.size() >= 5)
     {
         unsigned char buflength = circular_buffer[0];
-        if (circular_buffer.size() >= buflength)
+        if (buflength < 5)
+        {
+            // Not the start of an answer
+            circular_buffer.pop_front();
+        }
+        else if (circular_buffer.size() >= buflength)
         {
             result.assign(circular_buffer.begin(), circular_buffer.begin() + buflength);
             circular_buffer.erase(circular_buffer.begin(),

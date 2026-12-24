@@ -18,6 +18,8 @@
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
+#include <chrono>
+#include <thread>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/date_time.hpp>
 #include <boost/property_tree/xml_parser.hpp>
@@ -103,7 +105,7 @@ struct libusb_device* LibUSBReaderUnit::look_for_device(uint16_t vendor_id, uint
             int r = libusb_get_device_descriptor(devices[i], &desc);
             if (r >= 0)
             {
-                if ((vendor_id <= 0 || desc.idVendor == vendor_id) || (product_id <= 0 || desc.idProduct == product_id))
+                if ((vendor_id <= 0 || desc.idVendor == vendor_id) && (product_id <= 0 || desc.idProduct == product_id))
                 {
                     mdevice = devices[i];
                     libusb_ref_device(mdevice);
@@ -130,10 +132,10 @@ bool LibUSBReaderUnit::waitInsertion(unsigned int maxwait)
         boost::posix_time::ptime maxDate =
             currentDate + boost::posix_time::milliseconds(maxwait);
 
-        while (d_tmp_device == nullptr && currentDate < maxDate)
+        while (d_tmp_device == nullptr && (maxwait == 0 || currentDate < maxDate))
         {
             struct libusb_device *device = look_for_device(d_vendor_id, d_product_id);
-            if (d_tmp_device != nullptr)
+            if (device != nullptr)
             {
                 LOG(DEBUGS) << "Found matching device with Vendor ID " << d_vendor_id << " and Product ID " << d_product_id;
                 d_tmp_device = device;

@@ -36,7 +36,7 @@ bool MifareSpringCardCommands::loadKey(unsigned char keyno, MifareKeyType keytyp
     bool r = false;
     ByteVector vector_key = key->getData();
 
-    unsigned char keyindex = 0x00;
+    unsigned char keyindex = keyno; // See authenticate()
     if (keytype == KT_KEY_B)
     {
         keyindex = 0x10 + keyno;

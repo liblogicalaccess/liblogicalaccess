@@ -137,13 +137,13 @@ std::shared_ptr<OSDPChannel> OSDPCommands::poll() const
     {
         if (data.size() >= sizeof(t_carddata_raw) - OSDP_EVENT_MAX_LEN && data.size() <= sizeof(t_carddata_raw))
         {
-            s_carddata_raw carddata;
+            s_carddata_raw carddata = {};
             memcpy(&carddata, &data[0], data.size());
             
             if (carddata.bitCount > 0)
             {
                 uint16_t byteCount = (carddata.bitCount + 7) / 8;
-                if (byteCount <= OSDP_EVENT_MAX_LEN)
+                if (byteCount <= data.size() - (sizeof(t_carddata_raw) - OSDP_EVENT_MAX_LEN))
                 {
                     ByteVector tmp_csn(carddata.data, carddata.data + byteCount);
                     if (handleCardEvent != nullptr)
@@ -162,10 +162,10 @@ std::shared_ptr<OSDPChannel> OSDPCommands::poll() const
     {
         if (data.size() >= sizeof(t_carddata_fmt) - OSDP_EVENT_MAX_LEN && data.size() <= sizeof(t_carddata_fmt))
         {
-            s_carddata_fmt carddata;
+            s_carddata_fmt carddata = {};
             memcpy(&carddata, &data[0], data.size());
             
-            if (carddata.characterCount > 0 && carddata.characterCount <= OSDP_EVENT_MAX_LEN)
+            if (carddata.characterCount > 0 && carddata.characterCount <= data.size() - (sizeof(t_carddata_fmt) - OSDP_EVENT_MAX_LEN))
             {
                 ByteVector tmp_csn(carddata.data, carddata.data + carddata.characterCount);
                 if (carddata.readDirection == ReadDirection::ReverseRead)
@@ -225,10 +225,10 @@ std::shared_ptr<OSDPChannel> OSDPCommands::poll() const
     {
         if (data.size() >= sizeof(t_keypad) - OSDP_EVENT_MAX_LEN && data.size() <= sizeof(t_keypad))
         {
-            s_keypad keypad;
+            s_keypad keypad = {};
             memcpy(&keypad, &data[0], data.size());
             
-            if (keypad.digitCount > 0 && keypad.digitCount <= OSDP_EVENT_MAX_LEN)
+            if (keypad.digitCount > 0 && keypad.digitCount <= data.size() - (sizeof(t_keypad) - OSDP_EVENT_MAX_LEN))
             {
                 if (handleKeypadEvent != nullptr)
                 {
@@ -414,6 +414,8 @@ std::shared_ptr<OSDPChannel> OSDPCommands::buz(s_buz_cmd &led) const
 
 std::shared_ptr<OSDPChannel> OSDPCommands::text(s_text_cmd &text) const
 {
+    EXCEPTION_ASSERT_WITH_LOG(text.length <= OSDP_CMD_TEXT_MAX_LEN, std::invalid_argument,
+                              "The text is too long.");
     m_channel->setCommandsType(OSDP_TEXT);
     auto textptr = reinterpret_cast<unsigned char*>(&text);
     ByteVector textConfig(textptr, textptr + (sizeof(s_text_cmd) - (OSDP_CMD_TEXT_MAX_LEN - text.length)));

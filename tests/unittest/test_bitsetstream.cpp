@@ -293,3 +293,48 @@ TEST(bitset_tests, append_x_bits)
     bs.append(0b11111110, 0, 7);
     ASSERT_EQ(0b11111111, bs.getData().at(0));
 }
+
+TEST(bitset_tests, write_across_bytes_keeps_the_other_bits)
+{
+    // Every position and length, compared with a string of bits.
+    const unsigned char value = 0xB5;
+    for (unsigned int pos = 0; pos < 16; ++pos)
+        for (unsigned int start = 0; start < 8; ++start)
+            for (unsigned int length = 1; start + length <= 8 && pos + length <= 24; ++length)
+            {
+                BitsetStream stream;
+                stream.concat({0xA5, 0x3C, 0x99});
+                std::string expected = stream.toString();
+                for (unsigned int i = 0; i < length; ++i)
+                    expected[pos + i] = ((value >> (7 - start - i)) & 1) ? '1' : '0';
+                stream.writeAt(pos, value, start, length);
+                ASSERT_EQ(expected, stream.toString()) << pos << " " << start << " " << length;
+            }
+}
+
+TEST(bitset_tests, insert_shifts_the_following_bits)
+{
+    const unsigned char value = 0xB5;
+    for (unsigned int pos = 0; pos <= 20; ++pos)
+        for (unsigned int length = 1; length <= 8; ++length)
+        {
+            BitsetStream stream;
+            stream.concat({0xA5, 0x3C, 0x90}, 0, 20);
+            std::string expected = stream.toString();
+            std::string bits;
+            for (unsigned int i = 0; i < length; ++i)
+                bits += ((value >> (7 - i)) & 1) ? '1' : '0';
+            expected.insert(pos, bits);
+            stream.insert(pos, value, 0, length);
+            ASSERT_EQ(expected, stream.toString()) << pos << " " << length;
+        }
+}
+
+TEST(bitset_tests, all_bits)
+{
+    BitsetStream stream;
+    stream.append(0xFF, 0, 5);
+    ASSERT_TRUE(stream.all());
+    stream.append(0x00, 0, 1);
+    ASSERT_FALSE(stream.all());
+}

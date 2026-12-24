@@ -99,7 +99,7 @@ std::shared_ptr<SAMKucEntry> SAMAV1ISO7816Commands::getKUCEntry(unsigned char ku
     ByteVector result = transmit(cmd_vector);
 
     if (result.size() == 12 &&
-        (result[result.size() - 2] == 0x90 || result[result.size() - 1] == 0x00))
+        (result[result.size() - 2] == 0x90 && result[result.size() - 1] == 0x00))
     {
         SAMKUCEntryStruct kucentrys;
         memcpy(&kucentrys, &result[0], sizeof(SAMKUCEntryStruct));
@@ -123,17 +123,14 @@ void SAMAV1ISO7816Commands::changeKeyEntry(
     unsigned char proMas = keyentry->getUpdateMask();
 
     size_t buffer_size  = SAM_KEY_BUFFER_SIZE + sizeof(KeyEntryAV1Information);
-    unsigned char *data = new unsigned char[buffer_size]();
+    ByteVector vectordata(buffer_size);
 
-    memcpy(data, keyentry->getData(), SAM_KEY_BUFFER_SIZE);
-    memcpy(data + SAM_KEY_BUFFER_SIZE, &keyentry->getKeyEntryInformation(),
+    memcpy(vectordata.data(), keyentry->getData(), SAM_KEY_BUFFER_SIZE);
+    memcpy(vectordata.data() + SAM_KEY_BUFFER_SIZE, &keyentry->getKeyEntryInformation(),
            sizeof(KeyEntryAV1Information));
 
     ByteVector iv;
     iv.resize(16, 0x00);
-
-    ByteVector vectordata(data, data + buffer_size);
-    delete[] data;
 
     ByteVector encdatalittle;
 
@@ -150,8 +147,8 @@ void SAMAV1ISO7816Commands::changeKeyEntry(
 
     ByteVector result = transmit(cmd_vector);
 
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "changeKeyEntry failed.");
 }
 
@@ -178,8 +175,8 @@ void SAMAV1ISO7816Commands::authenticateHost_AES_3K3DES(std::shared_ptr<DESFireK
     cmd_vector.insert(cmd_vector.end() - 1, data.begin(), data.end());
 
     ByteVector result = transmit(cmd_vector);
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0xaf))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0xaf)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "authenticateHost_AES_3K3DES P1 failed.");
 
@@ -192,8 +189,8 @@ void SAMAV1ISO7816Commands::authenticateHost_AES_3K3DES(std::shared_ptr<DESFireK
     cmd_vector.insert(cmd_vector.end() - 1, encRndAB.begin(), encRndAB.end());
 
     result = transmit(cmd_vector);
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "authenticateHost_AES_3K3DES P2 failed.");
 
@@ -215,8 +212,8 @@ void SAMAV1ISO7816Commands::authenticateHostDES(std::shared_ptr<DESFireKey> key,
 
     ByteVector result = transmit(cmd_vector);
 
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0xaf))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0xaf)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "authenticateHostDES P1 failed.");
 
@@ -233,6 +230,8 @@ void SAMAV1ISO7816Commands::authenticateHostDES(std::shared_ptr<DESFireKey> key,
 
     cipher->decipher(encRNB, RndB, cipherkey, iv, false);
 
+    EXCEPTION_ASSERT_WITH_LOG(RndB.size() == 8, LibLogicalAccessException,
+                              "Invalid SAM authentication challenge length.");
     // Create RNB'
     ByteVector rndB1;
     rndB1.insert(rndB1.end(), RndB.begin() + 1, RndB.begin() + RndB.size());
@@ -263,8 +262,8 @@ void SAMAV1ISO7816Commands::authenticateHostDES(std::shared_ptr<DESFireKey> key,
     cmd_vector.insert(cmd_vector.end() - 1, encRndAB.begin(), encRndAB.end());
 
     result = transmit(cmd_vector);
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "authenticateHostDES P2 failed.");
 
@@ -278,7 +277,7 @@ void SAMAV1ISO7816Commands::authenticateHostDES(std::shared_ptr<DESFireKey> key,
     rndA1.push_back(rndA[0]);
 
     // Check if RNDA is our
-    if (!equal(dencRndA1.begin(), dencRndA1.end(), rndA1.begin()))
+    if (dencRndA1 != rndA1)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "authenticateHostDES Final Check failed.");
 
@@ -321,8 +320,8 @@ void SAMAV1ISO7816Commands::changeKUCEntry(unsigned char kucno,
     cmd_vector.insert(cmd_vector.end(), encdatalittle.begin(), encdatalittle.end());
     ByteVector result = transmit(cmd_vector);
 
-    if (result.size() >= 2 &&
-        (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+    if (result.size() < 2 ||
+        result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "changeKUCEntry failed.");
 }
 }

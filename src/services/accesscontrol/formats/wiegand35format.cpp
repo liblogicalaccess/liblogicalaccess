@@ -214,7 +214,6 @@ void Wiegand35Format::setLinearData(const ByteVector &data)
 size_t Wiegand35Format::getFormatLinearData(ByteVector &data) const
 {
     size_t retLength = sizeof(d_formatLinear);
-    data.reserve(retLength);
 
     if (data.size() >= retLength)
     {

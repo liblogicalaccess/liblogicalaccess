@@ -48,7 +48,9 @@ void MifareNFCTagCardService::writeNDEF(std::shared_ptr<NdefMessage> records)
 
 void MifareNFCTagCardService::eraseNDEF()
 {
-    eraseNfc(2);
+    // The message can use several sectors.
+    const auto key = std::make_shared<MifareKey>(EMPTY_SECTOR_KEY);
+    eraseNfc(key, key);
 }
 
 
@@ -63,7 +65,7 @@ std::vector<std::shared_ptr<NfcData> > MifareNFCTagCardService::readNFC()
     aiToWrite->madKeyB.reset(new logicalaccess::MifareKey(MAD_KEY));
     aiToWrite->madGPB = 0xC1;
 
-	return readNFC(aiToWrite, 2);
+    return readNFC(aiToWrite); // The message can use several sectors.
 }
 
 std::vector<std::shared_ptr<NfcData> > MifareNFCTagCardService::readNFC(std::shared_ptr<AccessInfo> ai, unsigned int sector)
@@ -83,13 +85,18 @@ std::vector<std::shared_ptr<NfcData> > MifareNFCTagCardService::readNFC(std::sha
     ByteVector madSector = getMifareChip()->getMifareCommands()->readSector(0, 1, std::make_shared<MifareKey>(MAD_KEY), aiToWrite->madKeyB, sab);
     MifareAccessInfo::SectorAccessBits sab2;
     sab2.setNfcConfiguration();
+    auto readNFCSector = [&](unsigned int nfcSector) {
+      ByteVector smallBuffer = getMifareChip()->getMifareCommands()->readSector(nfcSector, 0, keyNdefSector, aiToWrite->keyB, sab, true);
+      EXCEPTION_ASSERT_WITH_LOG(smallBuffer.size() == 64, LibLogicalAccessException,
+                                "The sector is not complete.");
+      const ByteVector trailer(smallBuffer.begin() + 54, smallBuffer.begin() + 58);
+      smallBuffer.resize(48);
+      if (trailer == ByteVector({0x7F, 0x07, 0x88, 0x40}))
+        bigBuffer[nfcSector] = smallBuffer;
+    };
     if (sector != 0)
     {
-      ByteVector smallBuffer = getMifareChip()->getMifareCommands()->readSector(sector, 0, keyNdefSector, aiToWrite->keyB, sab, true);
-      ByteVector trailer(smallBuffer.begin() + 54, smallBuffer.end() - 6 );
-      smallBuffer.erase(smallBuffer.begin() + 48, smallBuffer.end());
-      if (trailer[0] == 0x7F && trailer[1] == 0x07 && trailer[2] == 0x88 && trailer[3] == 0x40)
-        bigBuffer[sector] = smallBuffer;
+      readNFCSector(sector);
     }
     else
     {
@@ -97,11 +104,7 @@ std::vector<std::shared_ptr<NfcData> > MifareNFCTagCardService::readNFC(std::sha
       {
         if (madSector[i] == 0x03 && madSector[i + 1] == 0xE1)
         {
-          ByteVector smallBuffer = getMifareChip()->getMifareCommands()->readSector(i / 2, 0,keyNdefSector, aiToWrite->keyB, sab, true);
-          ByteVector trailer(smallBuffer.begin() + 54, smallBuffer.end() - 6 );
-          smallBuffer.erase(smallBuffer.begin() + 48, smallBuffer.end());
-          if (trailer[0] == 0x7F && trailer[1] == 0x07 && trailer[2] == 0x88 && trailer[3] == 0x40)
-            bigBuffer[i / 2] = smallBuffer;
+          readNFCSector(i / 2);
         }
       }
     }
@@ -118,7 +121,11 @@ std::vector<std::shared_ptr<NfcData> > MifareNFCTagCardService::readNFC(std::sha
       int size = _memoryList[i].size;
       if (bigBuffer.count(sector) > 0)
       {
-        bigBuffer[sector].erase(bigBuffer[sector].begin() + byte, bigBuffer[sector].begin() + byte + size);
+        // The position comes from the card.
+        ByteVector &buffer = bigBuffer[sector];
+        const size_t begin = (std::min)(static_cast<size_t>(byte), buffer.size());
+        const size_t end   = (std::min)(begin + size, buffer.size());
+        buffer.erase(buffer.begin() + begin, buffer.begin() + end);
       }
     }
     ByteVector finalBuffer;
@@ -347,11 +354,11 @@ void MifareNFCTagCardService::writeInfo(int baseAddr, std::shared_ptr<MifareKey>
   aiToWrite->madKeyB.reset(new MifareKey(keyB->getData()));
   aiToWrite->madGPB = 0xC1;
 
-  int endSector = static_cast<int>((baseAddr + tmpBuffer.size()) / 64);
-  if (((baseAddr + tmpBuffer.size()) / 16) % 4 == 3)
-    endSector++;
-  if  ((baseAddr / 16) % 4 == 3)
-    endSector++;
+  if (tmpBuffer.empty())
+    return;
+  // 48 bytes per sector, the trailer isn't used.
+  int endSector = location->sector +
+      static_cast<int>((location->block * 16 + tmpBuffer.size() - 1) / 48);
   while (endSector >= location->sector)
   {
     /*
@@ -400,11 +407,11 @@ void MifareNFCTagCardService::writeInfo(int baseAddr, std::shared_ptr<MifareAcce
   newAiToWrite->madKeyB.reset(new MifareKey(aiToWrite->madKeyB->getData()));
   newAiToWrite->madGPB = 0xC1;
 
-  int endSector = static_cast<int>((baseAddr + tmpBuffer.size()) / 64);
-  if (((baseAddr + tmpBuffer.size()) / 16) % 4 == 3)
-    endSector++;
-  if  ((baseAddr / 16) % 4 == 3)
-    endSector++;
+  if (tmpBuffer.empty())
+    return;
+  // 48 bytes per sector, the trailer isn't used.
+  int endSector = location->sector +
+      static_cast<int>((location->block * 16 + tmpBuffer.size() - 1) / 48);
   while (endSector >= location->sector)
   {
     /*

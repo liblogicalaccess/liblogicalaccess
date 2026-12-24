@@ -12,6 +12,8 @@
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/readers/libusb/libusbreaderunit.hpp>
 #include <libusb.h>
+#include <chrono>
+#include <thread>
 
 namespace logicalaccess
 {
@@ -78,7 +80,7 @@ void YubikeyDataTransport::send(const std::vector<unsigned char> &data)
             /* When the Yubikey clears the SLOT_WRITE_FLAG, the
              * next part can be sent.
              */
-            yk_wait_for_key_status(frame.slot, WAIT_FOR_WRITE_FLAG, 0, false, SLOT_WRITE_FLAG);
+            yk_wait_for_key_status(frame.slot, 0, WAIT_FOR_WRITE_FLAG, false, SLOT_WRITE_FLAG);
             usb_write(std::vector<unsigned char>(repbuf, repbuf + FEATURE_RPT_SIZE), REPORT_TYPE_FEATURE, 0);
         }
     }
@@ -106,7 +108,7 @@ std::vector<unsigned char> YubikeyDataTransport::receive(size_t readlen, long in
 	/* The first part of the response was read by yk_wait_for_key_status(). We need
 	 * to copy it to buf.
 	 */
-    buf.insert(buf.end(), data.begin(), data.end());
+    buf.insert(buf.end(), data.begin(), data.end() - 1); // Without the status
 	bytes_read += data.size() - 1;
 
 	while (bytes_read + FEATURE_RPT_SIZE <= readlen || readlen == 0) {
@@ -139,7 +141,7 @@ std::vector<unsigned char> YubikeyDataTransport::receive(size_t readlen, long in
 				return buf;
 			}
 
-			buf.insert(buf.end(), data.begin(), data.end());
+			buf.insert(buf.end(), data.begin(), data.end() - 1); // Without the status
 			bytes_read += data.size() - 1;
 		} else {
 			/* Reset read mode of Yubikey before returning. */
@@ -189,7 +191,7 @@ std::vector<unsigned char> YubikeyDataTransport::yk_wait_for_key_status(uint8_t 
 	slot = 0;
 
 	while (slept_time < max_time_ms) {
-		Sleep(sleepval);
+		std::this_thread::sleep_for(std::chrono::milliseconds(sleepval));
 		slept_time += sleepval;
 		/* exponential backoff, up to 500 ms */
 		sleepval *= 2;

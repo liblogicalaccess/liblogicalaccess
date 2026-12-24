@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <logicalaccess/services/nfctag/nfcdata.hpp>
 #include <logicalaccess/services/nfctag/ndefmessage.hpp>
+#include <logicalaccess/services/nfctag/textrecord.hpp>
 #include <logicalaccess/services/nfctag/lockcontroltlv.hpp>
 #include <logicalaccess/services/nfctag/memorycontroltlv.hpp>
 
@@ -70,13 +71,13 @@ TEST(test_nfc_data, test_memorycontrol_to_tlv)
 
 TEST(test_nfc_data, test_tlv_to_memorycontrol)
 {
-  std::vector<uint8_t> tlv = {0x02, 0x03, 0x8E, 0x04, 0x40};
+  std::vector<uint8_t> tlv = {0x02, 0x03, 0x8E, 0x04, 0x04};
   std::shared_ptr<logicalaccess::MemoryControlTlv> mem = std::dynamic_pointer_cast<logicalaccess::MemoryControlTlv>(logicalaccess::NfcData::tlvToData(tlv)[0]);
 
   ASSERT_FALSE(mem == nullptr);
   ASSERT_EQ(tlv[2], mem->getByteAddr());
   ASSERT_EQ(tlv[3], mem->getSize());
-  ASSERT_EQ(tlv[4] >> 4, mem->getBytesPerPage());
+  ASSERT_EQ(tlv[4] & 0x0F, mem->getBytesPerPage());
 }
 
 // NDEF specification: type, identifier, then payload.
@@ -407,4 +408,18 @@ TEST(test_nfc_data, test_lock_control_tlv_before_a_long_message)
   const auto single = logicalaccess::NdefMessage::TLVToNdefMessage(tlv);
   ASSERT_NE(nullptr, single);
   ASSERT_EQ(message->encode(), single->encode());
+}
+
+TEST(test_nfc_data, test_types_are_only_well_known_with_their_tnf)
+{
+    using namespace logicalaccess;
+    // A type "T" which is not the one of the NFC Forum, with the payload of a text record.
+    for (const unsigned char tnf : {0x01, 0x04})
+    {
+        NdefMessage message(ByteVector({static_cast<unsigned char>(0xD0 | tnf), 0x01, 0x04,
+                                        'T', 0x02, 'e', 'n', 'A'}));
+        ASSERT_EQ(1u, message.getRecords().size());
+        EXPECT_EQ(tnf == 0x01, std::dynamic_pointer_cast<TextRecord>(
+                                   message.getRecords()[0]) != nullptr);
+    }
 }

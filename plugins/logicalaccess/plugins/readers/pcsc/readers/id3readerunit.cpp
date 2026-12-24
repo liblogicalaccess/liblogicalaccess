@@ -103,7 +103,7 @@ bool ID3ReaderUnit::process_insertion(const std::string &cardType, unsigned int 
 
     // Now that we are hopefully connected to something, we try to find
     // the card we meant to use.
-    while (etc.elapsed() < maxwait)
+    while (maxwait == 0 || etc.elapsed() < maxwait)
     {
         if (select_correct_card())
             return true;
@@ -242,7 +242,7 @@ ByteVector ID3ReaderUnit::APDUWrapperGuard::Adapter::adaptAnswer(const ByteVecto
     EXCEPTION_ASSERT_WITH_LOG(res.size() >= 2, LibLogicalAccessException,
                               "Response is too short.");
     // Check for PCSC status code first.
-    if (res[res.size() - 2] != 0x90 && res[res.size() - 1] != 0x00)
+    if (res[res.size() - 2] != 0x90 || res[res.size() - 1] != 0x00)
         THROW_EXCEPTION_WITH_LOG(
             LibLogicalAccessException,
             "ID3ReaderUnit Proprietary adapter had PCSC error code.");

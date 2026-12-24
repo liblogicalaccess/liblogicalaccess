@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include <iomanip>
+#include <vector>
 
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderunit.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
@@ -66,10 +67,10 @@ bool PCSCReaderProvider::refreshReaderList()
     DWORD rdlen = 0;
     if (SCARD_S_SUCCESS == SCardListReaders(d_scc, nullptr, (char *)nullptr, &rdlen))
     {
-        char *rdnames = new char[rdlen];
-        if (SCARD_S_SUCCESS == SCardListReaders(d_scc, nullptr, rdnames, &rdlen))
+        std::vector<char> rdnames(rdlen + 2);
+        if (SCARD_S_SUCCESS == SCardListReaders(d_scc, nullptr, rdnames.data(), &rdlen))
         {
-            char *rdname = rdnames;
+            char *rdname = rdnames.data();
 
             while (rdname[0] != '\0')
             {
@@ -86,7 +87,6 @@ bool PCSCReaderProvider::refreshReaderList()
 
             r = true;
         }
-        delete[] rdnames;
     }
 
     return r;
@@ -114,10 +114,10 @@ std::vector<std::string> PCSCReaderProvider::getReaderGroupList() const
     DWORD rdlen = 0;
     if (SCARD_S_SUCCESS == SCardListReaderGroups(d_scc, (char *)nullptr, &rdlen))
     {
-        char *rdnames = new char[rdlen];
-        if (SCARD_S_SUCCESS == SCardListReaderGroups(d_scc, rdnames, &rdlen))
+        std::vector<char> rdnames(rdlen + 2);
+        if (SCARD_S_SUCCESS == SCardListReaderGroups(d_scc, rdnames.data(), &rdlen))
         {
-            char *rdname = rdnames;
+            char *rdname = rdnames.data();
 
             while (rdname[0] != '\0')
             {
@@ -128,7 +128,6 @@ std::vector<std::string> PCSCReaderProvider::getReaderGroupList() const
                 rdname += strlen(rdname) + 1;
             }
         }
-        delete[] rdnames;
     }
 
     return groupList;

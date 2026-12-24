@@ -38,6 +38,11 @@ namespace logicalaccess
      m_type = type;
    }
 
+   int NfcData::positionToByteAddr(unsigned char position, unsigned char bytesPerPage)
+   {
+      return (position >> 4) * (1 << bytesPerPage) + (position & 0x0F);
+   }
+
    bool NfcData::readTlvLength(const ByteVector &tlv, size_t &index, size_t &length)
    {
       if (index >= tlv.size())
@@ -80,6 +85,8 @@ namespace logicalaccess
               messageList.push_back(lock);
               i += tlv[i] + 1;
             }
+            else
+              i = tlv.size(); // truncated, nothing more can be read
             break;
           case 0x02: // Memory control
           {
@@ -90,6 +97,8 @@ namespace logicalaccess
               messageList.push_back(mem);
               i += tlv[i] + 1;
             }
+            else
+              i = tlv.size(); // truncated, nothing more can be read
             break;
           }
           default: // Proprietary or unknown

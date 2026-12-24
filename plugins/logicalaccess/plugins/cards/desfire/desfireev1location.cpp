@@ -68,6 +68,11 @@ bool DESFireEV1Location::operator==(const Location &location) const
     if (!dfLocation)
         return false;
 
+    if (aid != dfLocation->aid || file != dfLocation->file ||
+        byte_ != dfLocation->byte_ || securityLevel != dfLocation->securityLevel ||
+        useEV1 != dfLocation->useEV1 || useISO7816 != dfLocation->useISO7816)
+        return false;
+
     return ((!useEV1 || (cryptoMethod == dfLocation->cryptoMethod &&
                          (!useISO7816 || (applicationFID == dfLocation->applicationFID &&
                                           fileFID == dfLocation->fileFID)))));

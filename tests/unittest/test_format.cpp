@@ -26,12 +26,15 @@
 #include "logicalaccess/bufferhelper.hpp"
 #include "logicalaccess/myexception.hpp"
 #include "logicalaccess/services/accesscontrol/formats/customformat/stringdatafield.hpp"
+#include "logicalaccess/services/accesscontrol/formats/customformat/tlvdatafield.hpp"
+#include "logicalaccess/services/accesscontrol/encodings/bigendiandatarepresentation.hpp"
 #include "logicalaccess/services/accesscontrol/encodings/littleendiandatarepresentation.hpp"
 #include "logicalaccess/services/accesscontrol/encodings/nodatarepresentation.hpp"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/services/accesscontrol/encodings/bcdnibbledatatype.hpp>
+#include <logicalaccess/services/accesscontrol/encodings/binarydatatype.hpp>
 
 using namespace logicalaccess;
 
@@ -692,4 +695,248 @@ TEST(test_format_utils, computed_fields_save_and_reload)
     field->setChecksumType(CHECKSUM_CRC_A);
     EXPECT_FALSE(checksum->checkSkeleton(field));
     EXPECT_FALSE(checksum->checkSkeleton(parityField(17, {0, 5, 300})));
+}
+
+TEST(test_format_utils, short_skeletons_are_refused)
+{
+    // Formats with a skeleton: it must not be read past its end.
+    const std::vector<std::shared_ptr<Format>> formats = {
+        std::make_shared<Wiegand26Format>(), std::make_shared<Wiegand34WithFacilityFormat>(),
+        std::make_shared<Wiegand35Format>(), std::make_shared<Wiegand37WithFacilityFormat>(),
+        std::make_shared<Wiegand37WithFacilityRightParity2Format>(),
+        std::make_shared<ASCIIFormat>()};
+    for (const auto &format : formats)
+    {
+        EXPECT_THROW(format->setSkeletonLinearData({}), LibLogicalAccessException);
+        ByteVector skeleton;
+        skeleton.resize((format->getSkeletonLinearData(skeleton) + 7) / 8);
+        ASSERT_FALSE(skeleton.empty());
+        format->getSkeletonLinearData(skeleton);
+        EXPECT_NO_THROW(format->setSkeletonLinearData(skeleton));
+    }
+}
+
+TEST(test_format_utils, fields_without_position_come_last)
+{
+    // Whatever their order, they must not overwrite the ones with a position.
+    std::vector<std::shared_ptr<DataField>> fields = {
+        binaryField(UNKNOWN_FIELD_POSITION, {0xAA}), binaryField(8, {0xBB}),
+        binaryField(0, {0xCC})};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto format = customFormat(fields);
+        EXPECT_EQ(24u, format->getDataLength());
+        EXPECT_EQ((ByteVector{0xCC, 0xBB, 0xAA}), format->getLinearData());
+        std::rotate(fields.begin(), fields.begin() + 1, fields.end());
+    }
+}
+
+TEST(test_format_utils, numbers_of_every_length)
+{
+    const std::vector<std::shared_ptr<DataRepresentation>> representations = {
+        std::make_shared<BigEndianDataRepresentation>(),
+        std::make_shared<LittleEndianDataRepresentation>(),
+        std::make_shared<NoDataRepresentation>()};
+    for (auto representation : representations)
+        for (unsigned int length = 1; length <= 64; ++length)
+            for (unsigned int position : {0, 3, 8})
+                for (unsigned long long value :
+                     {0x5AULL, 0x0123456789ABCDEFULL, 0x8000000000000001ULL, ~0ULL})
+                {
+                    value &= ~0ULL >> (64 - length);
+                    auto number = std::make_shared<NumberDataField>();
+                    number->setDataRepresentation(representation);
+                    number->setPosition(position);
+                    number->setDataLength(length);
+                    number->setValue(value);
+                    // The next field must not change.
+                    auto next   = binaryField(position + length, {0xA5});
+                    auto format = customFormat({number, next});
+
+                    const auto data = format->getLinearData();
+                    number->setValue(0);
+                    next->setValue({0x00});
+                    format->setLinearData(data);
+                    ASSERT_EQ(value, static_cast<unsigned long long>(number->getValue()))
+                        << representation->getName() << " " << length << " " << position;
+                    ASSERT_EQ(ByteVector{0xA5}, next->getValue());
+                }
+}
+
+TEST(test_format_utils, little_endian_numbers_with_a_partial_byte)
+{
+    // 0x256 on 10 bits: 0x56, then the two highest bits.
+    for (std::shared_ptr<DataRepresentation> representation :
+         std::vector<std::shared_ptr<DataRepresentation>>{
+             std::make_shared<LittleEndianDataRepresentation>(),
+             std::make_shared<NoDataRepresentation>()})
+    {
+        auto number = std::make_shared<NumberDataField>();
+        number->setDataRepresentation(representation);
+        number->setPosition(0);
+        number->setDataLength(10);
+        number->setValue(0x256);
+        EXPECT_EQ((ByteVector{0x56, 0x80}), customFormat({number})->getLinearData());
+    }
+}
+
+TEST(test_format_utils, binary_and_text_of_every_length)
+{
+    const ByteVector value = {0x5A, 0xC3, 0x96, 0xF1};
+    const std::vector<std::shared_ptr<DataRepresentation>> representations = {
+        std::make_shared<BigEndianDataRepresentation>(),
+        std::make_shared<LittleEndianDataRepresentation>(),
+        std::make_shared<NoDataRepresentation>()};
+    for (auto representation : representations)
+        for (unsigned int length = 1; length <= 32; ++length)
+        {
+            BitsetStream expected;
+            expected.concat(value, 0, length);
+
+            auto binary = binaryField(0, value);
+            binary->setDataLength(length);
+            binary->setDataRepresentation(representation);
+            auto text = std::make_shared<StringDataField>();
+            text->setPosition(length);
+            text->setDataLength(length);
+            text->setDataRepresentation(representation);
+            text->setRawValue(value);
+            auto next   = binaryField(2 * length, {0xA5});
+            auto format = customFormat({binary, text, next});
+
+            const auto data = format->getLinearData();
+            binary->setValue({});
+            text->setRawValue({});
+            next->setValue({});
+            format->setLinearData(data);
+            ASSERT_EQ(expected.getData(), binary->getValue())
+                << representation->getName() << " " << length;
+            ASSERT_EQ(expected.getData(), text->getRawValue())
+                << representation->getName() << " " << length;
+            ASSERT_EQ(ByteVector{0xA5}, next->getValue());
+        }
+}
+
+TEST(test_format_utils, tlv_fields_come_after_the_positioned_ones)
+{
+    auto first  = std::make_shared<TLVDataField>(static_cast<unsigned char>(0x01));
+    auto second = std::make_shared<TLVDataField>(static_cast<unsigned char>(0x02));
+    first->setValue("AB");
+    second->setValue("C");
+    auto fixed  = binaryField(0, {0xCC});
+    auto format = customFormat({first, fixed, second});
+
+    const ByteVector expected = {0xCC, 0x01, 0x02, 'A', 'B', 0x02, 0x01, 'C'};
+    ASSERT_EQ(expected, format->getLinearData());
+    ASSERT_EQ(64u, format->getDataLength());
+
+    first->setValue("xx");
+    second->setValue("x");
+    fixed->setValue({0x00});
+    format->setLinearData(expected);
+    EXPECT_EQ("AB", first->getValue());
+    EXPECT_EQ("C", second->getValue());
+    EXPECT_EQ(ByteVector{0xCC}, fixed->getValue());
+}
+
+TEST(test_format_utils, numbers_with_little_endian_bits)
+{
+    const std::vector<std::shared_ptr<DataRepresentation>> representations = {
+        std::make_shared<BigEndianDataRepresentation>(),
+        std::make_shared<LittleEndianDataRepresentation>(),
+        std::make_shared<NoDataRepresentation>()};
+    std::shared_ptr<DataType> type = std::make_shared<BinaryDataType>();
+    type->setBitDataRepresentationType(ET_LITTLEENDIAN);
+
+    for (auto representation : representations)
+    {
+        auto number = std::make_shared<NumberDataField>();
+        number->setPosition(0);
+        number->setDataType(type);
+        number->setDataRepresentation(representation);
+        for (unsigned int length = 1; length <= 64; ++length)
+            for (unsigned long long value :
+                 {1ULL, 0x5AULL, 0x0123456789ABCDEFULL, 0x8000000000000001ULL, ~0ULL})
+            {
+                value &= ~0ULL >> (64 - length);
+                number->setDataLength(length);
+                number->setValue(value);
+                auto format     = customFormat({number});
+                const auto data = format->getLinearData();
+                number->setValue(0);
+                format->setLinearData(data);
+                ASSERT_EQ(value, static_cast<unsigned long long>(number->getValue()))
+                    << representation->getName() << " " << length;
+            }
+
+        // The bits are reversed in each byte, the order of the bytes doesn't change.
+        number->setDataLength(16);
+        number->setValue(0x0102);
+        EXPECT_EQ(representation->getType() == ET_BIGENDIAN ? (ByteVector{0x80, 0x40})
+                                                            : (ByteVector{0x40, 0x80}),
+                  customFormat({number})->getLinearData());
+    }
+}
+
+TEST(test_format_utils, binary_type_with_parity)
+{
+    BinaryDataType type;
+    type.setRightParityType(PT_ODD);
+    BitsetStream data = type.convert(0x5A, 8);
+    EXPECT_EQ(9u, data.getBitSize());
+    EXPECT_EQ(0x5AULL, type.revert(data, 8));
+}
+
+TEST(test_format_utils, bcd_nibbles_of_every_length)
+{
+    const std::vector<std::shared_ptr<DataRepresentation>> representations = {
+        std::make_shared<BigEndianDataRepresentation>(),
+        std::make_shared<LittleEndianDataRepresentation>(),
+        std::make_shared<NoDataRepresentation>()};
+    for (auto representation : representations)
+        for (auto bitOrder : {ET_BIGENDIAN, ET_LITTLEENDIAN})
+        {
+            std::shared_ptr<DataType> type = std::make_shared<BCDNibbleDataType>();
+            type->setBitDataRepresentationType(bitOrder);
+            auto number = std::make_shared<NumberDataField>();
+            number->setDataType(type);
+            number->setDataRepresentation(representation);
+            unsigned long long value = 0;
+            for (unsigned int digit = 1; digit <= 15; ++digit)
+            {
+                value = value * 10 + digit % 10;
+                number->setPosition(3);
+                number->setDataLength(4 * digit);
+                number->setValue(value);
+                auto next       = binaryField(3 + 4 * digit, {0xA5});
+                auto format     = customFormat({number, next});
+                const auto data = format->getLinearData();
+                number->setValue(0);
+                next->setValue({});
+                format->setLinearData(data);
+                ASSERT_EQ(value, static_cast<unsigned long long>(number->getValue()))
+                    << representation->getName() << " " << bitOrder << " " << digit;
+                ASSERT_EQ(ByteVector{0xA5}, next->getValue());
+            }
+        }
+}
+
+TEST(test_format_utils, bcd_nibbles_with_an_odd_number_of_digits)
+{
+    std::shared_ptr<DataType> type = std::make_shared<BCDNibbleDataType>();
+    auto number                    = std::make_shared<NumberDataField>();
+    number->setPosition(0);
+    number->setDataType(type);
+    number->setDataLength(20);
+    number->setValue(12345);
+
+    // Like the even lengths, the bytes are swapped: 5, 34, 12.
+    std::shared_ptr<DataRepresentation> representation =
+        std::make_shared<BigEndianDataRepresentation>();
+    number->setDataRepresentation(representation);
+    EXPECT_EQ((ByteVector{0x53, 0x41, 0x20}), customFormat({number})->getLinearData());
+
+    representation = std::make_shared<LittleEndianDataRepresentation>();
+    number->setDataRepresentation(representation);
+    EXPECT_EQ((ByteVector{0x12, 0x34, 0x50}), customFormat({number})->getLinearData());
 }

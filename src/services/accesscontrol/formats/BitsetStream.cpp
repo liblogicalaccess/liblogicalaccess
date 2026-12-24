@@ -128,30 +128,17 @@ void BitsetStream::writeAt(unsigned int pos, unsigned char data,
     if (pos >= _pos)
         throw std::out_of_range("Cannot write at this position.");
 
-    unsigned int block  = pos / 8;
-    unsigned int offset = pos % 8;
+    if (pos + readLength > stream.size() * 8)
+        throw std::out_of_range("Cannot write past the end of the stream.");
 
-    if ((8 - offset) >= readLength)
+    for (unsigned int i = 0; i < readLength; ++i)
     {
-        unsigned char save = stream[block] >> (8 - offset) << (8 - offset);
-        stream[block] = (((stream[block] << offset << readLength & 0xFF) >> readLength) |
-                         (data << readPosStart & 0xFF)) >>
-                            offset |
-                        save;
-    }
-    else
-    {
-        stream[block] = stream[block] >> (8 - pos % 8) << (8 - pos % 8);
-        stream[block] |= ((data >> (8 - (readPosStart + readLength)))
-                              << ((8 - (readPosStart + readLength)) + readPosStart) &
-                          0xFF) >>
-                         offset;
-        block++;
-        stream[block] = (stream[block] << (pos % 8) & 0xFF) >> (pos % 8);
-        stream[block] |= ((data >> (8 - (readPosStart + readLength)))
-                              << ((8 - (readPosStart + readLength)) + readPosStart) &
-                          0xFF)
-                         << (8 - offset);
+        const unsigned int target = pos + i;
+        const unsigned char mask  = static_cast<unsigned char>(0x80 >> (target % 8));
+        if ((data >> (7 - (readPosStart + i))) & 0x01)
+            stream[target / 8] |= mask;
+        else
+            stream[target / 8] &= static_cast<unsigned char>(~mask);
     }
 }
 
@@ -198,37 +185,13 @@ void BitsetStream::insert(unsigned int pos, unsigned char data, unsigned int rea
     if (pos > _pos)
         throw std::out_of_range("Invalid start position.");
 
-    if (pos == _pos)
-    {
-        append(data, readPosStart, readLength);
-    }
-    else
-    {
-        unsigned int last  = static_cast<unsigned int>(stream.size()) - 1;
-        unsigned int block = pos / 8;
-        if (_pos % 8 < readLength)
-        {
-            stream.push_back(0);
-            stream[last + 1] = stream[last] << (8 - readLength) & 0xFF;
-        }
-
-        for (unsigned int i = last; i != block; i--)
-        {
-            unsigned int a = stream[i] >> readLength;
-            unsigned int b = stream[i - 1] << (8 - readLength);
-            stream[i]      = a + b;
-        }
-
-        if (_pos % 8 > readLength)
-        {
-            unsigned char save = (stream[block] >> (8 - pos % 8) & 0xFF) << (8 - pos % 8);
-            stream[block] =
-                ((stream[block] << (pos % 8) & 0xFF) >> (pos % 8) >> readLength & 0xFF) |
-                save;
-        }
-        writeAt(pos, data, readPosStart, readLength);
-        _pos += readLength;
-    }
+    BitsetStream result;
+    if (pos > 0)
+        result.concat(stream, 0, pos);
+    result.append(data, readPosStart, readLength);
+    if (pos < _pos)
+        result.concat(stream, pos, _pos - pos);
+    *this = result;
 }
 
 void BitsetStream::insert(unsigned int pos, ByteVector const &data,
@@ -241,16 +204,13 @@ void BitsetStream::insert(unsigned int pos, ByteVector const &data,
     if (pos > _pos)
         throw std::out_of_range("Invalid start position.");
 
-    unsigned int i = readPosStart / 8;
-    while ((int)readLength > 0)
-    {
-        insert(pos, data[i], readPosStart % 8,
-               (readLength + readPosStart > 8) ? 8 - readPosStart % 8 : readLength);
-        pos += (readLength + readPosStart > 8) ? 8 - readPosStart % 8 : readLength;
-        readPosStart = 0;
-        readLength -= (8 - readLength % 8);
-        i++;
-    }
+    BitsetStream result;
+    if (pos > 0)
+        result.concat(stream, 0, pos);
+    result.concat(data, readPosStart, readLength);
+    if (pos < _pos)
+        result.concat(stream, pos, _pos - pos);
+    *this = result;
 }
 
 ByteVector BitsetStream::getData() const
@@ -357,8 +317,8 @@ bool BitsetStream::any() const
 
 bool BitsetStream::all() const
 {
-    for (unsigned int i = 0; i < stream.size(); i++)
-        if (stream[i] != 1)
+    for (unsigned int i = 0; i < _pos; i++)
+        if (!test(i))
             return false;
     return true;
 }

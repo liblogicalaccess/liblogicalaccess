@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/generictag/generictagchip.hpp>
 #include <logicalaccess/plugins/cards/generictag/lla_cards_generictag_api.hpp>
@@ -43,30 +44,18 @@ setTagIdBitsLengthOfGenericTagChip(std::shared_ptr<logicalaccess::Chip> *chip,
 {
     if (chip != nullptr)
     {
-        std::dynamic_pointer_cast<logicalaccess::GenericTagChip>(*chip)
-            ->setTagIdBitsLength(bits);
+        const auto genericTag =
+            std::dynamic_pointer_cast<logicalaccess::GenericTagChip>(*chip);
+        if (genericTag)
+            genericTag->setTagIdBitsLength(bits);
     }
 }
 
 LLA_CARDS_GENERICTAG_API bool getChipInfoAt(unsigned int index, char *chipname,
                                             size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getGenericTagChip;
-            sprintf(chipname, CHIP_GENERICTAG);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_GENERICTAG, &getGenericTagChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

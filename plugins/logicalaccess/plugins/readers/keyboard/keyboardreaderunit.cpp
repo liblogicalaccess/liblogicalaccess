@@ -5,6 +5,7 @@
  */
 
 #include <logicalaccess/plugins/readers/keyboard/keyboardreaderunit.hpp>
+#include <cstring>
 
 #include <iostream>
 #include <iomanip>
@@ -162,7 +163,7 @@ ByteVector KeyboardReaderUnit::getChipInAir(unsigned int maxwait)
 
                 if (process)
                 {
-                    ret.erase(ret.begin(), ret.begin() + (prefix.size() - 1));
+                    ret.erase(ret.begin(), ret.begin() + prefix.size());
                 }
             }
         }
@@ -216,7 +217,7 @@ ByteVector KeyboardReaderUnit::getChipInAir(unsigned int maxwait)
         else
         {
             std::string tmp(ret.begin(), ret.end());
-            convert = strtoul(tmp.c_str(), nullptr, 16);
+            convert = strtoull(tmp.c_str(), nullptr, 16);
         }
 
         ret.clear();
@@ -245,7 +246,7 @@ bool KeyboardReaderUnit::waitInputChar(char &c, unsigned int maxwait) const
 #ifdef _WINDOWS
     DWORD res = WaitForSingleObject(getKeyboardReaderProvider()->hKbdEvent,
                                     (maxwait == 0) ? INFINITE : maxwait);
-    if (res == WAIT_OBJECT_0)
+    if (res == WAIT_OBJECT_0 && getKeyboardReaderProvider()->sKeyboard != nullptr)
     {
         LOG(LogLevel::INFOS) << "Keyboard event detected!";
 
@@ -310,10 +311,10 @@ bool KeyboardReaderUnit::connectToReader()
     // Just make a filter on input devices
     if (getKeyboardReaderProvider()->sKeyboard != nullptr)
     {
-        strcpy(getKeyboardReaderProvider()->sKeyboard->selectedDeviceName,
-               getName().c_str());
-        strcpy(getKeyboardReaderProvider()->sKeyboard->keyboardLayout,
-               getKeyboardConfiguration()->getKeyboardLayout().c_str());
+        strncpy_s(getKeyboardReaderProvider()->sKeyboard->selectedDeviceName,
+                  getName().c_str(), _TRUNCATE);
+        strncpy_s(getKeyboardReaderProvider()->sKeyboard->keyboardLayout,
+                  getKeyboardConfiguration()->getKeyboardLayout().c_str(), _TRUNCATE);
         ret = true;
     }
 #endif

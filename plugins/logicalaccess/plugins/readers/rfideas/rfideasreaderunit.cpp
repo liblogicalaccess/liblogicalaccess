@@ -53,8 +53,9 @@ RFIDeasReaderUnit::RFIDeasReaderUnit()
 
 RFIDeasReaderUnit::~RFIDeasReaderUnit()
 {
-    uninitExternFct();
+    // The disconnection is a function of the library.
     uninitReaderCnx();
+    uninitExternFct();
 }
 
 void RFIDeasReaderUnit::initExternFct()
@@ -306,7 +307,8 @@ std::shared_ptr<Chip> RFIDeasReaderUnit::createChip(std::string type)
 
             *(void **)(&setagfct) = LibraryManager::getInstance()->getFctFromName(
                 "setTagIdBitsLengthOfGenericTagChip", LibraryManager::CARDS_TYPE);
-            setagfct(&chip, d_lastTagIdBitsLength);
+            if (setagfct)
+                setagfct(&chip, d_lastTagIdBitsLength);
         }
         else
             return chip;

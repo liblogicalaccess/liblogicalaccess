@@ -31,6 +31,11 @@ typedef bool(CDECL_WIN32_ *getobjectinfoat)(unsigned int, char *, size_t, void *
 class IDynLibrary
 {
   public:
+    IDynLibrary() = default;
+    // The library is unloaded by the destructor: a copy would unload it twice.
+    IDynLibrary(const IDynLibrary &) = delete;
+    IDynLibrary &operator=(const IDynLibrary &) = delete;
+
     virtual ~IDynLibrary()
     {
     }

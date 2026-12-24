@@ -136,22 +136,22 @@ class LLA_READERS_PRIVATE_KEYBOARD_API KeyboardReaderProvider : public ReaderPro
     ReaderList d_readers;
 
 #ifdef _WINDOWS
-    HANDLE shKeyboard;
+    HANDLE shKeyboard = nullptr;
 
     HANDLE hWatchThrd;
 
     std::string sharedGuid;
 
   public:
-    KeyboardSharedStruct *sKeyboard;
+    KeyboardSharedStruct *sKeyboard = nullptr;
 
-    HANDLE hKbdEvent;
+    HANDLE hKbdEvent = nullptr;
 
-    HANDLE hKbdEventProcessed;
+    HANDLE hKbdEventProcessed = nullptr;
 
-    HANDLE hHostEvent;
+    HANDLE hHostEvent = nullptr;
 
-    HANDLE hStillAliveEvent;
+    HANDLE hStillAliveEvent = nullptr;
 
     SessionHookMap processHookedSessions;
 

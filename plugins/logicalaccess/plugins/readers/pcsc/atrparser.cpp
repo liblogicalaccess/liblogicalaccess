@@ -200,7 +200,7 @@ std::string ATRParser::check_from_atr() const
     size_t atrlen = atr_.size();
     if (atrlen == 0)
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "ATR is missing.");
-    const uint8_t *atr = &atr_[0];
+    const uint8_t *atr = atr_.data();
 
     if (atr && (atrlen > 0))
     {
@@ -261,7 +261,7 @@ std::string ATRParser::check_from_atr() const
 std::string ATRParser::check_generic_from_atr() const
 {
     size_t atrlen      = atr_.size();
-    const uint8_t *atr = &atr_[0];
+    const uint8_t *atr = atr_.data();
 
     EXCEPTION_ASSERT_WITH_LOG(atrlen >= 2, LibLogicalAccessException,
                               "The ATR length must be at least 2 bytes long (TS + T0).");
@@ -385,7 +385,9 @@ std::string ATRParser::check_generic_from_atr() const
         }
     }
 
-    // Historical bytes
+    // Historical bytes: T0 may announce more than what was received.
+    if (historicalBytesLength > atrlen - y)
+        historicalBytesLength = static_cast<unsigned char>(atrlen - y);
     if (historicalBytesLength > 0)
     {
         bool isStorageCard = false;
@@ -416,7 +418,8 @@ std::string ATRParser::check_generic_from_atr() const
             if (aidIndicator == 0x4F)
             {
                 unsigned int w = 0;
-                EXCEPTION_ASSERT_WITH_LOG(length >= 5, LibLogicalAccessException,
+                EXCEPTION_ASSERT_WITH_LOG(length >= 5 && x + length <= historicalBytesLength,
+                                          LibLogicalAccessException,
                                           "Bad internal historical buffer. Too "
                                           "short to retrieve the RID.");
                 unsigned char pcscRID[5] = {0xA0, 0x00, 0x00, 0x03, 0x06};

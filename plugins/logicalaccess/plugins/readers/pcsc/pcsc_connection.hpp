@@ -30,10 +30,11 @@ class LLA_READERS_PCSC_API PCSCConnection
     /**
      * Reconnect the PCSC connection.
      *
-     * @param action_on_reconnect is one the define from the SCard library
-     * that control the behaviour of the reconnect.
+     * @param action is one the define from the SCard library
+     * that control the behaviour of the reconnect. The disposition of the connection is
+     * used if it is not positive.
      */
-    void reconnect();
+    void reconnect(int action = 0);
 
     /**
      * Check for a PCSC error in error_flag.

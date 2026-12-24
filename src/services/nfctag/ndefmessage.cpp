@@ -87,13 +87,14 @@ NdefMessage::NdefMessage(const ByteVector &data) : NfcData(NDEF_MESSAGE )
                          "The buffer size is too small (5).");
         recordPayload = ByteVector(data.begin() + index, data.begin() + index + payloadLength);
         index += payloadLength;
-        if (recordType.size() != 0 && recordType == ByteVector({0x54}))
+        // These types only have this meaning among the ones the NFC Forum defines.
+        if (recordTnf == TNF_WELL_KNOWN && recordType == ByteVector({0x54}))
         {
           std::shared_ptr<TextRecord> tr = std::make_shared<TextRecord>();
           tr->init(recordTnf, recordType, recordId, recordPayload);
           record = tr;
         }
-        else if (recordType.size() != 0 && recordType == ByteVector({0x55}))
+        else if (recordTnf == TNF_WELL_KNOWN && recordType == ByteVector({0x55}))
         {
           std::shared_ptr<UriRecord> ur = std::make_shared<UriRecord>();
           ur->init(recordTnf, recordType, recordId, recordPayload);

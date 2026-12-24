@@ -7,9 +7,36 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/yubikeyiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/iso7816iso7816commands.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
 
 namespace logicalaccess
 {
+namespace
+{
+ByteVector computeHMAC(YubikeyHMAC algorithm, const ByteVector &key, const ByteVector &data)
+{
+    const EVP_MD *md = nullptr;
+    switch (algorithm & 0x0F) // The high nibble is the type, HOTP or TOTP
+    {
+    case HMAC_SHA1: md   = EVP_sha1(); break;
+    case HMAC_SHA256: md = EVP_sha256(); break;
+    case HMAC_SHA512: md = EVP_sha512(); break;
+    default:
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "Unknown HMAC algorithm.");
+    }
+
+    ByteVector result(EVP_MAX_MD_SIZE);
+    unsigned int length = 0;
+    EXCEPTION_ASSERT_WITH_LOG(HMAC(md, key.data(), static_cast<int>(key.size()), data.data(),
+                                   data.size(), result.data(), &length) != nullptr,
+                              LibLogicalAccessException, "Cannot compute the HMAC.");
+    result.resize(length);
+    return result;
+}
+}
+
 YubikeyISO7816Commands::YubikeyISO7816Commands()
     : YubikeyCommands(CMD_YUBIKEYISO7816)
 {
@@ -118,20 +145,21 @@ void YubikeyISO7816Commands::oath_put(const ByteVector& name, YubikeyHMAC algori
     extkey.insert(extkey.begin(), static_cast<uint8_t>(algorithm));
     key_tlv->value(extkey);
     tlvs.push_back(key_tlv);
+
+    auto data = TLV::value_tlvs(tlvs);
     if (property != PROP_NONE)
     {
-        auto prop_tlv = std::make_shared<TLV>(YUBIKEY_TLV_PROPERTY);
-        prop_tlv->value(static_cast<uint8_t>(property));
-        tlvs.push_back(prop_tlv);
+        // Not a TLV: the property has no length.
+        data.push_back(YUBIKEY_TLV_PROPERTY);
+        data.push_back(static_cast<uint8_t>(property));
     }
     if (imf.size() > 0)
     {
         auto imf_tlv = std::make_shared<TLV>(YUBIKEY_TLV_IMF);
         imf_tlv->value(imf);
-        tlvs.push_back(imf_tlv);
+        const ByteVector imf_data = imf_tlv->compute();
+        data.insert(data.end(), imf_data.begin(), imf_data.end());
     }
-    
-    auto data = TLV::value_tlvs(tlvs);
     getISO7816ReaderCardAdapter()->sendAPDUCommand(
         ISO7816_CLA_ISO_COMPATIBLE, YUBIKEY_INS_PUT, 0x00, 0x00,
         static_cast<unsigned char>(data.size()), data);
@@ -151,13 +179,25 @@ void YubikeyISO7816Commands::oath_setCode(YubikeyHMAC algorithm, const ByteVecto
 {
     std::vector<TLVPtr> tlvs;
     auto key_tlv = std::make_shared<TLV>(YUBIKEY_TLV_KEY);
-    ByteVector extkey = key;
-    extkey.insert(extkey.begin(), static_cast<uint8_t>(algorithm));
-    key_tlv->value(extkey);
     tlvs.push_back(key_tlv);
-    auto challenge_tlv = std::make_shared<TLV>(YUBIKEY_TLV_CHALLENGE);
-    challenge_tlv->value(challenge);
-    tlvs.push_back(challenge_tlv);
+    if (key.empty())
+    {
+        // An empty key removes the authentication.
+        key_tlv->value(ByteVector());
+    }
+    else
+    {
+        ByteVector extkey = key;
+        extkey.insert(extkey.begin(), static_cast<uint8_t>(algorithm));
+        key_tlv->value(extkey);
+        auto challenge_tlv = std::make_shared<TLV>(YUBIKEY_TLV_CHALLENGE);
+        challenge_tlv->value(challenge);
+        tlvs.push_back(challenge_tlv);
+        // Prove that we compute the same response as the key.
+        auto response_tlv = std::make_shared<TLV>(YUBIKEY_TLV_FULL_RESPONSE);
+        response_tlv->value(computeHMAC(algorithm, key, challenge));
+        tlvs.push_back(response_tlv);
+    }
     
     auto data = TLV::value_tlvs(tlvs);
     getISO7816ReaderCardAdapter()->sendAPDUCommand(
@@ -192,8 +232,18 @@ void YubikeyISO7816Commands::oath_reset()
 
 YubikeyCalculateResponse YubikeyISO7816Commands::oath_calculate(const ByteVector& name, const ByteVector& challenge, bool truncate)
 {
+    std::vector<TLVPtr> params;
+    auto name_tlv = std::make_shared<TLV>(YUBIKEY_TLV_NAME);
+    name_tlv->value(name);
+    params.push_back(name_tlv);
+    auto challenge_tlv = std::make_shared<TLV>(YUBIKEY_TLV_CHALLENGE);
+    challenge_tlv->value(challenge);
+    params.push_back(challenge_tlv);
+
+    auto data   = TLV::value_tlvs(params);
     auto result = getISO7816ReaderCardAdapter()->sendAPDUCommand(
-        ISO7816_CLA_ISO_COMPATIBLE, YUBIKEY_INS_CALCULATE, 0x00, truncate ? 0x01 : 0x00);
+        ISO7816_CLA_ISO_COMPATIBLE, YUBIKEY_INS_CALCULATE, 0x00, truncate ? 0x01 : 0x00,
+        static_cast<unsigned char>(data.size()), data);
     auto tlvs = TLV::parse_tlvs(result.getData(), true);
     YubikeyCalculateResponse response;
     ByteVector rspdata;

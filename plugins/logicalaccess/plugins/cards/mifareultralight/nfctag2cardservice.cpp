@@ -213,7 +213,7 @@ std::vector<std::shared_ptr<NfcData>> NFCTag2CardService::readData()
             fillMemoryList(data);
             unsigned int size = static_cast<unsigned int>(data.size());
             int r;
-            for (unsigned int i = 0; i != size; i++)
+            for (unsigned int i = 0; i < size; i++)
             {
               if ((r = checkForReservedArea(i + 16)) != -1)
                 i += r;

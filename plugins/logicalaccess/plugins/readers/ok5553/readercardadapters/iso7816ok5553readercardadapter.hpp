@@ -39,25 +39,24 @@ class LLA_READERS_OK5553_API ISO7816OK5553ReaderCardAdapter
     /**
      * \brief Send an APDU command to the reader.
      */
-    virtual ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
+    ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
                                        unsigned char p1, unsigned char p2,
-                                       unsigned char lc, const unsigned char *data,
-                                       size_t datalen, unsigned char le);
+                                       unsigned char lc, const ByteVector &data,
+                                       unsigned char le) override;
 
     /**
      * \brief Send an APDU command to the reader.
      */
-    virtual ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
+    ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
                                        unsigned char p1, unsigned char p2,
-                                       unsigned char lc, const unsigned char *data,
-                                       size_t datalen);
+                                       unsigned char lc, const ByteVector &data) override;
 
     /**
      * \brief Send an APDU command to the reader.
      */
-    virtual ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
+    ISO7816Response sendAPDUCommand(unsigned char cla, unsigned char ins,
                                        unsigned char p1, unsigned char p2,
-                                       const unsigned char *data, size_t datalen);
+                                       const ByteVector &data) override;
     /**
      * \brief Send an APDU command to the reader without data and result.
      */

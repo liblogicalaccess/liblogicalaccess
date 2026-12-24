@@ -245,8 +245,8 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
 
         ByteVector result = transmit(cmd_vector);
 
-        if (result.size() >= 2 &&
-            (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+        if (result.size() < 2 ||
+            result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                      "disableKeyEntry failed.");
     }
@@ -258,8 +258,8 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
 
         ByteVector result = transmit(cmd_vector);
 
-        if (result.size() >= 2 &&
-            (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+        if (result.size() < 2 ||
+            result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "dumpSessionKey failed.");
 
         return ByteVector(result.begin(), result.end() - 2);
@@ -441,9 +441,11 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
         iv.reset(new openssl::AESInitializationVector(
             openssl::AESInitializationVector::createFromData(emptyIV)));
         cipher->decipher(result.getData(), SAMrndA, *symkey.get(), *iv.get(), false);
-        SAMrndA.insert(SAMrndA.begin(), SAMrndA.end() - 2, SAMrndA.end());
+        EXCEPTION_ASSERT_WITH_LOG(SAMrndA.size() == 16, LibLogicalAccessException,
+                                  "Invalid SAM authentication verification length.");
+        std::rotate(SAMrndA.rbegin(), SAMrndA.rbegin() + 2, SAMrndA.rend());
 
-        if (!equal(SAMrndA.begin(), SAMrndA.begin() + 16, rndA.begin()))
+        if (SAMrndA != rndA)
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                      "lockUnlock P3 RndA from SAM is invalide.");
     }
@@ -456,8 +458,8 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
 
         ByteVector result = transmit(cmd_vector);
 
-        if (result.size() >= 2 &&
-            (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+        if (result.size() < 2 ||
+            result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                      "selectApplication failed.");
     }
@@ -506,9 +508,11 @@ class LLA_READERS_ISO7816_API SAMISO7816Commands : public SAMCommands<T, S>
 
         ByteVector result = transmit(cmd_vector);
 
-        if (result.size() >= 2 &&
-            (result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00))
+        if (result.size() < 2 ||
+            result[result.size() - 2] != 0x90 || result[result.size() - 1] != 0x00)
         {
+            EXCEPTION_ASSERT_WITH_LOG(result.size() >= 2, LibLogicalAccessException,
+                                      "changeKeyPICC failed: no status.");
             char tmp[64];
             sprintf(tmp, "changeKeyPICC failed (%x %x).", result[result.size() - 2],
                     result[result.size() - 1]);

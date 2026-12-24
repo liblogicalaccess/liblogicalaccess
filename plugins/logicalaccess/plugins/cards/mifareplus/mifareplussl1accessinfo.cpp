@@ -31,6 +31,14 @@ std::string MifarePlusSL1AccessInfo::getDefaultXmlNodeName() const
     return "MifarePlusSL1AccessInfo";
 }
 
+bool MifarePlusSL1AccessInfo::operator==(const AccessInfo &ai) const
+{
+    const auto *other = dynamic_cast<const MifarePlusSL1AccessInfo *>(&ai);
+    return other != nullptr && MifareAccessInfo::operator==(ai) &&
+           (aesAuthKey == other->aesAuthKey ||
+            (aesAuthKey && other->aesAuthKey && *aesAuthKey == *other->aesAuthKey));
+}
+
 std::string MifarePlusSL1AccessInfo::getCardType() const
 {
     return "MifarePlusSL1";

@@ -41,6 +41,13 @@ namespace logicalaccess
      */
     static bool readTlvLength(const ByteVector &tlv, size_t &index, size_t &length);
 
+    /**
+     * \brief Get the byte address of a lock or memory control TLV.
+     * \param position The position byte: page address (high nibble) and byte offset.
+     * \param bytesPerPage The number of bytes per page, as a power of two.
+     */
+    static int positionToByteAddr(unsigned char position, unsigned char bytesPerPage);
+
     char m_type;
   };
 }

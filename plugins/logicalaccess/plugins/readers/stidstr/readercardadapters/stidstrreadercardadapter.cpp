@@ -232,7 +232,7 @@ void STidSTRReaderCardAdapter::unsignMessage(ByteVector& data) const
                         << BufferHelper::getHex(data);
 }
 
-ByteVector STidSTRReaderCardAdapter::cipherMessage(const ByteVector& data, bool includesIV)
+ByteVector STidSTRReaderCardAdapter::cipherMessage(const ByteVector& data, bool newIV)
 {
     LOG(LogLevel::COMS) << "Need to cipher data ! Ciphering with AES...";
     LOG(LogLevel::COMS) << "Message before ciphering {"
@@ -242,7 +242,7 @@ ByteVector STidSTRReaderCardAdapter::cipherMessage(const ByteVector& data, bool 
     tmpData.resize((data.size() + 15) / 16 * 16, 0x00);
 
     ByteVector iv;
-    if (includesIV)
+    if (newIV)
     {
         // SSCP v2: a new IV for every frame, and nothing predictable in the padding.
         fillWithRandom(tmpData, data.size());
@@ -259,10 +259,8 @@ ByteVector STidSTRReaderCardAdapter::cipherMessage(const ByteVector& data, bool 
     {
         d_lastIV = ByteVector(encProcessedMsg.end() - 16, encProcessedMsg.end());
     }
-    if (includesIV)
-    {
-        encProcessedMsg.insert(encProcessedMsg.end(), iv.begin(), iv.end());
-    }
+    // The reader needs the IV with both versions of the protocol.
+    encProcessedMsg.insert(encProcessedMsg.end(), iv.begin(), iv.end());
 
     LOG(LogLevel::COMS) << "Message after ciphering {"
                         << BufferHelper::getHex(encProcessedMsg) << "}";
@@ -412,7 +410,7 @@ ByteVector STidSTRReaderCardAdapter::exchangeSecured(const ByteVector &command, 
                                   LibLogicalAccessException,
                                   "ResultChecker is set but no data has been received !!!");
         if (!res.empty())
-            getResultChecker()->CheckResult(&res[0], res.size());
+            getResultChecker()->CheckResult(res.data(), res.size());
     }
     return res;
 }
@@ -625,7 +623,7 @@ ByteVector STidSTRReaderCardAdapter::receiveMessage(const ByteVector &data,
         LOG(LogLevel::COMS) << "Plain data length {" << msglength << "}";
 
         EXCEPTION_ASSERT_WITH_LOG(
-            static_cast<unsigned int>(msglength + 2) <= tmpData.size(),
+            static_cast<unsigned int>(msglength + 6) <= tmpData.size(),
             LibLogicalAccessException,
             "The buffer is too short to contains the complete plain message.");
 

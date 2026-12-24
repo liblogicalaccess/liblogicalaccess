@@ -17,6 +17,7 @@ TLVDataField::TLVDataField()
     , d_tag(0)
 {
     d_length = 16;
+    d_position = UNKNOWN_FIELD_POSITION;
 }
 
 TLVDataField::TLVDataField(unsigned char tag)
@@ -24,6 +25,7 @@ TLVDataField::TLVDataField(unsigned char tag)
     , d_tag(tag)
 {
     d_length = 16;
+    d_position = UNKNOWN_FIELD_POSITION;
 }
 
 TLVDataField::~TLVDataField() {}
@@ -63,7 +65,7 @@ void TLVDataField::setRawValue(const ByteVector &value)
                                  "The data length is too short.");
     }
     d_tag = value[0];
-    setValue(std::string(value.begin() + 2, value.end() + 2 + value[1]));
+    setValue(std::string(value.begin() + 2, value.begin() + 2 + value[1]));
 }
 
 ByteVector TLVDataField::getRawValue() const
@@ -90,7 +92,8 @@ void TLVDataField::setLinearData(const ByteVector &data)
     BitsetStream _data;
     _data.concat(data);
 
-    if ((_data.getBitSize() - getPosition()) < 16)
+    // The data starts at the field, see CustomFormat::setLinearData().
+    if (data.size() * 8 < d_length)
     {
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "The data length is too short.");
@@ -98,7 +101,7 @@ void TLVDataField::setLinearData(const ByteVector &data)
 
     BitsetStream paddedBuffer;
 
-    paddedBuffer.concat(revertBinaryData(_data, getPosition(), d_length));
+    paddedBuffer.concat(revertBinaryData(_data, 0, d_length));
 
     setRawValue(paddedBuffer.getData());
 }
@@ -136,6 +139,7 @@ void TLVDataField::serialize(boost::property_tree::ptree &parentNode)
 void TLVDataField::unSerialize(boost::property_tree::ptree &node)
 {
     ValueDataField::unSerialize(node);
+    d_position = UNKNOWN_FIELD_POSITION; // Older versions could save another one.
     d_tag = node.get_child("Tag").get_value<unsigned char>();
     setValue(node.get_child("Value").get_value<std::string>());
 }

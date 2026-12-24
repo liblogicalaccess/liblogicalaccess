@@ -391,6 +391,14 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
                                           unsigned char lc = 0, bool forceLc = false);
 
     /**
+     * \brief Transmit a command without parameters and get all the frames of its response.
+     * The MAC covers the frames together: it is verified, then removed from the last one.
+     * \param cmd The command code.
+     * \return The data of each frame.
+     */
+    std::vector<ByteVector> transmit_frames(unsigned char cmd);
+
+    /**
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param lc Undocumented.

@@ -47,6 +47,8 @@ ByteVector SAMDESfireCrypto::authenticateHostP1(std::shared_ptr<DESFireKey> key,
     d_rndB.clear();
     d_cipher->decipher(encRndB, d_rndB, cipherkey, iv, false);
 
+    EXCEPTION_ASSERT_WITH_LOG(d_rndB.size() == 16, LibLogicalAccessException,
+                              "Invalid SAM authentication challenge length.");
     ByteVector rndB1;
     rndB1.insert(rndB1.end(), d_rndB.begin() + 1, d_rndB.begin() + 1 + 15);
     rndB1.push_back(d_rndB[0]);
@@ -79,6 +81,8 @@ void SAMDESfireCrypto::authenticateHostP2(unsigned char keyno, ByteVector encRnd
     d_cipher->decipher(encRndA1, rndA, cipherkey, iv, false);
 
     d_sessionKey.clear();
+    EXCEPTION_ASSERT_WITH_LOG(rndA.size() == 16, LibLogicalAccessException,
+                              "Invalid SAM authentication verification length.");
     checkRndA.push_back(rndA[15]);
     checkRndA.insert(checkRndA.end(), rndA.begin(), rndA.begin() + 15);
 

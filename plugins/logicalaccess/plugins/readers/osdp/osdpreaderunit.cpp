@@ -104,7 +104,8 @@ std::shared_ptr<Chip> OSDPReaderUnit::createChip(std::string type)
                 LibraryManager::getInstance()->getFctFromName(
                     "setCryptoContextDESFireEV1ISO7816Commands",
                     LibraryManager::READERS_TYPE);
-            setcryptocontextfct(&commands, &chip);
+            if (setcryptocontextfct)
+                setcryptocontextfct(&commands, &chip);
         }
         else
             return chip;
@@ -233,45 +234,10 @@ bool OSDPReaderUnit::connectToReader()
     bool ret = getDataTransport()->connect();
     if (ret)
     {
-        // The transport can have been replaced since the creation of the commands.
-        m_commands->getReaderCardAdapter()->setDataTransport(getDataTransport());
-        m_commands->initCommands(getOSDPConfiguration()->getRS485Address(), getOSDPConfiguration()->getInstallMode());
-
-        // Test if can read
-        //m_commands->poll();
-
-        // Start Secure Channel
-        std::shared_ptr<OSDPChannel> challenge = m_commands->challenge();
-        checkPDAuthentication(challenge);
-        std::shared_ptr<OSDPChannel> crypt = m_commands->sCrypt();
-        // Successful Authentication
-        crypt->isSCB = true;
-
-        std::shared_ptr<OSDPChannel> result = m_commands->getProfile();
-        if (result->getCommandsType() == OSDP_XRD)
-        {
-            ByteVector &data = result->getData();
-            uint8_t mode     = getOSDPConfiguration()->getTransparentMode() ? 0x01 : 0x00;
-            // Mode 0, reply 1, then the current mode and its configuration
-            if (data.size() > 2 && data[0] == 0x00 && data[1] == 0x01 && data[2] != mode)
-            {
-                result = m_commands->setProfile(mode);
-                if (result->getCommandsType() != OSDP_ACK)
-                    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
-                                             "Impossible to set Profile");
-            }
-        }
-        
-        m_commands->setCardEventHandler(
-            std::bind(&OSDPReaderUnit::onCardEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
-        m_commands->setKeypadEventHandler(
-            std::bind(&OSDPReaderUnit::onKeypadEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
-        m_commands->setCardRemovedEventHandler([this](uint8_t) { m_inserted = false; });
-        m_commands->setTamperEventHandler(std::bind(&OSDPReaderUnit::onTamperEvent, this, std::placeholders::_1, std::placeholders::_2));
-
+        // Do not keep the port open if the reader cannot be used.
         try
         {
-            openKeyStorageContexts();
+            startSession();
         }
         catch (...)
         {
@@ -281,6 +247,47 @@ bool OSDPReaderUnit::connectToReader()
     }
 
     return ret;
+}
+
+void OSDPReaderUnit::startSession()
+{
+    // The transport can have been replaced since the creation of the commands.
+    m_commands->getReaderCardAdapter()->setDataTransport(getDataTransport());
+    m_commands->initCommands(getOSDPConfiguration()->getRS485Address(), getOSDPConfiguration()->getInstallMode());
+
+    // Test if can read
+    //m_commands->poll();
+
+    // Start Secure Channel
+    std::shared_ptr<OSDPChannel> challenge = m_commands->challenge();
+    checkPDAuthentication(challenge);
+    std::shared_ptr<OSDPChannel> crypt = m_commands->sCrypt();
+    // Successful Authentication
+    crypt->isSCB = true;
+
+    std::shared_ptr<OSDPChannel> result = m_commands->getProfile();
+    if (result->getCommandsType() == OSDP_XRD)
+    {
+        ByteVector &data = result->getData();
+        uint8_t mode     = getOSDPConfiguration()->getTransparentMode() ? 0x01 : 0x00;
+        // Mode 0, reply 1, then the current mode and its configuration
+        if (data.size() > 2 && data[0] == 0x00 && data[1] == 0x01 && data[2] != mode)
+        {
+            result = m_commands->setProfile(mode);
+            if (result->getCommandsType() != OSDP_ACK)
+                THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                                         "Impossible to set Profile");
+        }
+    }
+    
+    m_commands->setCardEventHandler(
+        std::bind(&OSDPReaderUnit::onCardEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
+    m_commands->setKeypadEventHandler(
+        std::bind(&OSDPReaderUnit::onKeypadEvent, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3));
+    m_commands->setCardRemovedEventHandler([this](uint8_t) { m_inserted = false; });
+    m_commands->setTamperEventHandler(std::bind(&OSDPReaderUnit::onTamperEvent, this, std::placeholders::_1, std::placeholders::_2));
+
+    openKeyStorageContexts();
 }
 
 // Only the reader we talk to can answer, whatever the number of the reader which is given:

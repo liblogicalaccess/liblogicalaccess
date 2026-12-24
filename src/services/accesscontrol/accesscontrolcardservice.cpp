@@ -41,6 +41,7 @@ AccessControlCardService::readFormat(std::shared_ptr<Format> format,
     // By default duplicate the format. Other kind of implementation should override this
     // current method.
     std::shared_ptr<Format> formatret = Format::getByFormatType(format->getType());
+    EXCEPTION_ASSERT_WITH_LOG(formatret, std::invalid_argument, "Unknown format type.");
     formatret->unSerialize(format->serialize(), "");
 
     std::shared_ptr<StorageCardService> storage =
@@ -81,8 +82,7 @@ bool AccessControlCardService::writeFormat(std::shared_ptr<Format> format,
         storage->writeData(location, aiToUse, aiToWrite, formatBuf, CB_AUTOSWITCHAREA);
     }
     else
-        EXCEPTION_ASSERT_WITH_LOG(location, std::runtime_error,
-                                  "No storage has been found.");
+        THROW_EXCEPTION_WITH_LOG(std::runtime_error, "No storage has been found.");
     return true;
 }
 

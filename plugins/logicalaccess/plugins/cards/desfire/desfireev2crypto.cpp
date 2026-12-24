@@ -24,6 +24,8 @@ namespace logicalaccess
 ByteVector DESFireEV2Crypto::get_challenge_response(ByteVector rndb,
                                                     const ByteVector &rnda)
 {
+    EXCEPTION_ASSERT_WITH_LOG(!rndb.empty(), LibLogicalAccessException,
+                              "Invalid EV2 authentication challenge length.");
     std::rotate(rndb.begin(), rndb.begin() + 1, rndb.end());
 
     auto full = rnda;
@@ -34,6 +36,8 @@ ByteVector DESFireEV2Crypto::get_challenge_response(ByteVector rndb,
 ByteVector DESFireEV2Crypto::auth_ev2_part2(const ByteVector &data,
                                             const ByteVector &rnda)
 {
+    EXCEPTION_ASSERT_WITH_LOG(data.size() >= 20, LibLogicalAccessException,
+                              "Invalid EV2 authentication response length.");
     auto TI    = ByteVector(data.begin(), data.begin() + 4);
     auto rnda2 = ByteVector(data.begin() + 4, data.begin() + 20);
 

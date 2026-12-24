@@ -14,10 +14,11 @@ void DESFireEV3NFCTag4CardService::writeSDM(const std::string& baseUri)
     writeSDMFile(baseUri);
 }
 
-void DESFireEV3NFCTag4CardService::createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile)
+void DESFireEV3NFCTag4CardService::createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile,
+                                                  unsigned short NDEFFileSize)
 {
     auto df3cmd = std::dynamic_pointer_cast<DESFireEV3Commands>(getChip()->getCommands());
-    df3cmd->createStdDataFile(0x02, CM_PLAIN, dar, 0xff, isoFIDNDEFFile, false, true);
+    df3cmd->createStdDataFile(0x02, CM_PLAIN, dar, NDEFFileSize, isoFIDNDEFFile, false, true);
 }
     
 void DESFireEV3NFCTag4CardService::writeSDMFile(const std::string& baseUri,

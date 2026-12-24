@@ -48,6 +48,10 @@ void SerialPort::open()
     if (m_serial_port.is_open())
         return;
 
+    // The port was closed by an error: the thread that read it is over.
+    if (m_thread_reader)
+        close();
+
     m_serial_port.open(m_dev);
 
     if (!m_serial_port.is_open())
@@ -69,8 +73,8 @@ void SerialPort::open()
 
 void SerialPort::reopen()
 {
-    m_serial_port.close();
-    m_serial_port.open(m_dev);
+    close();
+    open();
 }
 
 void SerialPort::close()
@@ -79,6 +83,9 @@ void SerialPort::close()
     if (m_thread_reader)
         m_thread_reader->join();
 
+    // Without a thread to run it, do_close() would close the port once opened again.
+    m_io.restart();
+    m_io.poll();
     m_io.restart();
     m_thread_reader.reset();
     m_circular_read_buffer.clear();
@@ -185,9 +192,10 @@ void SerialPort::do_read(const boost::system::error_code &error,
         LOG(DEBUGS) << "Read aborted: " << error.message();
         return;
     }
-    if (error == boost::asio::error::eof)
+    if (error)
     {
-        LOG(DEBUGS) << "Read errored (EOF)";
+        // Reading again would fail again: the device was unplugged, for example.
+        LOG(LogLevel::ERRORS) << "Read errored: " << error.message();
         do_close(error);
         return;
     }

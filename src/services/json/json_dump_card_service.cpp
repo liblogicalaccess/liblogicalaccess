@@ -68,7 +68,7 @@ std::shared_ptr<Format> createFormat(const nlohmann::json &encodingFormat)
             dataField = std::make_shared<NumberDataField>();
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setDataLength(
                 field.at("len").get<int>());
-            int numb;
+            unsigned long long numb = 0;
             std::istringstream(field.at("default_value").get<std::string>()) >> numb;
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setValue(numb);
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setIsIdentifier(
@@ -79,7 +79,7 @@ std::shared_ptr<Format> createFormat(const nlohmann::json &encodingFormat)
             dataField = std::make_shared<NumberDataField>();
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setDataLength(
                 field.at("len").get<int>());
-            int numb;
+            unsigned long long numb = 0;
             std::istringstream(field.at("default_value").get<std::string>()) >> numb;
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setValue(numb);
             std::dynamic_pointer_cast<NumberDataField>(dataField)->setIsIdentifier(
@@ -98,6 +98,9 @@ std::shared_ptr<Format> createFormat(const nlohmann::json &encodingFormat)
             std::dynamic_pointer_cast<BinaryDataField>(dataField)->setIsIdentifier(
                 field.at("is_identifier").get<bool>());
         }
+        if (!dataField)
+            throw LibLogicalAccessException("Unknown field type: " +
+                                            field.at("type").get<std::string>());
         dataField->setName(field.at("name").get<std::string>());
         dataField->setPosition(offset);
         offset += field.at("len").get<int>();
@@ -208,6 +211,9 @@ std::string JsonDumpCardService::dump()
     json_result["ADDITIONAL_DATA"]["CSN"]["value"] =
         logicalaccess::BufferHelper::getHex(getChip()->getChipIdentifier());
 
+    if (!acs)
+        throw LibLogicalAccessException("The chip has no access control service.");
+
     for (const auto &format_info : format_infos_)
     {
         if (!format_info.second->getFormat()->isRepeatable())
@@ -215,12 +221,16 @@ std::string JsonDumpCardService::dump()
             auto result = acs->readFormat(format_info.second->getFormat(),
                                           format_info.second->getLocation(),
                                           format_info.second->getAiToUse());
+            if (!result)
+                throw LibLogicalAccessException("Cannot read the format " +
+                                                format_info.first);
 
             json_result[format_info.first] = result_to_json(result);
         }
         else
         {
             json_result[format_info.first] = nlohmann::json::array();
+            int total_increment            = 0;
             while (true)
             {
                 try
@@ -228,6 +238,8 @@ std::string JsonDumpCardService::dump()
                     auto result      = acs->readFormat(format_info.second->getFormat(),
                                                   format_info.second->getLocation(),
                                                   format_info.second->getAiToUse());
+                    if (!result)
+                        break;
                     bool full_zeroes = true;
                     for (const auto &b : result->getLinearData())
                     {
@@ -247,8 +259,10 @@ std::string JsonDumpCardService::dump()
                     json_result[format_info.first].push_back(result_to_json(result));
                     // Now increment location, and try again.
                     assert(format_info.second->getFormat()->getDataLength() % 8 == 0);
-                    format_info.second->getLocation()->incrementOffset(
+                    const int increment = static_cast<int>(
                         format_info.second->getFormat()->getDataLength() / 8);
+                    format_info.second->getLocation()->incrementOffset(increment);
+                    total_increment += increment;
                 }
                 catch (const std::exception&)
                 {
@@ -257,6 +271,9 @@ std::string JsonDumpCardService::dump()
                     break;
                 }
             }
+            // Back to the first element, for the next dump.
+            if (total_increment != 0)
+                format_info.second->getLocation()->incrementOffset(-total_increment);
         }
     }
     return json_result.dump(4);

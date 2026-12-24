@@ -4,10 +4,12 @@
  * \brief Static Format Base.
  */
 
+#include <algorithm>
 #include <cstring>
 #include <logicalaccess/services/accesscontrol/formats/staticformat.hpp>
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
 #include <logicalaccess/services/accesscontrol/formats/customformat/numberdatafield.hpp>
+#include <logicalaccess/myexception.hpp>
 
 namespace logicalaccess
 {
@@ -79,11 +81,8 @@ unsigned char StaticFormat::calculateParity(const BitsetStream &data,
 
 size_t StaticFormat::getEncodingLinearData(ByteVector &data) const
 {
-    BitsetStream _data;
-    _data.concat(data);
-
-    _data.append(static_cast<unsigned char>(d_dataRepresentation->getType()));
-    _data.append(static_cast<unsigned char>(d_dataType->getType()));
+    data.push_back(static_cast<unsigned char>(d_dataRepresentation->getType()));
+    data.push_back(static_cast<unsigned char>(d_dataType->getType()));
 
     return 2 * 8;
 }
@@ -145,26 +144,30 @@ unsigned long long StaticFormat::revertField(BitsetStream &data, unsigned int *p
 
 size_t StaticFormat::getSkeletonLinearData(ByteVector &data) const
 {
-    size_t index = 0;
+    ByteVector format, encoding;
+    format.resize(getFormatLinearData(format));
+    getFormatLinearData(format);
+    getEncodingLinearData(encoding);
+    format.insert(format.end(), encoding.begin(), encoding.end());
 
+    // An empty buffer only asks for the length.
     if (data.size() != 0)
     {
-        index += getFormatLinearData(data) * 8;
-        index += getEncodingLinearData(data);
-    }
-    else
-    {
-        ByteVector getFormat, getEncoding;
-        index += getFormatLinearData(getFormat) * 8;
-        index += getEncodingLinearData(getEncoding);
+        EXCEPTION_ASSERT_WITH_LOG(data.size() >= format.size(), LibLogicalAccessException,
+                                  "The buffer size is too short.");
+        std::copy(format.begin(), format.end(), data.begin());
     }
 
-    return index;
+    return format.size() * 8;
 }
 
 void StaticFormat::setSkeletonLinearData(const ByteVector &data)
 {
     size_t indexByte = 0;
+    // An empty buffer only asks for the length.
+    ByteVector format;
+    EXCEPTION_ASSERT_WITH_LOG(data.size() >= getFormatLinearData(format),
+                              LibLogicalAccessException, "The skeleton data is too short.");
     setFormatLinearData(data, &indexByte);
     setEncodingLinearData(data, &indexByte);
 }

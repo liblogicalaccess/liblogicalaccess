@@ -115,7 +115,7 @@ std::string KbdSettings::getDllPath()
 
     if (path == ".")
     {
-        char tmp[128];
+        char tmp[256];
         DWORD error = ERROR_SUCCESS;
         if (!GetModuleFileNameA((HMODULE)&__ImageBase, szAppPath, sizeof(szAppPath) - 1))
         {
@@ -182,8 +182,7 @@ std::string KbdSettings::getDllPath()
             OutputDebugStringA(tmp);
         }
 
-        sprintf(tmp, "Current dll path is: %s.", path.c_str());
-        OutputDebugStringA(tmp);
+        OutputDebugStringA(("Current dll path is: " + path + ".").c_str());
     }
 
     return path;

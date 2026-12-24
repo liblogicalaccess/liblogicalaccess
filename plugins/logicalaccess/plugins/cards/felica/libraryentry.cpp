@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/felica/felicachip.hpp>
 #include <logicalaccess/plugins/cards/felica/felicalitechip.hpp>
@@ -38,36 +39,10 @@ LLA_CARDS_FELICA_API void getFeliCaLiteSChip(std::shared_ptr<logicalaccess::Chip
 LLA_CARDS_FELICA_API bool getChipInfoAt(unsigned int index, char *chipname,
                                         size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getFeliCaChip;
-            sprintf(chipname, CHIP_FELICA);
-            ret = true;
-        }
-        break;
-        case 1:
-        {
-            *getterfct = (void *)&getFeliCaLiteChip;
-            sprintf(chipname, CHIP_FELICALITE);
-            ret = true;
-        }
-        break;
-        case 2:
-        {
-            *getterfct = (void *)&getFeliCaLiteSChip;
-            sprintf(chipname, CHIP_FELICALITES);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_FELICA, &getFeliCaChip},
+        {CHIP_FELICALITE, &getFeliCaLiteChip},
+        {CHIP_FELICALITES, &getFeliCaLiteSChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

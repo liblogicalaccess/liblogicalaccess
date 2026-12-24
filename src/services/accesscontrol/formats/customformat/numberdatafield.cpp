@@ -79,7 +79,7 @@ void NumberDataField::serialize(boost::property_tree::ptree &parentNode)
 void NumberDataField::unSerialize(boost::property_tree::ptree &node)
 {
     ValueDataField::unSerialize(node);
-    d_value = node.get_child("Value").get_value<long long>();
+    d_value = node.get_child("Value").get_value<unsigned long long>();
 }
 
 std::string NumberDataField::getDefaultXmlNodeName() const

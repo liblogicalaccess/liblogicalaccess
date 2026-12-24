@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/cards/chip.hpp>
 #include <logicalaccess/services/cardservice.hpp>
 #include <logicalaccess/cards/commands.hpp>
@@ -24,23 +25,8 @@ LLA_READERS_LIBUSB_API void getLibUSBReader(std::shared_ptr<logicalaccess::Reade
 LLA_READERS_LIBUSB_API bool getReaderInfoAt(unsigned int index, char *readername,
                                           size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getLibUSBReader;
-            sprintf(readername, READER_LIBUSB);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_LIBUSB, &getLibUSBReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 }

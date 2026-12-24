@@ -4,6 +4,7 @@
  * \brief SAMBasicKeyEntry source.
  */
 
+#include <algorithm>
 #include <cstring>
 #include <boost/property_tree/ptree.hpp>
 #include <logicalaccess/plugins/cards/samav/sambasickeyentry.hpp>
@@ -37,12 +38,10 @@ SAMBasicKeyEntry::SAMBasicKeyEntry(const std::string &str, const std::string &st
     memset(d_key, 0, sizeof(d_key));
     d_diversify  = false;
     d_updatemask = 0;
-    if (str != "")
-        memcpy(d_key, str.c_str(), getSingleLength());
-    if (str1 != "")
-        memcpy(d_key, str1.c_str(), getSingleLength());
-    if (str2 != "")
-        memcpy(d_key, str2.c_str(), getSingleLength());
+    const size_t keysize       = getSingleLength();
+    const std::string *const keys[] = {&str, &str1, &str2};
+    for (size_t i = 0; i < 3; ++i)
+        memcpy(d_key + keysize * i, keys[i]->data(), (std::min)(keysize, keys[i]->size()));
 }
 
 SAMBasicKeyEntry::SAMBasicKeyEntry(const void **buf, size_t buflen, char numberkey)
@@ -148,6 +147,8 @@ void SAMBasicKeyEntry::setKeysData(std::vector<ByteVector> keys, SAMKeyType type
     unsigned char keynb = getKeyNb();
     size_t keysize = getSingleLength();
 
+    EXCEPTION_ASSERT_WITH_LOG(keys.size() >= keynb, LibLogicalAccessException,
+                              "setKey failed because keys are missing.");
     memset(d_key, 0, sizeof(d_key));
     for (unsigned char x = 0; x < keynb; ++x)
     {
@@ -187,7 +188,7 @@ bool SAMBasicKeyEntry::operator==(const SAMBasicKeyEntry &key) const
     {
         return false;
     }
-    if (memcmp(d_key, key.d_key, getLength()) == 0)
+    if (memcmp(d_key, key.d_key, getLength()) != 0)
     {
         return false;
     }
@@ -213,14 +214,15 @@ KeyEntryUpdateSettings SAMBasicKeyEntry::getUpdateSettings()
     KeyEntryUpdateSettings settings;
 
     bool *x = (bool *)&settings;
+    unsigned char updatemask = d_updatemask;
     for (unsigned char i = 0; i < sizeof(settings); ++i)
     {
-        if ((d_updatemask & 0x80) == 0x80)
+        if ((updatemask & 0x80) == 0x80)
             x[i] = true;
         else
             x[i] = false;
         if (i + (unsigned int)1 < sizeof(settings))
-            d_updatemask = d_updatemask << 1;
+            updatemask = updatemask << 1;
     }
 
     return settings;

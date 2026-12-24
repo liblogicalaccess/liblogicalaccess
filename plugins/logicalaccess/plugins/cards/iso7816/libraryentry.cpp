@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/iso7816/iso7816chip.hpp>
 
@@ -20,22 +21,8 @@ LLA_CARDS_ISO7816_API void getISO7816Chip(std::shared_ptr<logicalaccess::Chip> *
 LLA_CARDS_ISO7816_API bool getChipInfoAt(unsigned int index, char *chipname,
                                          size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getISO7816Chip;
-            sprintf(chipname, CHIP_ISO7816);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_ISO7816, &getISO7816Chip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

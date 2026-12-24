@@ -976,6 +976,10 @@ void DESFireEV2ISO7816Commands::proximityCheck(std::shared_ptr<DESFireKey> key,
             keydata = key->getData();
         }
     }
+    else
+    {
+        keydata = key->getData();
+    }
     EXCEPTION_ASSERT_WITH_LOG(keydata.size() > 0, LibLogicalAccessException,
                               "The key used for proximity check cannot be determined");
 

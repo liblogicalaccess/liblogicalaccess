@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/icode2/icode2chip.hpp>
 #include <logicalaccess/plugins/cards/icode2/lla_cards_icode2_api.hpp>
@@ -21,22 +22,8 @@ LLA_CARDS_ICODE2_API void getiCode2Chip(std::shared_ptr<logicalaccess::Chip> *ch
 LLA_CARDS_ICODE2_API bool getChipInfoAt(unsigned int index, char *chipname,
                                         size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getiCode2Chip;
-            sprintf(chipname, CHIP_ICODE2);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_ICODE2, &getiCode2Chip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

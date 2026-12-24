@@ -58,11 +58,10 @@ ProxAccessControlCardService::readFormat(std::shared_ptr<Format> format,
             pLocation->bit =
                 static_cast<int>(atrLengthBits - dataLengthBits); // raw wiegand
 
-            int historBytesSize = getChip()->getChipIdentifier()[1] & 0x0f;
-            if ((getChip()->getChipIdentifier().size() - historBytesSize - 1) > 0 &&
-                getChip()->getChipIdentifier()[getChip()->getChipIdentifier().size() -
-                                               historBytesSize - 1] ==
-                    0x00) // Check Prox Format
+            const ByteVector id          = getChip()->getChipIdentifier();
+            const size_t historBytesSize = id.size() > 1 ? (id[1] & 0x0f) : 0;
+            if (id.size() > historBytesSize + 1 &&
+                id[id.size() - historBytesSize - 1] == 0x00) // Check Prox Format
             {
                 pLocation->bit -= 8; // skip TCK
                 pLocation->bit = static_cast<unsigned char>(pLocation->bit / 8) * 8;

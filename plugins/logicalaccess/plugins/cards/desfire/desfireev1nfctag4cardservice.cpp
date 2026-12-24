@@ -5,6 +5,9 @@
  */
 
 #include <logicalaccess/plugins/cards/desfire/desfireev1nfctag4cardservice.hpp>
+#include <algorithm>
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
 namespace logicalaccess
 {
@@ -55,7 +58,7 @@ void DESFireEV1NFCTag4CardService::createNFCApplication(unsigned int aid,
     dar.readAccess         = AR_FREE;
     dar.readAndWriteAccess = AR_FREE;
     dar.writeAccess        = AR_FREE;
-    createNDEFFile(dar, isoFIDNDEFFile);
+    createNDEFFile(dar, isoFIDNDEFFile, NDEFFileSize);
 
     if (d_app_new_key)
     {
@@ -88,10 +91,11 @@ void DESFireEV1NFCTag4CardService::deleteNFCApplication(unsigned int aid) const
     desfirecommand->deleteApplication(aid);
 }
 
-void DESFireEV1NFCTag4CardService::createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile)
+void DESFireEV1NFCTag4CardService::createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile,
+                                                  unsigned short NDEFFileSize)
 {
     auto df1cmd = std::dynamic_pointer_cast<DESFireEV1Commands>(getChip()->getCommands());
-    df1cmd->createStdDataFile(0x02, CM_PLAIN, dar, 0xff, isoFIDNDEFFile);
+    df1cmd->createStdDataFile(0x02, CM_PLAIN, dar, NDEFFileSize, isoFIDNDEFFile);
 }
 
 std::shared_ptr<NdefMessage>
@@ -107,7 +111,12 @@ DESFireEV1NFCTag4CardService::readNDEFFile(const ByteVector &appDFName,
 
 void DESFireEV1NFCTag4CardService::writeNDEF(std::shared_ptr<NdefMessage> records)
 {
-    createNFCApplication(0x000001);
+    // The file starts with the length of the message.
+    const size_t fileSize = (std::max)(static_cast<size_t>(0xff), records->encode().size() + 2);
+    EXCEPTION_ASSERT_WITH_LOG(fileSize <= 0x7fff, LibLogicalAccessException,
+                              "The NDEF message is too long.");
+    createNFCApplication(0x000001, 0xe105, 0xe103, 0xe104,
+                         static_cast<unsigned short>(fileSize));
     writeNDEFFile(records);
 }
 

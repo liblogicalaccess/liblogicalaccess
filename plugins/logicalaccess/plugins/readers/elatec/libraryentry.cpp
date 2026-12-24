@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/readers/elatec/elatecreaderprovider.hpp>
 
@@ -21,23 +22,8 @@ getElatecReader(std::shared_ptr<logicalaccess::ReaderProvider> *rp)
 LLA_READERS_ELATEC_API bool getReaderInfoAt(unsigned int index, char *readername,
                                             size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getElatecReader;
-            sprintf(readername, READER_ELATEC);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_ELATEC, &getElatecReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 }

@@ -56,7 +56,8 @@ class LLA_CARDS_DESFIRE_API DESFireEV3NFCTag4CardService
         return std::dynamic_pointer_cast<DESFireEV3Chip>(getChip());
     }
 
-    void createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile) override;
+    void createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile,
+                                unsigned short NDEFFileSize) override;
 };
 }
 

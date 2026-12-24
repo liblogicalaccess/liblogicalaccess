@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/em4135/em4135chip.hpp>
 #include <logicalaccess/plugins/cards/em4135/lla_cards_em4135_api.hpp>
@@ -21,22 +22,8 @@ LLA_CARDS_EM4135_API void getEM4135Chip(std::shared_ptr<logicalaccess::Chip> *ch
 LLA_CARDS_EM4135_API bool getChipInfoAt(unsigned int index, char *chipname,
                                         size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getEM4135Chip;
-            sprintf(chipname, CHIP_EM4135);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_EM4135, &getEM4135Chip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

@@ -29,6 +29,13 @@ void EPassAccessInfo::unSerialize(boost::property_tree::ptree &node)
     can_ = node.get<std::string>("can", "");
 }
 
+bool EPassAccessInfo::operator==(const AccessInfo &ai) const
+{
+    const auto *other = dynamic_cast<const EPassAccessInfo *>(&ai);
+    return other != nullptr && AccessInfo::operator==(ai) && mrz_ == other->mrz_ &&
+           can_ == other->can_;
+}
+
 std::string EPassAccessInfo::getDefaultXmlNodeName() const
 {
     return "EPassAccessInfo";

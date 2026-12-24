@@ -788,3 +788,32 @@ TEST(OSDPFrame, bufferParserSkipsGarbage)
     EXPECT_EQ(ack, result);
 }
 }
+
+TEST_F(OSDPTest, eventsShorterThanTheyAnnounce)
+{
+    connect();
+    int events = 0;
+    commands->setCardEventHandler([&](uint8_t, const ByteVector &, uint16_t) { ++events; });
+    commands->setKeypadEventHandler([&](uint8_t, const ByteVector &, uint16_t) { ++events; });
+
+    answer(0x50, {0, 0, 32, 0, 1, 2, 3}); // 32 bits, 3 bytes
+    commands->poll();
+    answer(0x51, {0, 0, 4, 1, 2, 3}); // 4 characters, 3 bytes
+    commands->poll();
+    answer(0x53, {1, 3, '4', '2'}); // 3 digits, 2 bytes
+    commands->poll();
+    EXPECT_EQ(0, events);
+
+    s_text_cmd text = {};
+    text.length     = 0xFF;
+    EXPECT_THROW(commands->text(text), std::invalid_argument);
+}
+
+TEST_F(OSDPTest, failedConnectionClosesThePort)
+{
+    answer(0x41, {0x03});
+    reader.plainAnswers = true;
+    silences            = 1000;
+    EXPECT_ANY_THROW(unit->connectToReader());
+    EXPECT_EQ(1, transport->disconnections);
+}

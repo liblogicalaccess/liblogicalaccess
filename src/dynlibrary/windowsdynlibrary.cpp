@@ -17,8 +17,9 @@ WindowsDynLibrary::WindowsDynLibrary(const std::string &dlName)
 {
     if ((_handle = ::LoadLibrary(dlName.c_str())) == nullptr)
     {
+        const DWORD error = ::GetLastError(); // Before logging, which may change it
         LOG(LogLevel::PLUGINS_ERROR) << "Cannot load library " << dlName << ".";
-        throw EXCEPTION(LibLogicalAccessException, _getErrorMess(::GetLastError()));
+        throw EXCEPTION(LibLogicalAccessException, _getErrorMess(error));
     }
 }
 
@@ -32,9 +33,10 @@ void *WindowsDynLibrary::getSymbol(const char *symName)
     void *sym = ::GetProcAddress(_handle, symName);
     if (!sym)
     {
+        const DWORD error = ::GetLastError(); // Before logging, which may change it
         LOG(LogLevel::PLUGINS_ERROR) << "Cannot get symbol " << symName << " on library "
                                      << _name << ".";
-        throw EXCEPTION(LibLogicalAccessException, _getErrorMess(::GetLastError()));
+        throw EXCEPTION(LibLogicalAccessException, _getErrorMess(error));
     }
     return sym;
 }

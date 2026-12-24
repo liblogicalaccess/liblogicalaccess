@@ -648,6 +648,8 @@ bool PCSCReaderUnit::waitRemoval(unsigned int maxwait)
                             reader = std::string(readers[i].szReader);
                             break;
                         }
+                        // Wait for the next change instead of getting this one again.
+                        readers[i].dwCurrentState = readers[i].dwEventState;
                     }
                 }
                 else
@@ -773,16 +775,12 @@ bool PCSCReaderUnit::reconnect(int action)
     }
 
     if (connection_)
-        connection_->reconnect();
+        connection_->reconnect(action);
 
     if (!ISO7816ReaderUnit::reconnect(action))
         return false;
 
-    if (!isConnected())
-    {
-        return false;
-    }
-    return false;
+    return isConnected();
 }
 
 void PCSCReaderUnit::disconnect()

@@ -77,7 +77,8 @@ class LLA_CARDS_DESFIRE_API DESFireEV1NFCTag4CardService
 
     std::shared_ptr<ISO7816Commands> getISO7816Commands() const override;
 
-    virtual void createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile);
+    virtual void createNDEFFile(const DESFireAccessRights& dar, unsigned short isoFIDNDEFFile,
+                                unsigned short NDEFFileSize);
 
     std::shared_ptr<DESFireKey> d_picc_key;
     std::shared_ptr<DESFireKey> d_app_empty_key;

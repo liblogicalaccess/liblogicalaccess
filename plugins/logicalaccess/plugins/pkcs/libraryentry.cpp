@@ -1,10 +1,11 @@
 #include "sessionpool.hpp"
 
-#include "cppkcs11/cppkcs11.hpp"
-#include "cppkcs11/services/crypto_service.hpp"
-#include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/services/pkcs_connection.hpp>
 #include <boost/config.hpp>
+
+#include <openssl/crypto.h>
+
+#include <mutex>
 
 namespace logicalaccess
 {
@@ -13,65 +14,109 @@ namespace
 class PooledPKCSConnection : public PKCSConnection
 {
   public:
-    explicit PooledPKCSConnection(std::shared_ptr<SessionPool> pool)
-        : pool_(std::move(pool))
+    PooledPKCSConnection(std::shared_ptr<pkcs11::Library> library, CK_SLOT_ID slot,
+                         const std::string &password)
+        : library_(std::move(library))
+        , slot_(slot)
+        , password_(password)
     {
+    }
+
+    ~PooledPKCSConnection() override
+    {
+        wipePassword();
     }
 
     void open() override
     {
-        pool_->open();
+        pool()->open();
     }
 
     bool isOpen() const override
     {
-        return pool_->isOpen();
+        std::lock_guard<std::mutex> lock(mutex_);
+        return pool_ && pool_->isOpen();
     }
 
     ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv,
                           const ByteVector &keyId) override
     {
-        return pool_->run(keyId, [&](cppkcs::Session &session, const cppkcs::Object &key) {
-            return cppkcs::CryptoService(session).aes_encrypt(
-                cppkcs::SecureString(data.data(), data.size()), iv, key);
+        return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+            return session.aesEncrypt(data, iv, key);
         });
     }
 
     ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
                           const ByteVector &keyId) override
     {
-        return pool_->run(keyId, [&](cppkcs::Session &session, const cppkcs::Object &key) {
-            const auto clear = cppkcs::CryptoService(session).aes_decrypt(data, iv, key);
-            return ByteVector(clear.data(), clear.data() + clear.size());
+        return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+            return session.aesDecrypt(data, iv, key);
         });
     }
 
+    void generateAesKey(const ByteVector &keyId, size_t length, const std::string &label) override
+    {
+        pool()->createKey(keyId, [&](pkcs11::Session &session) {
+            session.generateAesKey(keyId, length, label);
+        });
+    }
+
+    void importAesKey(const ByteVector &keyId, const ByteVector &value,
+                      const std::string &label) override
+    {
+        pool()->createKey(keyId, [&](pkcs11::Session &session) {
+            session.importAesKey(keyId, value, label);
+        });
+    }
+
+    void deleteKey(const ByteVector &keyId) override
+    {
+        pool()->deleteKey(keyId);
+    }
+
+    std::vector<PKCSAttributes> findObjects(const PKCSAttributes &attributes,
+                                            const std::vector<unsigned long> &types) override
+    {
+        return pool()->findObjects(attributes, types);
+    }
+
+    std::vector<PKCSSlot> getSlots() override
+    {
+        return library_->getSlots();
+    }
+
+    void logout() override
+    {
+        pool()->logout();
+    }
+
   private:
-    const std::shared_ptr<SessionPool> pool_;
+    /// Only when it is needed, as the slots can be listed without a valid slot or password.
+    std::shared_ptr<SessionPool> pool()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!pool_)
+        {
+            pool_ = SessionPool::get(library_, slot_, password_);
+            wipePassword();
+        }
+        return pool_;
+    }
+
+    void wipePassword()
+    {
+        if (!password_.empty())
+            OPENSSL_cleanse(&password_[0], password_.size());
+    }
+
+    const std::shared_ptr<pkcs11::Library> library_;
+    const CK_SLOT_ID slot_;
+
+    mutable std::mutex mutex_;
+    /// Until the pool has it.
+    std::string password_;
+    std::shared_ptr<SessionPool> pool_;
 };
-
-/**
- * Get a loaded and initialized PKCS#11 library.
- *
- * Libraries stay loaded until the process ends: it is not safe to unload them while it
- * exits, and loading them again can be slow.
- */
-std::shared_ptr<cppkcs::Library> getLibrary(const std::string &path)
-{
-    static auto &mutex     = *new std::mutex;
-    static auto &libraries = *new std::map<std::string, std::shared_ptr<cppkcs::Library>>;
-
-    std::lock_guard<std::mutex> lock(mutex);
-    const auto known = libraries.find(path);
-    if (known != libraries.end())
-        return known->second;
-
-    auto library = cppkcs::Library::load(path);
-    if (!library->initialize())
-        LOG(LogLevel::INFOS) << "The PKCS#11 library is already initialized: " << path;
-    libraries[path] = library;
-    return library;
-}
 }
 }
 
@@ -87,7 +132,7 @@ getPKCSConnection(std::shared_ptr<logicalaccess::PKCSConnection> &connection,
                   const std::string &libraryPath, size_t slotId, const std::string &password)
 {
     connection = std::make_shared<logicalaccess::PooledPKCSConnection>(
-        logicalaccess::SessionPool::get(logicalaccess::getLibrary(libraryPath),
-                                        static_cast<CK_SLOT_ID>(slotId), password));
+        logicalaccess::pkcs11::Library::get(libraryPath), static_cast<CK_SLOT_ID>(slotId),
+        password);
 }
 }

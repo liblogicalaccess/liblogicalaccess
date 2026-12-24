@@ -178,6 +178,7 @@ void SerialPortDataTransport::startAutoDetect()
                     getReaderUnit()->getDefaultReaderCardAdapter();
                 ByteVector wrappedcmd = rca->adaptCommand(cmd);
                 bool found            = false;
+                const auto configured = d_port;
                 for (std::vector<std::shared_ptr<SerialPortXml>>::iterator i =
                          ports.begin();
                      i != ports.end() && !found; ++i)
@@ -214,6 +215,7 @@ void SerialPortDataTransport::startAutoDetect()
                 if (!found)
                 {
                     LOG(LogLevel::INFOS) << "No reader found on COM port...";
+                    d_port = configured;
                 }
                 else
                 {

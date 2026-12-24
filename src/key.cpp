@@ -67,7 +67,7 @@ std::string Key::getString(bool withSpace) const
         {
             oss << std::setw(2) << std::hex << static_cast<unsigned int>(data[i]);
 
-            if (withSpace && i < (getLength() - 1))
+            if (withSpace && i + 1 < data.size())
             {
                 oss << " ";
             }
@@ -217,6 +217,7 @@ void Key::unSerialize(boost::property_tree::ptree &node)
 {
     LOG(LogLevel::INFOS) << "Unserializing Key...";
 
+    d_key_diversification.reset();
     if (node.get_child_optional("KeyDiversification"))
     {
         boost::property_tree::ptree keydivnode = node.get_child("KeyDiversification");

@@ -5,19 +5,24 @@
  */
 
 #include <logicalaccess/services/nfctag/textrecord.hpp>
+#include <algorithm>
 
 namespace logicalaccess
 {
   void TextRecord::init(TNF tnf, ByteVector type, ByteVector id, ByteVector payload)
   {
-    unsigned int size;
-
     m_tnf = tnf;
     m_type = type;
     m_payload = payload;
     m_id = id;
-    m_utf = static_cast<UTF>(payload[0] & 0x80);
-    size = static_cast<UTF>(payload[0] & 0x3F);
+    m_utf = UTF_8;
+    m_language.clear();
+    m_cleanPayload.clear();
+    if (payload.empty())
+      return;
+
+    m_utf = (payload[0] & 0x80) ? UTF_16 : UTF_8;
+    const size_t size = std::min<size_t>(payload[0] & 0x3F, payload.size() - 1);
     m_language = std::string(payload.begin() + 1, payload.begin() + 1 + size);
     m_cleanPayload = std::string(payload.begin() + 1 + size, payload.end());
   }

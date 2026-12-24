@@ -1358,8 +1358,9 @@ void DUOXISO7816Commands::changeKeyEV2Internal(std::uint8_t keySetNo, std::uint8
     // Keep a private copy. The host-side key store is modified only after the card has successfully accepted ChangeKey
     const auto key = std::make_shared<DESFireKey>(*newKey);
 
-    // This checks only if key type is AES. It does NOT distinguish AES-128 from AES-256
-    EXCEPTION_ASSERT_WITH_LOG(key->getKeyType() == DESFireKeyType::DF_KEY_AES,
+    // AES-128 and AES-256 have different types, buildChangeKeyData() checks the length
+    EXCEPTION_ASSERT_WITH_LOG(key->getKeyType() == DESFireKeyType::DF_KEY_AES ||
+                                  key->getKeyType() == DESFireKeyType::DF_KEY_AES256,
         LibLogicalAccessException, std::string(functionName) + " requires an AES key.");
 
     const ByteVector keyData = key->getData();
@@ -1507,6 +1508,8 @@ void DUOXISO7816Commands::isoGeneralAuthenticate(
         isoGeneralAuthenticatePart1(caRootKeyNo, secondaryCaRootKeyNo, curve, mutualAuthentication,
                                     certificatePresent, certFileNo, privateKeyNo);
         isoGeneralAuthenticatePart2(privateKey, certificate);
+        // Done: the ephemeral private key is no longer needed, and another one can start
+        auth.clear();
     }
     catch (...)
     {
@@ -2244,24 +2247,16 @@ ByteVector DUOXISO7816Commands::isoGeneralAuthenticateFinal(std::uint8_t caRootK
 
     // Msg.A.enc
     ByteVector msgAEncTLV;
-    msgAEncTLV.reserve(2 + msgAEnc.size());
+    appendDERTLV(msgAEncTLV, 0x86, msgAEnc);
 
-    msgAEncTLV.push_back(0x86);
-    msgAEncTLV.push_back(static_cast<std::uint8_t>(msgAEnc.size()));
-    msgAEncTLV.insert(msgAEncTLV.end(), msgAEnc.begin(), msgAEnc.end());
-
-    // Authentication Data Objects (TODO : support extended BER-style length encoding)
+    // Authentication Data Objects
     ByteVector authenticationDataObjects;
     authenticationDataObjects.reserve(ePublicATLV.size() + msgAEncTLV.size());
     authenticationDataObjects.insert(authenticationDataObjects.end(), ePublicATLV.begin(), ePublicATLV.end());
     authenticationDataObjects.insert(authenticationDataObjects.end(), msgAEncTLV.begin(), msgAEncTLV.end());
 
     ByteVector authDO;
-    authDO.reserve(2 + authenticationDataObjects.size());
-
-    authDO.push_back(0x7C);
-    authDO.push_back(static_cast<std::uint8_t>(authenticationDataObjects.size()));
-    authDO.insert(authDO.end(), authenticationDataObjects.begin(), authenticationDataObjects.end());
+    appendDERTLV(authDO, 0x7C, authenticationDataObjects);
 
     // Complete command data
     ByteVector commandData;
@@ -2298,8 +2293,6 @@ ByteVector DUOXISO7816Commands::isoGeneralAuthenticateFinal(std::uint8_t caRootK
         response.getSW1() == 0x90 && response.getSW2() == 0x00, LibLogicalAccessException,
         "DUOX ISOGeneralAuthenticateFinal failed with status word " +
             byteToHex(response.getSW1()) + " " + byteToHex(response.getSW2()) + ".");
-
-    checkSuccess(response, duox::status::DUOX_SUCCESS, __func__);
 
     return parseGeneralAuthenticateFinalResponse(response.getData());
 }

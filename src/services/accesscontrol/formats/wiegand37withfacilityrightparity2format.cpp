@@ -144,7 +144,7 @@ Wiegand37WithFacilityRightParity2Format::getFormatLinearData(ByteVector &data) c
 {
     size_t retLength = sizeof(d_formatLinear);
 
-    if (data.capacity() >= retLength)
+    if (data.size() >= retLength)
     {
         memcpy(&data[0], &d_formatLinear, sizeof(d_formatLinear));
     }

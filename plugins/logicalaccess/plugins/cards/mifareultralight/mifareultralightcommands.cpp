@@ -62,6 +62,8 @@ void MifareUltralightCommands::writePages(int start_page, int stop_page,
         if (endOfPage % 4 != 0)
         {
           lastLineData = readPage(i);
+          EXCEPTION_ASSERT_WITH_LOG(lastLineData.size() >= 4, LibLogicalAccessException,
+                                    "Cannot read the data to keep.");
           tmp.insert(tmp.end(), lastLineData.begin() + (endOfPage - offset), lastLineData.begin() + 4);
         }
         writePage(i, tmp);

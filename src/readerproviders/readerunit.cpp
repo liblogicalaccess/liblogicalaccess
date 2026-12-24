@@ -104,7 +104,7 @@ bool ReaderUnit::waitInsertion(const ByteVector &identifier, unsigned int maxwai
     boost::posix_time::ptime maxDate =
         currentDate + boost::posix_time::milliseconds(maxwait);
 
-    while (!inserted && currentDate < maxDate)
+    while (!inserted && (maxwait == 0 || currentDate < maxDate))
     {
         if (waitInsertion(maxwait))
         {
@@ -252,9 +252,10 @@ uint64_t ReaderUnit::getFormatedNumber(const ByteVector &number, int padding)
                          << BufferHelper::getHex(number) << " padding " << padding;
     uint64_t longnumber = 0x00;
 
-    for (size_t i = 0, j = number.size() - 1; i < number.size(); ++i, --j)
+    // Only the last eight bytes fit.
+    for (const auto byte : number)
     {
-        longnumber |= ((static_cast<uint64_t>(number[i])) << (j * 8));
+        longnumber = (longnumber << 8) | byte;
     }
 
     longnumber += padding;

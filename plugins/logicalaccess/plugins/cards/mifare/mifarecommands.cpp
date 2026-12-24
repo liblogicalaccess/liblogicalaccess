@@ -374,6 +374,8 @@ void MifareCommands::writeSector(
         if (tmp.size() < retlen + 16)
         {
             ByteVector r = readSector(sector, i, keyA, keyB, sab);
+            EXCEPTION_ASSERT_WITH_LOG(r.size() >= 16, LibLogicalAccessException,
+                                      "Cannot read the data to keep.");
             tmp.insert(tmp.end(), r.begin() + tmp.size() % 16, r.end());
         }
         keytype = getKeyType(sab, sector, i, true);
@@ -488,8 +490,11 @@ void MifareCommands::writeSectors(int start_sector, int stop_sector, int start_b
     for (int i = start_sector; i <= stop_sector; ++i)
     {
         int startBlockSector = (i == start_sector) ? start_block : 0;
-        ByteVector tmp(buf.begin() + offset,
-                       buf.begin() + offset + (getNbBlocks(i) - startBlockSector) * 16);
+        // writeSector() completes the missing data with the one of the card.
+        const size_t begin = (std::min)(offset, buf.size());
+        const size_t end =
+            (std::min)(offset + (getNbBlocks(i) - startBlockSector) * 16, buf.size());
+        ByteVector tmp(buf.begin() + begin, buf.begin() + end);
         writeSector(i, startBlockSector, tmp, keyA, keyB, sab, userbyte, newsab, newkeyA,
                     newkeyB);
         offset += (getNbBlocks(i) - startBlockSector) * 16;

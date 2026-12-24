@@ -36,7 +36,7 @@ ByteVector ReaderCardAdapter::sendCommand(const ByteVector &command, long timeou
         if (res.size() > 0 && getResultChecker())
         {
             LOG(LogLevel::DEBUGS) << "Call ResultChecker..." << BufferHelper::getHex(res);
-            getResultChecker()->CheckResult(&res[0], res.size());
+            getResultChecker()->CheckResult(res.data(), res.size());
         }
         else if (getResultChecker() && !getResultChecker()->AllowEmptyResult())
         {

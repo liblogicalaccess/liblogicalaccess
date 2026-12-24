@@ -24,6 +24,8 @@ class LLA_CARDS_EPASS_API EPassAccessInfo : public AccessInfo
 
     std::string getDefaultXmlNodeName() const override;
 
+    bool operator==(const AccessInfo &ai) const override;
+
     std::string mrz_;
 
     /**

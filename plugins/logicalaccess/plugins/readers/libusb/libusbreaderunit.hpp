@@ -21,6 +21,7 @@ namespace logicalaccess
 #define READER_LIBUSB "LibUSB"
 #define LIBUSB_DEVICE_YUBIKEY_VENDORID 0x1050
 #define LIBUSB_DEVICE_ONLYKEY_VENDORID 0x1D50
+#define HID_GET_REPORT 0x01
 #define HID_SET_REPORT 0x09
 
 class LibUSBReaderCardAdapter;

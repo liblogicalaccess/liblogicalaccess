@@ -207,7 +207,7 @@ class LLA_READERS_OK5553_API OK5553ReaderUnit : public ReaderUnit
      * \brief The new identifier that will be used for the next waitInsertion after the
      * waitRemoval.
      */
-    ByteVector removalIdentifier;
+    std::shared_ptr<Chip> d_nextChip;
 };
 }
 

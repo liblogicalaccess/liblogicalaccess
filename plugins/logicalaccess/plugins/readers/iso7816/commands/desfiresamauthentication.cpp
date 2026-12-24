@@ -1,4 +1,5 @@
 #include "desfiresamauthentication.h"
+#include <algorithm>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
@@ -163,7 +164,7 @@ void DESFireSAMAuthentication::authenticateISO(std::shared_ptr<DESFireKey> key,
 
     data[0] = storage_->getKeySlot();
     data[1] = key->getKeyVersion();
-    memcpy(&data[0] + 2, &RPICC1[0], RPICC1.size());
+    std::copy(RPICC1.begin(), RPICC1.end(), data.begin() + 2);
 
     if (std::dynamic_pointer_cast<NXPKeyDiversification>(key->getKeyDiversification()))
     {

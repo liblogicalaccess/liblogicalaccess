@@ -39,7 +39,7 @@ ByteVector MifareAccessInfo::SectorAccessBits::toArray() const
     data[2] |=
         (d_sector_trailer_access_bits.c2 << 3) | (d_data_blocks_access_bits[2].c2 << 2) |
         (d_data_blocks_access_bits[1].c2 << 1) | (d_data_blocks_access_bits[0].c2 << 0);
-    data[0] = ((~data[2]) << 4) & 0xF0;
+    data[0] = (~data[2] & 0x0F) << 4;
     data[0] |= ((~data[1]) >> 4) & 0x0F;
     data[1] |= ((~data[2]) >> 4) & 0x0F;
 

@@ -5,6 +5,7 @@
  */
 
 #include <logicalaccess/readerproviders/serialportxml.hpp>
+#include <vector>
 #include <logicalaccess/myexception.hpp>
 
 #ifdef __linux__
@@ -107,7 +108,8 @@ bool SerialPortXml::EnumerateUsingCreateFile(
     int bufferSize = 4096;
     while (bufferSize && !stop)
     {
-        char *buffer = new char[bufferSize];
+        std::vector<char> storage(bufferSize);
+        char *buffer = storage.data();
         int ret      = QueryDosDevice(nullptr, buffer, bufferSize);
         if (ret == 0)
         {
@@ -144,7 +146,6 @@ bool SerialPortXml::EnumerateUsingCreateFile(
                 i += len + 1;
             }
         }
-        delete[] buffer;
     }
 #endif
     return true;

@@ -66,6 +66,19 @@ void MifareUltralightStorageCardService::writeData(
     {
         ByteVector dataPages;
         dataPages.resize(buflen, 0x00);
+
+        // Pages are written as a whole: keep the bytes that are not part of the data.
+        const auto cmd = getMifareUltralightChip()->getMifareUltralightCommands();
+        const auto keepPage = [&](int index) {
+            const ByteVector page = cmd->readPage(mLocation->page + index);
+            EXCEPTION_ASSERT_WITH_LOG(page.size() >= 4, CardException,
+                                      "Can't read the page to update.");
+            copy(page.begin(), page.begin() + 4, dataPages.begin() + index * 4);
+        };
+        if (mLocation->byte_ != 0)
+            keepPage(0);
+        if (totaldatalen % 4 != 0 && (nbPages > 1 || mLocation->byte_ == 0))
+            keepPage(nbPages - 1);
         copy(data.begin(), data.end(), dataPages.begin() + mLocation->byte_);
 
         if (mAi && mAi->lockPage)
@@ -150,12 +163,8 @@ MifareUltralightStorageCardService::readData(std::shared_ptr<Location> location,
                     mLocation->page);
         }
 
-        // Some commands implementation returns more than one block (eg. PC/SC)
-        if (dataPages.size() > 4)
-        {
-            nbPages += static_cast<int>((dataPages.size() + 3) / 4) - 1;
-        }
-
+        EXCEPTION_ASSERT_WITH_LOG(dataPages.size() >= totaldatalen, CardException,
+                                  "The card returned less data than expected.");
         ret.insert(ret.end(), dataPages.begin() + mLocation->byte_,
                    dataPages.begin() + mLocation->byte_ + length);
     }

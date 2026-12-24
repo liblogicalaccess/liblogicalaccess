@@ -11,6 +11,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # in sync with conafile.py
 set(LLA_BUILD_PKCS TRUE CACHE BOOL "Build PKCS11 support")
 set(LLA_BUILD_TPM FALSE CACHE BOOL "Build Windows TPM 2.0 key storage")
+set(LLA_BUILD_PCSC TRUE CACHE BOOL "Build PC/SC readers support")
+set(LLA_BUILD_KEYBOARD TRUE CACHE BOOL "Build keyboard readers support (Windows only)")
+set(LLA_BUILD_SAMPLES TRUE CACHE BOOL "Build the samples")
+
+if (NOT LLA_BUILD_PCSC AND NOT ANDROID)
+    # The tests and the samples need PC/SC.
+    set(BUILD_TESTING OFF)
+    set(LLA_BUILD_SAMPLES FALSE)
+endif ()
 
 # LibraryManager looks for the plugins in a few folders: build them all in the same one, so
 # that the tests can load them. Windows builds copy them next to the tests instead.
@@ -26,9 +35,6 @@ endif ()
 find_package(Boost)
 find_package(OpenSSL)
 find_package(nlohmann_json)
-if (LLA_BUILD_PKCS)
-    find_package(cppkcs11)
-endif ()
 if (LLA_BUILD_TPM)
     if (NOT WIN32)
         message(FATAL_ERROR "TPM key storage currently supports Windows only")
@@ -162,7 +168,9 @@ if (NOT BUILD_TESTING STREQUAL OFF)
     add_subdirectory(tests)
 endif ()
 
-add_subdirectory(samples/basic)
+if (LLA_BUILD_SAMPLES)
+    add_subdirectory(samples/basic)
+endif ()
 
 if (NOT DEFINED SYSCONF_INSTALL_DIR)
     set(SYSCONF_INSTALL_DIR res)

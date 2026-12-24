@@ -66,7 +66,7 @@ ByteVector OSDPReaderCardAdapter::sendCommand(const ByteVector &command, long /*
 
     if (res.size() > 0 && d_resultChecker)
     {
-        d_resultChecker->CheckResult(&res[0], res.size());
+        d_resultChecker->CheckResult(res.data(), res.size());
     }
     return res;
 }

@@ -280,3 +280,32 @@ TEST(DESFireEV2AuthenticationTest, RejectsInvalidSessionKeyResults)
         [](const ByteVector &) { return ByteVector(16, 0); }, 24), LibLogicalAccessException);
 }
 
+
+TEST(DESFireCryptoTest, RejectsShortAnswers)
+{
+    // What the card sends must never be read past its end.
+    DESFireCrypto crypto;
+    const ByteVector key(16, 0x01);
+    EXPECT_THROW(DESFireCrypto::desfire_decrypt(key, {}, 0), LibLogicalAccessException);
+    EXPECT_THROW(DESFireCrypto::desfire_decrypt(key, {1, 2, 3}, 0), LibLogicalAccessException);
+    EXPECT_THROW(DESFireCrypto::desfire_decrypt(key, ByteVector(8, 0x42), 0),
+                 LibLogicalAccessException);
+
+    for (const size_t size : {0, 1, 7})
+    {
+        const ByteVector answer(size, 0x00);
+        EXPECT_THROW(crypto.authenticate_PICC1(0, {}, answer), LibLogicalAccessException);
+        EXPECT_THROW(crypto.aes_authenticate_PICC1(0, {}, answer), LibLogicalAccessException);
+        EXPECT_THROW(crypto.iso_authenticate_PICC1(0, {}, answer, 8), LibLogicalAccessException);
+    }
+}
+
+TEST(DESFireCryptoTest, RejectsAMACWithoutData)
+{
+    DESFireCrypto crypto;
+    crypto.d_auth_method = CM_LEGACY;
+    crypto.d_mac_size    = 4;
+    crypto.d_sessionKey  = ByteVector(16, 0x01);
+    crypto.initBuf();
+    EXPECT_THROW(crypto.verifyMAC(true, {1, 2, 3, 4}), LibLogicalAccessException);
+}

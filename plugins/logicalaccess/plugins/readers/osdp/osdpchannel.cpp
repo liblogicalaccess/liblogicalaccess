@@ -122,6 +122,8 @@ ByteVector OSDPChannel::createPackage()
     if (isSCB)
     {
         ByteVector &secureData = getSecurityBlockData();
+        EXCEPTION_ASSERT_WITH_LOG(secureData.size() >= 2, LibLogicalAccessException,
+                                  "Invalid security block.");
         cmd.push_back(static_cast<unsigned char>(secureData.size()));
         cmd.push_back(getSecurityBlockType());
         cmd.insert(cmd.end(), secureData.begin(),

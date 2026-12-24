@@ -85,6 +85,8 @@ ByteVector DESFireCrypto::desfireDecrypt(size_t length)
         {
             ret = desfire_iso_decrypt(d_sessionKey, d_buf, d_cipher, length);
         }
+        // Not part of the next MAC.
+        d_buf.clear();
     }
 
     return ret;
@@ -393,6 +395,8 @@ ByteVector DESFireCrypto::desfire_CBC_mac(const ByteVector &key, const ByteVecto
                                           const ByteVector &data)
 {
     ByteVector ret = sam_CBC_send(key, iv, data);
+    EXCEPTION_ASSERT_WITH_LOG(ret.size() >= 8, LibLogicalAccessException,
+                              "No data to compute the MAC of.");
     return ByteVector(ret.end() - 8, ret.end() - 4);
 }
 
@@ -493,7 +497,7 @@ ByteVector DESFireCrypto::desfire_encrypt(const ByteVector &key, ByteVector data
 {
     if (calccrc)
     {
-        short crc = desfire_crc16(&data[0], data.size());
+        short crc = desfire_crc16(data.data(), data.size());
         data.push_back(static_cast<unsigned char>(crc & 0xff));
         data.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
     }
@@ -509,7 +513,7 @@ ByteVector DESFireCrypto::sam_encrypt(const ByteVector &key, ByteVector data)
 {
     int pad = (8 - ((data.size() + 2) % 8)) % 8;
 
-    short crc = desfire_crc16(&data[0], data.size());
+    short crc = desfire_crc16(data.data(), data.size());
     data.push_back(static_cast<unsigned char>(crc & 0xff));
     data.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
     for (int i = 0; i < pad; ++i)
@@ -526,17 +530,21 @@ ByteVector DESFireCrypto::desfire_decrypt(const ByteVector &key, const ByteVecto
     ByteVector ret;
     size_t ll = 0;
     ret = desfire_CBC_receive(key, ByteVector(), data);
-    if (datalen == 0 || data.size() == 0)
+    EXCEPTION_ASSERT_WITH_LOG(!ret.empty(), LibLogicalAccessException,
+                              "No data to decrypt.");
+    if (datalen == 0)
     {
         ll = ret.size() - 1;
 
-        while (ret[ll] == 0x00)
+        while (ll > 0 && ret[ll] == 0x00)
         {
             ll--;
         }
 
         EXCEPTION_ASSERT_WITH_LOG(ret[ll] == 0x80, LibLogicalAccessException,
                                   "Incorrect FLT result");
+        EXCEPTION_ASSERT_WITH_LOG(ll >= 2, LibLogicalAccessException,
+                                  "Cannot find the crc in the encrypted data");
 
         ll -= 2;
     }
@@ -548,7 +556,7 @@ ByteVector DESFireCrypto::desfire_decrypt(const ByteVector &key, const ByteVecto
     EXCEPTION_ASSERT_WITH_LOG (ret.size() >= ll + 2, LibLogicalAccessException,
                                "Decrypted buffer is too small to have a CRC16.");
 
-    unsigned short crc1 = desfire_crc16(&ret[0], ll);
+    unsigned short crc1 = desfire_crc16(ret.data(), ll);
     unsigned short crc2 = static_cast<unsigned short>(ret[ll] | (ret[ll + 1] << 8));
     char computationError[128];
     memset(computationError, 0x00, 128);
@@ -566,6 +574,8 @@ ByteVector DESFireCrypto::authenticate_PICC1(unsigned char keyno, ByteVector div
     d_authkey.resize(16);
     getKey(d_currentAid, 0, keyno, diversify, d_authkey);
     d_rndB = desfire_CBC_send(d_authkey, ByteVector(), encRndB);
+    EXCEPTION_ASSERT_WITH_LOG(d_rndB.size() == 8, LibLogicalAccessException,
+                              "Invalid authentication challenge length.");
     ByteVector rndB1;
     rndB1.insert(rndB1.end(), d_rndB.begin() + 1, d_rndB.begin() + 8);
     rndB1.push_back(d_rndB[0]);
@@ -588,6 +598,8 @@ ByteVector DESFireCrypto::authenticate_PICC1(unsigned char keyno, ByteVector div
 void DESFireCrypto::authenticate_PICC2(unsigned char keyno, const ByteVector &encRndA1)
 {
     ByteVector rndA = desfire_CBC_send(d_authkey, ByteVector(), encRndA1);
+    EXCEPTION_ASSERT_WITH_LOG(rndA.size() == 8, LibLogicalAccessException,
+                              "Invalid authentication verification length.");
     ByteVector checkRndA;
 
     d_sessionKey.clear();
@@ -712,10 +724,10 @@ ByteVector DESFireCrypto::changeKey_PICC(uint8_t keyno, ByteVector oldKeyDiversi
 
             if (newkey->getKeyType() == DF_KEY_AES)
                 encCryptogram.push_back(newkey->getKeyVersion());
-            short crc = desfire_crc16(&encCryptogram[0], encCryptogram.size());
+            short crc = desfire_crc16(encCryptogram.data(), encCryptogram.size());
             encCryptogram.push_back(static_cast<unsigned char>(crc & 0xff));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
-            crc = desfire_crc16(&newkeydiv[0], newkeydiv.size());
+            crc = desfire_crc16(newkeydiv.data(), newkeydiv.size());
             encCryptogram.push_back(static_cast<unsigned char>(crc & 0xff));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
             encCryptogram.resize(24); // Pad
@@ -766,12 +778,12 @@ ByteVector DESFireCrypto::changeKey_PICC(uint8_t keyno, ByteVector oldKeyDiversi
             }
             crcoldkxor.insert(crcoldkxor.end(), encCryptogram.begin(),
                               encCryptogram.end());
-            uint32_t crc = desfire_crc32(&crcoldkxor[0], crcoldkxor.size());
+            uint32_t crc = desfire_crc32(crcoldkxor.data(), crcoldkxor.size());
             encCryptogram.push_back(static_cast<unsigned char>(crc & 0xff));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff0000) >> 16));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff000000) >> 24));
-            crc = desfire_crc32(&newkeydiv[0], newkeydiv.size());
+            crc = desfire_crc32(newkeydiv.data(), newkeydiv.size());
             encCryptogram.push_back(static_cast<unsigned char>(crc & 0xff));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
             encCryptogram.push_back(static_cast<unsigned char>((crc & 0xff0000) >> 16));
@@ -811,6 +823,8 @@ ByteVector DESFireCrypto::iso_authenticate_PICC1(unsigned char keyno,
                                                  const ByteVector &encRndB,
                                                  unsigned int randomlen)
 {
+    EXCEPTION_ASSERT_WITH_LOG(randomlen >= 8 && encRndB.size() == randomlen, LibLogicalAccessException,
+                              "Invalid ISO authentication challenge length.");
     d_sessionKey.clear();
     getKey(d_currentAid, 0, keyno, diversify, d_authkey);
     d_cipher.reset(new openssl::DESCipher());
@@ -818,7 +832,8 @@ ByteVector DESFireCrypto::iso_authenticate_PICC1(unsigned char keyno,
     openssl::DESInitializationVector iv = openssl::DESInitializationVector::createNull();
     d_rndB.clear();
     d_cipher->decipher(encRndB, d_rndB, deskey, iv, false);
-    d_lastIV = ByteVector(encRndB.end() - randomlen, encRndB.end());
+    // The IV is a block, the random numbers of 3K3DES are two.
+    d_lastIV = ByteVector(encRndB.end() - d_cipher->getBlockSize(), encRndB.end());
 
     ByteVector rndB1;
     rndB1.insert(rndB1.end(), d_rndB.begin() + 1, d_rndB.begin() + randomlen);
@@ -842,7 +857,7 @@ ByteVector DESFireCrypto::iso_authenticate_PICC1(unsigned char keyno,
     ByteVector ret;
     iv = openssl::DESInitializationVector::createFromData(d_lastIV);
     d_cipher->cipher(rndAB, ret, deskey, iv, false);
-    d_lastIV = ByteVector(ret.end() - randomlen, ret.end());
+    d_lastIV = ByteVector(ret.end() - d_cipher->getBlockSize(), ret.end());
 
     return ret;
 }
@@ -851,6 +866,8 @@ void DESFireCrypto::iso_authenticate_PICC2(unsigned char keyno,
                                            const ByteVector &encRndA1,
                                            unsigned int randomlen)
 {
+    EXCEPTION_ASSERT_WITH_LOG(randomlen >= 8 && encRndA1.size() == randomlen, LibLogicalAccessException,
+                              "Invalid ISO authentication verification length.");
     ByteVector checkRndA;
     ByteVector rndA;
     openssl::DESSymmetricKey deskey = openssl::DESSymmetricKey::createFromData(d_authkey);
@@ -925,6 +942,8 @@ ByteVector DESFireCrypto::aes_authenticate_PICC1(unsigned char keyno,
                                                  ByteVector diversify,
                                                  const ByteVector &encRndB)
 {
+    EXCEPTION_ASSERT_WITH_LOG(encRndB.size() == 16, LibLogicalAccessException,
+                              "Invalid AES authentication challenge length.");
     d_sessionKey.clear();
     getKey(d_currentAid, 0, keyno, diversify, d_authkey);
     d_cipher.reset(new openssl::AESCipher());
@@ -1004,6 +1023,8 @@ ByteVector DESFireCrypto::aes_authenticate_PICC1_GENERIC(unsigned char keyno,
 void DESFireCrypto::aes_authenticate_PICC2(unsigned char keyno,
                                            const ByteVector &encRndA1)
 {
+    EXCEPTION_ASSERT_WITH_LOG(encRndA1.size() == 16, LibLogicalAccessException,
+                              "Invalid AES authentication verification length.");
     ByteVector checkRndA;
     ByteVector rndA;
     openssl::AESSymmetricKey aeskey = openssl::AESSymmetricKey::createFromData(d_authkey);
@@ -1153,7 +1174,7 @@ ByteVector DESFireCrypto::desfire_iso_decrypt(
     
     ByteVector crcbuf = ByteVector(decdata.begin(), decdata.begin() + ll);
     crcbuf.push_back(0x00); // SW_OPERATION_OK
-    uint32_t crc1 = desfire_crc32(&crcbuf[0], crcbuf.size());
+    uint32_t crc1 = desfire_crc32(crcbuf.data(), crcbuf.size());
     uint32_t crc2 = decdata[ll] | (decdata[ll + 1] << 8) | (decdata[ll + 2] << 16) |
                     (decdata[ll + 3] << 24);
     size_t pad = decdata.size() - ll - 4;
@@ -1188,7 +1209,7 @@ ByteVector DESFireCrypto::iso_encipherData(bool end, const ByteVector &data,
     {
         ByteVector calconbuf = param;
         calconbuf.insert(calconbuf.end(), d_buf.begin(), d_buf.end());
-        uint32_t crc = desfire_crc32(&calconbuf[0], calconbuf.size());
+        uint32_t crc = desfire_crc32(calconbuf.data(), calconbuf.size());
         decdata.push_back(static_cast<unsigned char>(crc & 0xff));
         decdata.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
         decdata.push_back(static_cast<unsigned char>((crc & 0xff0000) >> 16));
@@ -1252,7 +1273,7 @@ ByteVector DESFireCrypto::desfire_iso_encrypt(
     calconbuf.insert(calconbuf.end(), data.begin(), data.end());
     if (calccrc)
     {
-        uint32_t crc = desfire_crc32(&calconbuf[0], calconbuf.size());
+        uint32_t crc = desfire_crc32(calconbuf.data(), calconbuf.size());
         decdata.push_back(static_cast<unsigned char>(crc & 0xff));
         decdata.push_back(static_cast<unsigned char>((crc & 0xff00) >> 8));
         decdata.push_back(static_cast<unsigned char>((crc & 0xff0000) >> 16));

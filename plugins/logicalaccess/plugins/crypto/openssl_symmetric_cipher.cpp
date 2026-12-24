@@ -80,19 +80,19 @@ void OpenSSLSymmetricCipher::update(OpenSSLSymmetricCipherContext &context,
     int r      = 0;
     int outlen = 0;
 
-    unsigned char *buf = new unsigned char[src.size() + context.blockSize()];
+    ByteVector buf(src.size() + context.blockSize());
 
     switch (context.method())
     {
     case M_ENCRYPT:
     {
-        r = EVP_EncryptUpdate(context.ctx(), buf, &outlen, &src[0],
+        r = EVP_EncryptUpdate(context.ctx(), buf.data(), &outlen, src.data(),
                               static_cast<int>(src.size()));
         break;
     }
     case M_DECRYPT:
     {
-        r = EVP_DecryptUpdate(context.ctx(), buf, &outlen, &src[0],
+        r = EVP_DecryptUpdate(context.ctx(), buf.data(), &outlen, src.data(),
                               static_cast<int>(src.size()));
         break;
     }
@@ -102,12 +102,10 @@ void OpenSSLSymmetricCipher::update(OpenSSLSymmetricCipherContext &context,
 
     if (r != 1)
     {
-        delete[] buf;
         THROW_EXCEPTION_WITH_LOG(OpenSSLException, "");
     }
 
-    context.data().insert(context.data().end(), buf, buf + outlen);
-    delete[] buf;
+    context.data().insert(context.data().end(), buf.begin(), buf.begin() + outlen);
 }
 
 ByteVector OpenSSLSymmetricCipher::stop(OpenSSLSymmetricCipherContext &context)
@@ -115,18 +113,18 @@ ByteVector OpenSSLSymmetricCipher::stop(OpenSSLSymmetricCipherContext &context)
     int r      = 0;
     int outlen = 0;
 
-    unsigned char *buf = new unsigned char[context.blockSize()];
+    ByteVector buf(context.blockSize());
 
     switch (context.method())
     {
     case M_ENCRYPT:
     {
-        r = EVP_EncryptFinal_ex(context.ctx(), buf, &outlen);
+        r = EVP_EncryptFinal_ex(context.ctx(), buf.data(), &outlen);
         break;
     }
     case M_DECRYPT:
     {
-        r = EVP_DecryptFinal_ex(context.ctx(), buf, &outlen);
+        r = EVP_DecryptFinal_ex(context.ctx(), buf.data(), &outlen);
         break;
     }
     default: { THROW_EXCEPTION_WITH_LOG(std::runtime_error, "Unhandled method");
@@ -135,12 +133,10 @@ ByteVector OpenSSLSymmetricCipher::stop(OpenSSLSymmetricCipherContext &context)
 
     if (r != 1)
     {
-        delete[] buf;
         THROW_EXCEPTION_WITH_LOG(OpenSSLException, "OpenSSL Error.");
     }
 
-    context.data().insert(context.data().end(), buf, buf + outlen);
-    delete[] buf;
+    context.data().insert(context.data().end(), buf.begin(), buf.begin() + outlen);
 
     ByteVector data = context.data();
 

@@ -500,7 +500,7 @@ std::vector<unsigned int> DESFireISO7816Commands::getApplicationIDs()
 
     while (result.getSW2() == DF_INS_ADDITIONAL_FRAME)
     {
-        for (size_t i = 0; i < result.getData().size(); i += 3)
+        for (size_t i = 0; i + 3 <= result.getData().size(); i += 3)
         {
             ByteVector aid(result.getData().begin() + i, result.getData().begin() + i + 3);
             aids.push_back(DESFireLocation::convertAidToUInt(aid));
@@ -509,7 +509,7 @@ std::vector<unsigned int> DESFireISO7816Commands::getApplicationIDs()
         result = transmit(DF_INS_ADDITIONAL_FRAME);
     }
 
-    for (size_t i = 0; i < result.getData().size(); i += 3)
+    for (size_t i = 0; i + 3 <= result.getData().size(); i += 3)
     {
         ByteVector aid(result.getData().begin() + i, result.getData().begin() + i + 3);
         aids.push_back(DESFireLocation::convertAidToUInt(aid));
@@ -587,10 +587,11 @@ DESFireISO7816Commands::getChangeKeySAMCryptogram(unsigned char keyno,
 
     ChangeKeyDiversification keyDiv;
     memset(&keyDiv, 0x00, sizeof(keyDiv));
+    // keyDiv.divInput points to one of these
+    ByteVector diversifyNew, diversifyOld;
     if (std::dynamic_pointer_cast<NXPKeyDiversification>(key->getKeyDiversification()) ||
         std::dynamic_pointer_cast<NXPKeyDiversification>(oldkey->getKeyDiversification()))
     {
-        ByteVector diversifyNew, diversifyOld;
         std::shared_ptr<KeyDiversification> nxpdiv    = key->getKeyDiversification();
         std::shared_ptr<KeyDiversification> oldnxpdiv = oldkey->getKeyDiversification();
 
@@ -599,8 +600,7 @@ DESFireISO7816Commands::getChangeKeySAMCryptogram(unsigned char keyno,
             nxpdiv->initDiversification(crypto->getIdentifier(), crypto->d_currentAid,
                                         key, keyno, diversifyNew);
             keyDiv.diversifyNew = 0x01;
-            keyDiv.divInput     = new unsigned char[diversifyNew.size()];
-            memcpy(keyDiv.divInput, &diversifyNew[0], diversifyNew.size());
+            keyDiv.divInput     = diversifyNew.data();
             keyDiv.divInputSize = static_cast<unsigned char>(diversifyNew.size());
         }
 
@@ -610,13 +610,12 @@ DESFireISO7816Commands::getChangeKeySAMCryptogram(unsigned char keyno,
                                            oldkey, keyno, diversifyOld);
             if (!keyDiv.divInput)
             {
-                keyDiv.divInput = new unsigned char[diversifyOld.size()];
-                memcpy(keyDiv.divInput, &diversifyOld[0], diversifyOld.size());
+                keyDiv.divInput = diversifyOld.data();
                 keyDiv.divInputSize = static_cast<unsigned char>(diversifyOld.size());
             }
 
             if (nxpdiv && diversifyNew.size() != 0 &&
-                !equal(diversifyNew.begin(), diversifyNew.end(), diversifyOld.begin()) &&
+                diversifyNew != diversifyOld &&
                 typeid(*nxpdiv) != typeid(*oldnxpdiv))
                 THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                          "Current and New Key should have the same "
@@ -647,11 +646,11 @@ DESFireISO7816Commands::getChangeKeySAMCryptogram(unsigned char keyno,
     else
         ret = samav2commands->changeKeyPICC(samck, keyDiv);
 
-    if (keyDiv.divInput != nullptr)
-        delete[] keyDiv.divInput;
-
     if (crypto->d_cipher)
     {
+        EXCEPTION_ASSERT_WITH_LOG(ret.size() >= crypto->d_cipher->getBlockSize(),
+                                  LibLogicalAccessException,
+                                  "The SAM returned a too short cryptogram.");
         crypto->d_lastIV.clear();
         crypto->d_lastIV.resize(crypto->d_cipher->getBlockSize());
         copy(ret.end() - crypto->d_cipher->getBlockSize(), ret.end(), crypto->d_lastIV.begin());
@@ -1284,15 +1283,15 @@ void DESFireISO7816Commands::deleteFile(unsigned char fileno)
 ByteVector DESFireISO7816Commands::readData(unsigned char fileno, unsigned int offset,
                                             unsigned int length, EncryptionMode mode)
 {
-    ByteVector command, ret;
-
-    command.push_back(fileno);
+    ByteVector ret;
 
     // Currently we have some problems to read more than 253 bytes with an Omnikey Reader.
     // So the read command is separated to some commands, 8 bytes aligned.
 
     for (size_t i = 0; i < length; i += 248)
     {
+        ByteVector command;
+        command.push_back(fileno);
         size_t trunloffset = offset + i;
         size_t trunklength = ((length - i) > 248) ? 248 : (length - i);
         command.push_back(static_cast<unsigned char>(trunloffset & 0xff));

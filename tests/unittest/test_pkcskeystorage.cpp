@@ -13,6 +13,7 @@
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
+#include <logicalaccess/services/pkcs_connection.hpp>
 
 #include <boost/property_tree/ptree.hpp>
 
@@ -30,6 +31,12 @@ namespace
 // See fakepkcs11.cpp.
 constexpr size_t STANDARD_SLOT     = 0;
 constexpr size_t STICKY_LOGIN_SLOT = 1;
+
+// From the PKCS#11 specification.
+constexpr unsigned long CKA_LABEL     = 0x003;
+constexpr unsigned long CKA_VALUE     = 0x011;
+constexpr unsigned long CKA_ID        = 0x102;
+constexpr unsigned long CKA_VALUE_LEN = 0x161;
 
 std::shared_ptr<PKCSKeyStorageContext> makeContext(size_t slot                 = STANDARD_SLOT,
                                                    const std::string &password = "1234",
@@ -259,6 +266,90 @@ TEST_F(test_pkcskeystorage, unknown_key_is_reported)
     expectRoundTrip(makeKey(context));
 }
 
+TEST_F(test_pkcskeystorage, created_keys_can_be_used_then_deleted)
+{
+    const auto context    = makeContext();
+    const auto connection = context->getConnection();
+    const std::vector<std::function<void()>> creations = {
+        [&] { connection->generateAesKey({0x05}, 32, "new"); },
+        [&] { connection->importAesKey({0x05}, ByteVector(16, 0xAA), "new"); }};
+    for (const auto &create : creations)
+    {
+        create();
+        expectRoundTrip(makeKey(context, {0x05}));
+        expectError("already has this identity", create);
+
+        const auto found = connection->findObjects({{CKA_ID, {0x05}}}, {CKA_LABEL, CKA_VALUE});
+        ASSERT_EQ(1u, found.size());
+        // Without the value, which is secret.
+        EXPECT_EQ((PKCSAttributes{{CKA_LABEL, {'n', 'e', 'w'}}}), found[0]);
+
+        connection->deleteKey({0x05});
+        EXPECT_TRUE(connection->findObjects({{CKA_ID, {0x05}}}, {}).empty());
+        expectError("No PKCS#11 object matches",
+                    [&] { connection->aesEncrypt(plain, iv, {0x05}); });
+        expectRoundTrip(makeKey(context));
+    }
+}
+
+TEST_F(test_pkcskeystorage, key_management_refuses_wrong_parameters)
+{
+    const auto connection = makeContext()->getConnection();
+    expectError("16, 24 or 32 bytes", [&] { connection->generateAesKey({0x05}, 15, ""); });
+    expectError("16, 24 or 32 bytes", [&] { connection->importAesKey({0x05}, {}, ""); });
+    expectError("needs an identity", [&] { connection->generateAesKey({}, 16, ""); });
+    expectError("needs an identity", [&] { connection->deleteKey({}); });
+    expectError("already has this identity",
+                [&] { connection->generateAesKey({0x01, 0x02}, 16, ""); });
+    expectError("No PKCS#11 secret key", [&] { connection->deleteKey({0x05}); });
+    EXPECT_EQ(1u, connection->findObjects({}, {}).size());
+}
+
+TEST_F(test_pkcskeystorage, all_the_objects_are_found)
+{
+    const auto connection = makeContext()->getConnection();
+    for (uint8_t i = 0; i < 70; ++i)
+        connection->generateAesKey({0x07, i}, 16, "many");
+    EXPECT_EQ(71u, connection->findObjects({}, {CKA_ID}).size());
+    EXPECT_EQ(70u, connection->findObjects({{CKA_LABEL, {'m', 'a', 'n', 'y'}}}, {}).size());
+    const auto last = connection->findObjects({{CKA_ID, {0x07, 69}}}, {CKA_VALUE_LEN});
+    ASSERT_EQ(1u, last.size());
+    EXPECT_EQ(sizeof(unsigned long), last[0].at(CKA_VALUE_LEN).size());
+    for (uint8_t i = 0; i < 70; ++i)
+        connection->deleteKey({0x07, i});
+    EXPECT_EQ(1u, connection->findObjects({}, {}).size());
+}
+
+TEST_F(test_pkcskeystorage, slots_are_listed_without_login)
+{
+    // Even if the token is in use with another password.
+    const auto context = makeContext();
+    context->open();
+    fakePKCS11ResetCounters();
+    const auto slots = makeContext(STANDARD_SLOT, "wrong")->getConnection()->getSlots();
+    ASSERT_EQ(3u, slots.size());
+    EXPECT_EQ(1u, slots[1].id);
+    EXPECT_EQ("Fake slot 1", slots[1].description);
+    EXPECT_TRUE(slots[1].hasToken);
+    EXPECT_EQ(std::string(32, 'L'), slots[1].tokenLabel);
+    EXPECT_EQ("Fake token", slots[1].tokenModel);
+    EXPECT_EQ("123", slots[1].tokenSerialNumber);
+    EXPECT_FALSE(slots[2].hasToken);
+    EXPECT_EQ(0, fakePKCS11Counters().loginAttempts);
+}
+
+TEST_F(test_pkcskeystorage, logout_ends_a_login_that_outlives_the_sessions)
+{
+    const auto context = makeContext(STICKY_LOGIN_SLOT);
+    expectRoundTrip(makeKey(context));
+    context->getConnection()->logout();
+    EXPECT_FALSE(context->isOpen());
+    EXPECT_EQ(0, fakePKCS11Counters().openSessions);
+    context->getConnection()->logout(); // Not logged in anymore.
+    expectRoundTrip(makeKey(context));
+    EXPECT_EQ(2, fakePKCS11Counters().loginAttempts);
+}
+
 TEST_F(test_pkcskeystorage, two_libraries_at_once)
 {
     const auto other = makeContext();
@@ -269,6 +360,27 @@ TEST_F(test_pkcskeystorage, two_libraries_at_once)
     EXPECT_EQ(ByteVector(32, 0x42 ^ 0x17 ^ 0xFF),
               AESCryptoService().aes_encrypt(plain, iv, otherKey));
     expectRoundTrip(key);
+}
+
+TEST_F(test_pkcskeystorage, same_library_with_another_path)
+{
+    std::string path = LLA_FAKE_PKCS11_LIBRARY;
+    path.insert(path.find_last_of("/\\") + 1, "./");
+    const auto other = makeContext();
+    other->setLibraryPath(path);
+    const auto context = makeContext();
+    context->open();
+    other->open();
+    expectRoundTrip(makeKey(other));
+    EXPECT_EQ(1, fakePKCS11Counters().openSessions);
+    EXPECT_EQ(1, fakePKCS11Counters().loginAttempts);
+}
+
+TEST_F(test_pkcskeystorage, other_kind_of_library_is_refused)
+{
+    const auto context = makeContext();
+    context->setLibraryPath(LLA_NOT_PKCS11_LIBRARY);
+    expectError("Not a PKCS#11 library", [&] { context->open(); });
 }
 
 TEST_F(test_pkcskeystorage, conflicting_properties_are_reported)

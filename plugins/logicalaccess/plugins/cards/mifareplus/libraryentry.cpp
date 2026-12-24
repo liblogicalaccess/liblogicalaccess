@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Chip.hpp>
@@ -99,77 +100,15 @@ getMifarePlusXChip(std::shared_ptr<logicalaccess::Chip> *chip)
 LLA_CARDS_MIFAREPLUS_API bool getChipInfoAt(unsigned int index, char *chipname,
                                             size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getMifarePlus_SL0_4KChip;
-            sprintf(chipname, "MifarePlus_SL0_4K");
-            ret = true;
-            break;
-        }
-
-        case 1:
-        {
-            *getterfct = (void *)&getMifarePlus_SL0_2KChip;
-            sprintf(chipname, "MifarePlus_SL0_2K");
-            ret = true;
-            break;
-        }
-
-        case 2:
-        {
-            *getterfct = (void *)&getMifarePlus_SL1_4KChip;
-            sprintf(chipname, "MifarePlus_SL1_4K");
-            ret = true;
-            break;
-        }
-
-        case 3:
-        {
-            *getterfct = (void *)&getMifarePlus_SL1_2KChip;
-            sprintf(chipname, "MifarePlus_SL1_2K");
-            ret = true;
-            break;
-        }
-
-        case 4:
-        {
-            *getterfct = (void *)&getMifarePlus_SL3_4KChip;
-            sprintf(chipname, "MifarePlus_SL3_4K");
-            ret = true;
-            break;
-        }
-
-        case 5:
-        {
-            *getterfct = (void *)&getMifarePlus_SL3_2KChip;
-            sprintf(chipname, "MifarePlus_SL3_2K");
-            ret = true;
-            break;
-        }
-
-        case 6:
-        {
-            *getterfct = (void *)&getMifarePlusSChip;
-            sprintf(chipname, "MifarePlusS");
-            ret = true;
-            break;
-        }
-        case 7:
-        {
-            *getterfct = (void *)&getMifarePlusXChip;
-            sprintf(chipname, "MifarePlusX");
-            ret = true;
-            break;
-        }
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {"MifarePlus_SL0_4K", &getMifarePlus_SL0_4KChip},
+        {"MifarePlus_SL0_2K", &getMifarePlus_SL0_2KChip},
+        {"MifarePlus_SL1_4K", &getMifarePlus_SL1_4KChip},
+        {"MifarePlus_SL1_2K", &getMifarePlus_SL1_2KChip},
+        {"MifarePlus_SL3_4K", &getMifarePlus_SL3_4KChip},
+        {"MifarePlus_SL3_2K", &getMifarePlus_SL3_2KChip},
+        {"MifarePlusS", &getMifarePlusSChip},
+        {"MifarePlusX", &getMifarePlusXChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

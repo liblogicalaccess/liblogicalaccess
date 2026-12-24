@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare1kchip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifare4kchip.hpp>
@@ -47,36 +48,10 @@ LLA_CARDS_MIFARE_API void getMifareChip(std::shared_ptr<logicalaccess::Chip> *ch
 LLA_CARDS_MIFARE_API bool getChipInfoAt(unsigned int index, char *chipname,
                                         size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getMifare1KChip;
-            sprintf(chipname, CHIP_MIFARE1K);
-            ret = true;
-        }
-        break;
-        case 1:
-        {
-            *getterfct = (void *)&getMifare4KChip;
-            sprintf(chipname, CHIP_MIFARE4K);
-            ret = true;
-        }
-        break;
-        case 2:
-        {
-            *getterfct = (void *)&getMifareMiniChip;
-            sprintf(chipname, CHIP_MIFAREMINI);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_MIFARE1K, &getMifare1KChip},
+        {CHIP_MIFARE4K, &getMifare4KChip},
+        {CHIP_MIFAREMINI, &getMifareMiniChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

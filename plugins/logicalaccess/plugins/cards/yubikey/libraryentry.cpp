@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/cards/yubikey/yubikeychip.hpp>
 #include <logicalaccess/plugins/cards/yubikey/lla_cards_yubikey_api.hpp>
@@ -26,22 +27,8 @@ LLA_CARDS_YUBIKEY_API void getYubikeyChip(std::shared_ptr<logicalaccess::Chip> *
 LLA_CARDS_YUBIKEY_API bool getChipInfoAt(unsigned int index, char *chipname,
                                       size_t chipnamelen, void **getterfct)
 {
-    bool ret = false;
-    if (chipname != nullptr && chipnamelen == PLUGINOBJECT_MAXLEN && getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getYubikeyChip;
-            sprintf(chipname, CHIP_YUBIKEY);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::Chip> objects[] = {
+        {CHIP_YUBIKEY, &getYubikeyChip}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

@@ -5,6 +5,8 @@
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareplus_omnikeyxx21_sl1.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/lla_random.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
 #include <cassert>
 
 
@@ -30,15 +32,23 @@ MifarePlusOmnikeyXX21SL1Commands::GenericSessionGuard::GenericSessionGuard(Comma
     adapter_ = std::make_shared<Adapter>();
     adapter_->setDataTransport(rca_->getDataTransport());
     adapter_->setResultChecker(rca_->getResultChecker());
-    cmd->setReaderCardAdapter(adapter_);
 
+    // Without session, the destructor doesn't run: keep the adapter if this fails.
     rca_->sendAPDUCommand(0xFF, 0xA0, 0x00, 0x07, 0x03, {0x01, 0x00, 0x01});
+    cmd->setReaderCardAdapter(adapter_);
 }
 
 MifarePlusOmnikeyXX21SL1Commands::GenericSessionGuard::~GenericSessionGuard()
 {
     cmd_->setReaderCardAdapter(rca_);
-    rca_->sendAPDUCommand(0xFF, 0xA0, 0x00, 0x07, 0x03, {0x01, 0x00, 0x02});
+    try
+    {
+        rca_->sendAPDUCommand(0xFF, 0xA0, 0x00, 0x07, 0x03, {0x01, 0x00, 0x02});
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::ERRORS) << "Cannot end the generic session: " << e.what();
+    }
 }
 
 ByteVector MifarePlusOmnikeyXX21SL1Commands::GenericSessionGuard::Adapter::adaptCommand(
@@ -61,6 +71,8 @@ ByteVector MifarePlusOmnikeyXX21SL1Commands::GenericSessionGuard::Adapter::adapt
 {
     LLA_LOG_CTX("ADAPTER");
     LOG(DEBUGS) << "BEFORE ADAPTING: " << answer;
+    EXCEPTION_ASSERT_WITH_LOG(answer.size() >= 2, LibLogicalAccessException,
+                              "The answer of the generic session is too short.");
     ByteVector ret(answer.begin() + 2, answer.end());
     return ret;
 }

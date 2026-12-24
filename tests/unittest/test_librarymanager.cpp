@@ -219,6 +219,18 @@ TEST(LibraryManager, PCSCReaderProviderCanBeCreated)
     EXPECT_EQ("PCSC", provider->getRPType());
 }
 
+TEST(LibraryManager, SerialReaderProvidersCanBeCreated)
+{
+    // Their plugins had factories for their own class, not for ReaderProvider.
+    for (const std::string type : {"OSDP", "STidSTR"})
+    {
+        const auto provider = manager()->getReaderProvider(type);
+        ASSERT_TRUE(provider != nullptr) << type;
+        EXPECT_EQ(type, provider->getRPType());
+        EXPECT_TRUE(provider->createReaderUnit() != nullptr) << type;
+    }
+}
+
 TEST(LibraryManager, UnknownReaderProviderReturnsNull)
 {
     std::shared_ptr<ReaderProvider> provider;

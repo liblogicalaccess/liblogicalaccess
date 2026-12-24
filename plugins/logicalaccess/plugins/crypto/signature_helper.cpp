@@ -78,6 +78,24 @@ struct VerificationHelper
 };
 }
 
+namespace
+{
+/// Encode an unsigned big endian number: DER integers are signed, and as short as possible.
+std::vector<unsigned char> toDERInteger(std::vector<unsigned char>::const_iterator begin,
+                                        std::vector<unsigned char>::const_iterator end)
+{
+    while (end - begin > 1 && *begin == 0x00)
+        ++begin;
+
+    std::vector<unsigned char> value(begin, end);
+    if (value[0] & 0x80)
+        value.insert(value.begin(), 0x00);
+    value.insert(value.begin(), static_cast<unsigned char>(value.size())); // length
+    value.insert(value.begin(), 0x02);                                     // INTEGER tag
+    return value;
+}
+}
+
 bool SignatureHelper::verify_sha512(const std::string &data, const std::string &signature,
                                     const std::string &pem_pubkey)
 {
@@ -152,23 +170,21 @@ bool SignatureHelper::verify_ecdsa_secp224r1(const std::vector<unsigned char> &d
         if (signature.size() == 56) // raw format
         {
             // Convert to asn1 format
+            const auto r = toDERInteger(signature.begin(), signature.begin() + 28);
+            const auto s = toDERInteger(signature.begin() + 28, signature.end());
             sig.push_back(0x30); // SEQUENCE tag
-            sig.push_back(0x3c); // length
-            sig.push_back(0x02); // INTEGER tag
-            sig.push_back(0x1c); // length
-            sig.insert(sig.end(), signature.begin(), signature.begin() + 28);
-            sig.push_back(0x02); // INTEGER tag
-            sig.push_back(0x1c); // length
-            sig.insert(sig.end(), signature.end() - 28, signature.end());
+            sig.push_back(static_cast<unsigned char>(r.size() + s.size())); // length
+            sig.insert(sig.end(), r.begin(), r.end());
+            sig.insert(sig.end(), s.begin(), s.end());
         }
-        else if (signature.size() == 64) // asn1 format
+        else if (!signature.empty() && signature[0] == 0x30) // asn1 format
         {
             sig = signature;
         }
         else
         {
             LOG(LogLevel::ERRORS) << "Unexpected signature size {" << signature.size() << "}. "
-                                  << "It should either be 56 (raw format) or 64 (asn1 format).";
+                                  << "It should either be 56 (raw format) or an asn1 sequence.";
             ret = false;
         }
 

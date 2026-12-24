@@ -22,42 +22,33 @@ ISO7816OK5553ReaderCardAdapter::~ISO7816OK5553ReaderCardAdapter()
 
 ISO7816Response ISO7816OK5553ReaderCardAdapter::sendAPDUCommand(
     unsigned char /*cla*/, unsigned char ins, unsigned char /*p1*/, unsigned char /*p2*/,
-    unsigned char /*lc*/, const unsigned char *data, size_t datalen, unsigned char /*le*/)
+    unsigned char /*lc*/, const ByteVector &data, unsigned char /*le*/)
 {
     ByteVector command;
     command.push_back(ins);
-    if (data != nullptr && datalen > 0)
-    {
-        command.insert(command.end(), data, data + datalen);
-    }
+    command.insert(command.end(), data.begin(), data.end());
 
     return ISO7816Response(ISO7816ReaderCardAdapter::sendCommand(command));
 }
 
 ISO7816Response ISO7816OK5553ReaderCardAdapter::sendAPDUCommand(
     unsigned char /*cla*/, unsigned char ins, unsigned char /*p1*/, unsigned char /*p2*/,
-    unsigned char /*lc*/, const unsigned char *data, size_t datalen)
+    unsigned char /*lc*/, const ByteVector &data)
 {
     ByteVector command;
     command.push_back(ins);
-    if (data != nullptr && datalen > 0)
-    {
-        command.insert(command.end(), data, data + datalen);
-    }
+    command.insert(command.end(), data.begin(), data.end());
 
     return ISO7816Response(ISO7816ReaderCardAdapter::sendCommand(command));
 }
 
 ISO7816Response ISO7816OK5553ReaderCardAdapter::sendAPDUCommand(
     unsigned char /*cla*/, unsigned char ins, unsigned char /*p1*/, unsigned char /*p2*/,
-    const unsigned char *data, size_t datalen)
+    const ByteVector &data)
 {
     ByteVector command;
     command.push_back(ins);
-    if (data != nullptr && datalen > 0)
-    {
-        command.insert(command.end(), data, data + datalen);
-    }
+    command.insert(command.end(), data.begin(), data.end());
 
     return ISO7816Response(ISO7816ReaderCardAdapter::sendCommand(command));
 }
@@ -138,14 +129,11 @@ ByteVector ISO7816OK5553ReaderCardAdapter::answerReverse(const ByteVector &answe
     LOG(LogLevel::COMS) << "Reversing response : " << BufferHelper::getHex(answer);
     ByteVector res;
 
-    if (answer.size() > 1)
+    // The status comes first, and is alone if the command has no output.
+    if (!answer.empty())
     {
         res = ByteVector(answer.begin() + 1, answer.end());
         res.push_back(0x00);
-        res.push_back(answer[0]);
-    }
-    else if (answer.size() == 1)
-    {
         res.push_back(answer[0]);
     }
 

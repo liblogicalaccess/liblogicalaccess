@@ -126,7 +126,7 @@ class LLA_CARDS_SEOS_API SeosKey : public Key
     /**
      * \brief The SEOS key type.
      */
-    SeosKeyType d_keyType;
+    SeosKeyType d_keyType = SEOS_KEY_DES;
 };
 }
 

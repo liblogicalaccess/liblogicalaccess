@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderprovider.hpp>
 #include <logicalaccess/plugins/readers/pcsc/readers/omnikeylanxx21readerunit.hpp>
@@ -105,24 +106,9 @@ getPCSCReader(std::shared_ptr<logicalaccess::ReaderProvider> *rp)
 LLA_READERS_PCSC_API bool getReaderInfoAt(unsigned int index, char *readername,
                                           size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getPCSCReader;
-            sprintf(readername, READER_PCSC);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_PCSC, &getPCSCReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 
 LLA_READERS_PCSC_API void

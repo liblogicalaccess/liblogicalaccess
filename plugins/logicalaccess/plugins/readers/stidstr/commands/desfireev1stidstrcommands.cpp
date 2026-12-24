@@ -531,7 +531,7 @@ void DESFireEV1STidSTRCommands::authenticate(STidKeyLocationType keylocation,
 void DESFireEV1STidSTRCommands::authenticate(unsigned char keyno)
 {
     std::shared_ptr<DESFireKey> key =
-        getDESFireEV1Chip()->getCrypto()->getKey(d_currentAid, keyno);
+        getDESFireEV1Chip()->getCrypto()->getKey(static_cast<size_t>(d_currentAid), 0, keyno);
     authenticate(keyno, key);
 }
 
@@ -558,6 +558,9 @@ void DESFireEV1STidSTRCommands::authenticate(unsigned char keyno,
     }
 
     authenticate(keylocation, keyno, key->getKeyType(), keyindex);
+
+    // changeKey() needs the current keys.
+    getDESFireEV1Chip()->getCrypto()->setKey(d_currentAid, 0, keyno, key);
 }
 
 void DESFireEV1STidSTRCommands::authenticateISO(unsigned char /*keyno*/,
@@ -816,7 +819,7 @@ void DESFireEV1STidSTRCommands::changeKey(unsigned char keyno,
                          << "}";
     // Only change the key if new key and old key are not the same.
     std::shared_ptr<DESFireKey> oldKey =
-        getDESFireEV1Chip()->getCrypto()->getKey(d_currentAid, keyno);
+        getDESFireEV1Chip()->getCrypto()->getKey(static_cast<size_t>(d_currentAid), 0, keyno);
 
     LOG(LogLevel::INFOS) << "Old key {" << oldKey->serialize() << "}";
 
@@ -853,6 +856,7 @@ void DESFireEV1STidSTRCommands::changeKey(unsigned char keyno,
 
             getSTidSTRReaderCardAdapter()->sendCommand(0x00C4, command);
         }
+        getDESFireEV1Chip()->getCrypto()->setKey(d_currentAid, 0, keyno, key);
     }
     else
     {
@@ -939,6 +943,8 @@ std::vector<unsigned int> DESFireEV1STidSTRCommands::getApplicationIDs()
 
     ByteVector result = getSTidSTRReaderCardAdapter()->sendCommand(0x006A, ByteVector());
 
+    EXCEPTION_ASSERT_WITH_LOG(!result.empty() && result.size() >= 1 + result[0] * 3u, LibLogicalAccessException,
+                              "The response is too short for the application ids");
     unsigned nbaids = result[0];
     for (size_t i = 0; i < nbaids; ++i)
     {
@@ -967,6 +973,8 @@ ByteVector DESFireEV1STidSTRCommands::getFileIDs()
     LOG(LogLevel::INFOS) << "Retrieving all files ids...";
     ByteVector result = getSTidSTRReaderCardAdapter()->sendCommand(0x006F, ByteVector());
 
+    EXCEPTION_ASSERT_WITH_LOG(!result.empty() && result.size() > result[0], LibLogicalAccessException,
+                              "The response is too short for the file ids");
     unsigned char nbfiles = result[0];
 
     ByteVector files;
@@ -994,7 +1002,10 @@ DESFireCommands::FileSetting DESFireEV1STidSTRCommands::getFileSettings(unsigned
     command.push_back(fileno);
 
     ByteVector result = getSTidSTRReaderCardAdapter()->sendCommand(0x00F5, command);
-    memcpy(&fileSetting, &result[0], result.size());
+    EXCEPTION_ASSERT_WITH_LOG(result.size() >= 4 && result.size() <= sizeof(fileSetting), LibLogicalAccessException,
+                              "Invalid file settings length");
+    memset(&fileSetting, 0x00, sizeof(fileSetting));
+    memcpy(&fileSetting, result.data(), result.size());
     return fileSetting;
 }
 

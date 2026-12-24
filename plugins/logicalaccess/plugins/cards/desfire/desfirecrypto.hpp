@@ -475,6 +475,7 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
     */
     bool getKey(uint8_t keyset, uint8_t keyno, ByteVector diversify, ByteVector &keydiv);
 
+  public:
     /**
     * \brief Get one of the DESFire keys of this profile.
     * \param aid The application id.
@@ -483,6 +484,8 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
     * \return The specified DESFire key or a null key if params are invalid.
     */
     std::shared_ptr<DESFireKey> getKey(size_t aid, uint8_t keyslot, uint8_t keyno) const;
+
+  protected:
 
     /**
      * Key store - AID / KeySlot / KeyNo / DESFireKey

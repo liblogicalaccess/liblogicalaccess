@@ -11,6 +11,7 @@
 #include <logicalaccess/plugins/readers/osdp/osdpreaderunitconfiguration.hpp>
 #include <logicalaccess/plugins/readers/osdp/osdpreaderprovider.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
 
 namespace logicalaccess
 {
@@ -52,9 +53,14 @@ void OSDPReaderUnitConfiguration::serialize(boost::property_tree::ptree &parentN
     node.put("VisualFeedback", d_visualFeedback);
     node.put("InstallMode", d_installMode);
     node.put("TransparentMode", d_transparentMode);
-    d_scbk_d_key_aes->serialize(node);
-    d_scbk_key_aes->serialize(node);
-    d_master_key_aes->serialize(node);
+    // All the keys have the same node name: each one needs its own parent.
+    boost::property_tree::ptree scbkdNode, scbkNode, masterNode;
+    d_scbk_d_key_aes->serialize(scbkdNode);
+    node.add_child("SCBKDKey", scbkdNode);
+    d_scbk_key_aes->serialize(scbkNode);
+    node.add_child("SCBKKey", scbkNode);
+    d_master_key_aes->serialize(masterNode);
+    node.add_child("MasterKey", masterNode);
     parentNode.add_child(getDefaultXmlNodeName(), node);
 }
 
@@ -66,11 +72,25 @@ void OSDPReaderUnitConfiguration::unSerialize(boost::property_tree::ptree &node)
     d_visualFeedback = node.get_child("VisualFeedback").get_value<bool>();
     d_installMode    = node.get_child("InstallMode").get_value<bool>();
     d_transparentMode    = node.get_child("TransparentMode").get_value<bool>();
-    d_scbk_d_key_aes->unSerialize(
-        node.get_child(d_scbk_d_key_aes->getDefaultXmlNodeName()));
-    d_scbk_key_aes->unSerialize(node.get_child(d_scbk_key_aes->getDefaultXmlNodeName()));
-    d_master_key_aes->unSerialize(
-        node.get_child(d_master_key_aes->getDefaultXmlNodeName()));
+    if (node.get_child_optional("SCBKDKey"))
+    {
+        d_scbk_d_key_aes->unSerialize(node.get_child("SCBKDKey"), "");
+        d_scbk_key_aes->unSerialize(node.get_child("SCBKKey"), "");
+        d_master_key_aes->unSerialize(node.get_child("MasterKey"), "");
+        return;
+    }
+
+    // Older configurations: the keys are next to each other, in this order.
+    const std::shared_ptr<AES128Key> keys[] = {d_scbk_d_key_aes, d_scbk_key_aes,
+                                               d_master_key_aes};
+    size_t index = 0;
+    for (auto &child : node)
+    {
+        if (index < 3 && child.first == keys[index]->getDefaultXmlNodeName())
+            keys[index++]->unSerialize(child.second);
+    }
+    EXCEPTION_ASSERT_WITH_LOG(index == 3, LibLogicalAccessException,
+                              "The OSDP keys are missing in the configuration.");
 }
 
 std::string OSDPReaderUnitConfiguration::getDefaultXmlNodeName() const

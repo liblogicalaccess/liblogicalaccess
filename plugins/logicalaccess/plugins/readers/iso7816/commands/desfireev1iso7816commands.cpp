@@ -86,25 +86,25 @@ unsigned int DESFireEV1ISO7816Commands::getFreeMem()
 std::vector<DFName> DESFireEV1ISO7816Commands::getDFNames()
 {
     std::vector<DFName> dfnames;
-    unsigned char err;
-    unsigned char cmd = DFEV1_INS_GET_DF_NAMES;
 
-    do
+    // One application per frame
+    for (const ByteVector &frame : transmit_frames(DFEV1_INS_GET_DF_NAMES))
     {
-        auto r = transmit(cmd);
-        err    = r.getSW2();
-        cmd    = DF_INS_ADDITIONAL_FRAME;
-
-        if (r.getData().size() == 0)
-            return dfnames;
+        if (frame.empty())
+            continue;
 
         DFName dfname;
         memset(&dfname, 0x00, sizeof(dfname));
-        dfname.AID = DESFireLocation::convertAidToUInt(r.getData());
-        dfname.FID = static_cast<unsigned short>((r.getData()[4] << 8) | r.getData()[3]);
-        memcpy(dfname.DF_Name, &r.getData()[5], r.getData().size() - 5);
+        // The name is a string: keep the final zero.
+        EXCEPTION_ASSERT_WITH_LOG(frame.size() >= 5 &&
+                                      frame.size() - 5 < sizeof(dfname.DF_Name),
+                                  LibLogicalAccessException, "Invalid DF name length.");
+        dfname.AID =
+            DESFireLocation::convertAidToUInt(ByteVector(frame.begin(), frame.begin() + 3));
+        dfname.FID = static_cast<unsigned short>((frame[4] << 8) | frame[3]);
+        std::copy(frame.begin() + 5, frame.end(), dfname.DF_Name);
         dfnames.push_back(dfname);
-    } while (err == DF_INS_ADDITIONAL_FRAME);
+    }
 
     return dfnames;
 }
@@ -112,20 +112,12 @@ std::vector<DFName> DESFireEV1ISO7816Commands::getDFNames()
 std::vector<unsigned short> DESFireEV1ISO7816Commands::getISOFileIDs()
 {
     std::vector<unsigned short> fileids;
-    unsigned char err;
-    unsigned char cmd = DFEV1_INS_GET_ISO_FILE_IDS;
     ByteVector fullr;
 
-    do
-    {
-        auto r = transmit(cmd);
-        err    = r.getSW2();
-        cmd    = DF_INS_ADDITIONAL_FRAME;
+    for (const ByteVector &frame : transmit_frames(DFEV1_INS_GET_ISO_FILE_IDS))
+        fullr.insert(fullr.end(), frame.begin(), frame.end());
 
-        fullr.insert(fullr.end(), r.getData().begin(), r.getData().end());
-    } while (err == DF_INS_ADDITIONAL_FRAME);
-
-    for (unsigned int i = 0; i < fullr.size(); i += 2)
+    for (size_t i = 0; i + 1 < fullr.size(); i += 2)
     {
         unsigned short fid = static_cast<unsigned short>((fullr[i + 1] << 8) | fullr[i]);
         fileids.push_back(fid);
@@ -460,6 +452,8 @@ void DESFireEV1ISO7816Commands::picc_iso_authenticate(std::shared_ptr<DESFireKey
 
     auto iso7816cmd   = getISO7816Commands();
     ByteVector RPICC1 = iso7816cmd->getChallenge(le);
+    EXCEPTION_ASSERT_WITH_LOG(RPICC1.size() == le, LibLogicalAccessException,
+                              "Invalid ISO authentication challenge length.");
 
     ByteVector RPCD1;
     RPCD1.resize(le);
@@ -508,6 +502,8 @@ void DESFireEV1ISO7816Commands::picc_iso_authenticate(std::shared_ptr<DESFireKey
 
     ByteVector response;
     cipher->decipher(cryptogram, response, *isokey.get(), *iv.get(), false);
+    EXCEPTION_ASSERT_WITH_LOG(response.size() == 2 * static_cast<size_t>(le), LibLogicalAccessException,
+                              "Invalid ISO authentication response length.");
 
     ByteVector RPICC2 = ByteVector(response.begin(), response.begin() + le);
     ByteVector RPCD2a = ByteVector(response.begin() + le, response.end());
@@ -1090,25 +1086,14 @@ DESFireCommands::DESFireCardVersion DESFireEV1ISO7816Commands::getVersion()
 std::vector<unsigned int> DESFireEV1ISO7816Commands::getApplicationIDs()
 {
     std::vector<unsigned int> aids;
-    std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
+    ByteVector data;
 
-    auto result = transmit(DF_INS_GET_APPLICATION_IDS);
+    for (const ByteVector &frame : transmit_frames(DF_INS_GET_APPLICATION_IDS))
+        data.insert(data.end(), frame.begin(), frame.end());
 
-    while (result.getSW2() == DF_INS_ADDITIONAL_FRAME)
+    for (size_t i = 0; i + 3 <= data.size(); i += 3)
     {
-        for (size_t i = 0; i < result.getData().size(); i += 3)
-        {
-            ByteVector aid(result.getData().begin() + i,
-                           result.getData().begin() + i + 3);
-            aids.push_back(DESFireLocation::convertAidToUInt(aid));
-        }
-
-        result = transmit(DF_INS_ADDITIONAL_FRAME);
-    }
-
-    for (size_t i = 0; i < result.getData().size(); i += 3)
-    {
-        ByteVector aid(result.getData().begin() + i, result.getData().begin() + i + 3);
+        const ByteVector aid(data.begin() + i, data.begin() + i + 3);
         aids.push_back(DESFireLocation::convertAidToUInt(aid));
     }
 
@@ -1173,6 +1158,14 @@ void DESFireEV1ISO7816Commands::setConfiguration(const ByteVector &ats)
     param.push_back(0x02); // ATS update
  
     std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
+    if (crypto->d_auth_method != CM_LEGACY &&
+        (crypto->d_auth_method & CryptoMethod::CM_EV1) != CryptoMethod::CM_EV1)
+    {
+        // The secure messaging of EV2 has its own padding, and a MAC instead of the CRC.
+        transmit_full(DFEV1_INS_SET_CONFIGURATION, data, param);
+        return;
+    }
+
     if (crypto->d_auth_method == CM_LEGACY)
     {
         short crc = DESFireCrypto::desfire_crc16(&data[0], data.size());
@@ -1192,7 +1185,53 @@ void DESFireEV1ISO7816Commands::setConfiguration(const ByteVector &ats)
         data.push_back(static_cast<unsigned char>((crc & 0xff000000) >> 24));
     }
     data.push_back(0x80);
-    transmit_full(DFEV1_INS_SET_CONFIGURATION, data, param);
+
+    // The CRC is before the padding here: it must not be added again.
+    crypto->initBuf();
+    ByteVector command = crypto->desfireEncrypt(data, ByteVector(), false);
+    command.insert(command.begin(), param.begin(), param.end());
+    const auto result = transmit_plain(DFEV1_INS_SET_CONFIGURATION, command);
+    if (crypto->d_auth_method != CM_LEGACY && !result.getData().empty() &&
+        !crypto->verifyMAC(true, result.getData()))
+    {
+        THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "MAC verification failed.");
+    }
+}
+
+std::vector<ByteVector> DESFireEV1ISO7816Commands::transmit_frames(unsigned char cmd)
+{
+    const std::shared_ptr<DESFireCrypto> crypto = getDESFireChip()->getCrypto();
+    const bool secured =
+        crypto->d_auth_method != CM_LEGACY && !crypto->d_sessionKey.empty();
+
+    std::vector<ByteVector> frames;
+    ByteVector all;
+    auto result = secured ? transmit_nomacv(cmd) : transmit_plain(cmd);
+    for (;;)
+    {
+        frames.push_back(result.getData());
+        all.insert(all.end(), result.getData().begin(), result.getData().end());
+        if (result.getSW2() != DF_INS_ADDITIONAL_FRAME)
+            break;
+        result = transmit_plain(DF_INS_ADDITIONAL_FRAME);
+    }
+
+    if (secured)
+    {
+        crypto->initBuf();
+        if (!crypto->verifyMAC(true, all))
+            THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "MAC verification failed.");
+
+        // Nothing prevents the card from splitting the MAC.
+        size_t macSize = crypto->d_mac_size;
+        for (auto frame = frames.rbegin(); frame != frames.rend() && macSize > 0; ++frame)
+        {
+            const size_t size = (std::min)(macSize, frame->size());
+            frame->resize(frame->size() - size);
+            macSize -= size;
+        }
+    }
+    return frames;
 }
 
 ISO7816Response DESFireEV1ISO7816Commands::transmit(unsigned char cmd,
@@ -1334,6 +1373,8 @@ void DESFireEV1ISO7816Commands::aes_iso_authenticate(
 
     auto iso7816cmd   = getISO7816Commands();
     ByteVector RPICC1 = iso7816cmd->getChallenge(le);
+    EXCEPTION_ASSERT_WITH_LOG(RPICC1.size() == le, LibLogicalAccessException,
+                              "Invalid ISO authentication challenge length.");
 
     ByteVector RPCD1;
     RPCD1.resize(le);

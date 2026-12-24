@@ -49,7 +49,8 @@ CardsFormatComposite::createFormatFromXml(const std::string &xmlstring,
         FormatType type = static_cast<FormatType>(
             n.get_child("<xmlattr>.type").get_value<unsigned int>());
         ret = Format::getByFormatType(type);
-        ret->unSerialize(n);
+        if (ret)
+            ret->unSerialize(n);
     }
 
     return ret;
@@ -246,6 +247,7 @@ void CardsFormatComposite::unSerialize(boost::property_tree::ptree &node)
     EXCEPTION_ASSERT_WITH_LOG(getReaderUnit(), LibLogicalAccessException,
                               "A reader unit must be associated to the object.");
 
+    formatsList.clear();
     BOOST_FOREACH (boost::property_tree::ptree::value_type const &v, node)
     {
         if (v.first == "Card")

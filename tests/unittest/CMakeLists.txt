@@ -207,7 +207,7 @@ if (LLA_BUILD_PKCS)
         add_library(${library} SHARED fakepkcs11.cpp)
         set_target_properties(${library} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
         target_include_directories(${library} PRIVATE
-            $<TARGET_PROPERTY:cppkcs11::cppkcs11,INTERFACE_INCLUDE_DIRECTORIES>)
+            ${CMAKE_SOURCE_DIR}/plugins/logicalaccess/plugins/pkcs)
     endforeach ()
     target_compile_definitions(fakepkcs11 PRIVATE FAKE_PKCS11_MASK=0x00)
     target_compile_definitions(fakepkcs11_other PRIVATE FAKE_PKCS11_MASK=0xFF)
@@ -218,6 +218,7 @@ if (LLA_BUILD_PKCS)
     target_compile_definitions(test_pkcskeystorage PRIVATE
         LLA_FAKE_PKCS11_LIBRARY="$<TARGET_FILE:fakepkcs11>"
         LLA_OTHER_FAKE_PKCS11_LIBRARY="$<TARGET_FILE:fakepkcs11_other>"
+        LLA_NOT_PKCS11_LIBRARY="$<TARGET_FILE:llacommon>"
         LLA_PKCS_PLUGIN_DIR="$<TARGET_FILE_DIR:pkcscryptounified>")
     add_dependencies(test_pkcskeystorage fakepkcs11_other pkcscryptounified)
     if (WIN32)

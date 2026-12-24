@@ -984,7 +984,7 @@ std::shared_ptr<SAMKeyEntry<KeyEntryAV2Information, SETAV2>> SAMAV2ISO7816Comman
     validateSuccessResponse(result, __func__);
 
     const std::size_t resultSize = result.size();
-    KeyEntryAV2Information keyentryinformation;
+    KeyEntryAV2Information keyentryinformation{};
     keyentryinformation.ExtSET = result[resultSize - 3];
     memcpy(keyentryinformation.set, &result[resultSize - 5], 2);
 
@@ -1064,12 +1064,10 @@ void SAMAV2ISO7816Commands::changeKeyEntry(unsigned char keyno,
     const unsigned char proMas = keyentry->getUpdateMask();
 
     std::size_t buffer_size = SAM_KEY_BUFFER_SIZE + sizeof(KeyEntryAV2Information);
-    unsigned char *data = new unsigned char[buffer_size]();
+    ByteVector vectordata(buffer_size);
 
-    memcpy(data, keyentry->getData(), SAM_KEY_BUFFER_SIZE);
-    memcpy(data + SAM_KEY_BUFFER_SIZE, &keyentry->getKeyEntryInformation(), sizeof(KeyEntryAV2Information));
-    ByteVector vectordata(data, data + buffer_size);
-    delete[] data;
+    memcpy(vectordata.data(), keyentry->getData(), SAM_KEY_BUFFER_SIZE);
+    memcpy(vectordata.data() + SAM_KEY_BUFFER_SIZE, &keyentry->getKeyEntryInformation(), sizeof(KeyEntryAV2Information));
 
     const unsigned char lc = static_cast<unsigned char>(vectordata.size());
     unsigned char cmd[] = {d_cla, sam::ins::key::ChangeKeyEntry, keyno, proMas, lc};

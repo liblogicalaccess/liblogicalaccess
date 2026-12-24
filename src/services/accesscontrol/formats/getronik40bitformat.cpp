@@ -129,7 +129,7 @@ unsigned char Getronik40BitFormat::getRightParity(const BitsetStream &data)
     {
         parity     = calculateParity(data, PT_EVEN, static_cast<size_t>(0), 38);
         size_t pos = 39;
-        parity     = parity ^ ((data.getData()[pos / 8] << (pos % 8)) >> 7);
+        parity     = parity ^ ((data.getData()[pos / 8] >> (7 - pos % 8)) & 0x01);
     }
 
     return parity;
@@ -189,7 +189,7 @@ void Getronik40BitFormat::setLinearData(const ByteVector &data)
         setField(static_cast<unsigned short>(revertField(_data, &pos, 14)));
         pos                  = 38;
         unsigned char parity = getRightParity(_data);
-        if (data[pos / 8] != parity)
+        if (((data[pos / 8] >> (7 - pos % 8)) & 0x01) != parity)
         {
             THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                      "Right parity format error.");

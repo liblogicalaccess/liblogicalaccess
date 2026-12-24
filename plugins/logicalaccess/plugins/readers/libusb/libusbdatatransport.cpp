@@ -89,16 +89,15 @@ std::vector<unsigned char> LibUSBDataTransport::usb_read(int report_type, int re
     int r = libusb_claim_interface(getLibUSBReaderUnit()->getHandle(), 0);
     if (r == 0)
     {
-        unsigned char buf[256];
-        memset(buf, 0x00, sizeof(buf));
-        
+        std::vector<unsigned char> buf(readlen, 0x00);
+
         r = libusb_control_transfer(getLibUSBReaderUnit()->getHandle(),
                      LIBUSB_REQUEST_TYPE_CLASS |
                      LIBUSB_RECIPIENT_INTERFACE |
                      LIBUSB_ENDPOINT_IN,
-                     HID_SET_REPORT,
+                     HID_GET_REPORT,
                      report_type << 8 | report_number, 0,
-                     buf, readlen,
+                     buf.data(), static_cast<uint16_t>(readlen),
                      timeout);
 
         libusb_release_interface(getLibUSBReaderUnit()->getHandle(), 0);
@@ -111,7 +110,7 @@ std::vector<unsigned char> LibUSBDataTransport::usb_read(int report_type, int re
             CheckLibUSBError(r);
         }
         
-        return std::vector<unsigned char>(buf, buf + readlen);
+        return buf;
     }
     else
     {

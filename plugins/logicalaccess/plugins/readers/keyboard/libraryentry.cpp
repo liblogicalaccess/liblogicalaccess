@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/readers/keyboard/keyboardreaderprovider.hpp>
 #include <logicalaccess/plugins/readers/keyboard/lla_readers_private_keyboard_api.hpp>
@@ -24,23 +25,8 @@ LLA_READERS_PRIVATE_KEYBOARD_API bool getReaderInfoAt(unsigned int index,
                                                       char *readername,
                                           size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getKeyboardReader;
-            sprintf(readername, READER_KEYBOARD);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_KEYBOARD, &getKeyboardReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 }

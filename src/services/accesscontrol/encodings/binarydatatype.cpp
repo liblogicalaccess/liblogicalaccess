@@ -6,11 +6,32 @@
 
 #include <logicalaccess/services/accesscontrol/encodings/binarydatatype.hpp>
 #include <logicalaccess/services/accesscontrol/formats/bithelper.hpp>
+#include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
 
+#include <algorithm>
 #include <cstring>
 
 namespace logicalaccess
 {
+namespace
+{
+/// Reverse the bits of each byte. The highest byte may be incomplete: only the bits of
+/// the number are reversed, so that they stay in the field.
+unsigned long long invertBits(unsigned long long value, unsigned int dataLengthBits)
+{
+    unsigned long long ret = 0;
+    for (unsigned int done = 0; done < dataLengthBits; done += 8)
+    {
+        const unsigned int length = (std::min)(8u, dataLengthBits - done);
+        ret |= static_cast<unsigned long long>(DataType::invertBitSex(
+                   static_cast<unsigned char>(value >> done), length))
+               << done;
+    }
+    return ret;
+}
+}
+
 BinaryDataType::BinaryDataType()
     : DataType()
 {
@@ -32,6 +53,12 @@ EncodingType BinaryDataType::getType() const
 
 BitsetStream BinaryDataType::convert(unsigned long long data, unsigned int dataLengthBits)
 {
+    EXCEPTION_ASSERT_WITH_LOG(dataLengthBits <= sizeof(data) * 8, LibLogicalAccessException,
+                              "A binary number cannot have more than 64 bits.");
+
+    if (d_bitDataRepresentationType == ET_LITTLEENDIAN)
+        data = invertBits(data, dataLengthBits);
+
     BitsetStream tmpdata;
     ByteVector tmpvdata;
     size_t datalengthBytes = (dataLengthBits + 7) / 8;
@@ -50,6 +77,9 @@ unsigned long long BinaryDataType::revert(BitsetStream &data, unsigned int dataL
 {
     unsigned long long ret = 0;
 
+    EXCEPTION_ASSERT_WITH_LOG(dataLengthBits <= sizeof(ret) * 8, LibLogicalAccessException,
+                              "A binary number cannot have more than 64 bits.");
+
     if (data.getByteSize() > 0)
     {
         BitsetStream tmpswb =
@@ -58,18 +88,18 @@ unsigned long long BinaryDataType::revert(BitsetStream &data, unsigned int dataL
         BitsetStream linedData = BitHelper::revert(tmpswb, dataLengthBits);
 
         int i = 0;
-        Alg(data.getByteSize(), &i);
+        // Without the parity bits, there may be fewer bytes than in data.
+        const int byteSize = static_cast<int>(linedData.getByteSize());
+        Alg(byteSize, &i);
 
-        for (long long n = (static_cast<long long>(data.getByteSize() - 1) * 8); n >= 0;
-             n -= 8) // TODO: Check this loop
+        for (long long n = (static_cast<long long>(byteSize) - 1) * 8; n >= 0; n -= 8)
         {
             Alg(&i);
-            if (d_bitDataRepresentationType == ET_LITTLEENDIAN)
-            {
-                linedData.writeAt(i, DataType::invertBitSex(linedData.getData()[i]));
-            }
             ret |= (static_cast<unsigned long long>(linedData.getData()[i]) & 0xff) << n;
         }
+
+        if (d_bitDataRepresentationType == ET_LITTLEENDIAN)
+            ret = invertBits(ret, dataLengthBits);
     }
     return ret;
 }

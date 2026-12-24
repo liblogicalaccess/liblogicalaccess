@@ -61,6 +61,8 @@ ByteVector ElatecReaderCardAdapter::adaptAnswer(const ByteVector &answer)
                               "No valid buffer recieved.");
 
     unsigned char buflength = answer[0];
+    EXCEPTION_ASSERT_WITH_LOG(buflength == answer.size(), std::invalid_argument,
+                              "The answer length is not valid.");
     EXCEPTION_ASSERT_WITH_LOG(
         answer[2] == d_last_cmdcode, std::invalid_argument,
         "The request type doesn't match the command sent by the host");

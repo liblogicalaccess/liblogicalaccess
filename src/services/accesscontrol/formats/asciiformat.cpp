@@ -91,9 +91,11 @@ void ASCIIFormat::setLinearData(const ByteVector &data)
 size_t ASCIIFormat::getFormatLinearData(ByteVector &data) const
 {
     size_t retLength = sizeof(d_formatLinear);
-    data.reserve(retLength);
 
-    memcpy(&data[0], &d_formatLinear, sizeof(d_formatLinear));
+    if (data.size() >= retLength)
+    {
+        memcpy(&data[0], &d_formatLinear, sizeof(d_formatLinear));
+    }
 
     return retLength;
 }

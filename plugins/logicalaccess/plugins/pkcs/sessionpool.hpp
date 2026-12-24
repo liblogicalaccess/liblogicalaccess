@@ -1,7 +1,8 @@
 #pragma once
 
+#include "pkcs11client.hpp"
+
 #include <logicalaccess/lla_fwd.hpp>
-#include "cppkcs11/cppkcs11.hpp"
 
 #include <atomic>
 #include <exception>
@@ -30,11 +31,19 @@ class SessionPool
     /**
      * Get the pool of a token. It is shared with the callers that already have it.
      */
-    static std::shared_ptr<SessionPool> get(std::shared_ptr<cppkcs::Library> library,
+    static std::shared_ptr<SessionPool> get(std::shared_ptr<pkcs11::Library> library,
                                             CK_SLOT_ID slot, const std::string &password);
 
-    SessionPool(std::shared_ptr<cppkcs::Library> library, CK_SLOT_ID slot,
+    SessionPool(std::shared_ptr<pkcs11::Library> library, CK_SLOT_ID slot,
                 const std::string &password);
+
+    /**
+     * Also wipes the password from the memory.
+     */
+    ~SessionPool();
+
+    SessionPool(const SessionPool &)            = delete;
+    SessionPool &operator=(const SessionPool &) = delete;
 
     /**
      * Make sure that we are logged in.
@@ -43,7 +52,7 @@ class SessionPool
 
     bool isOpen() const;
 
-    using Operation = std::function<ByteVector(cppkcs::Session &, const cppkcs::Object &)>;
+    using Operation = std::function<ByteVector(pkcs11::Session &, CK_OBJECT_HANDLE)>;
 
     /**
      * Run an operation with a session and the key that has the given CKA_ID.
@@ -53,15 +62,32 @@ class SessionPool
      */
     ByteVector run(const ByteVector &keyId, const Operation &operation);
 
+    /**
+     * Create a key with a function, unless an object already has the given CKA_ID.
+     */
+    void createKey(const ByteVector &keyId, const std::function<void(pkcs11::Session &)> &create);
+
+    void deleteKey(const ByteVector &keyId);
+
+    std::vector<PKCSAttributes> findObjects(const PKCSAttributes &attributes,
+                                            const std::vector<unsigned long> &types);
+
+    /**
+     * End the login of the whole process with the token.
+     */
+    void logout();
+
   private:
     struct PooledSession
     {
-        explicit PooledSession(cppkcs::Session &&s)
+        PooledSession(std::unique_ptr<pkcs11::Session> s, unsigned g)
             : session(std::move(s))
+            , generation(g)
         {
         }
 
-        cppkcs::Session session;
+        const std::unique_ptr<pkcs11::Session> session;
+        const unsigned generation;
         std::map<ByteVector, CK_OBJECT_HANDLE> keys;
     };
 
@@ -69,23 +95,31 @@ class SessionPool
      * Take an idle session, or null if there is none.
      */
     std::unique_ptr<PooledSession> takeIdle();
-    std::unique_ptr<PooledSession> connect();
+    std::unique_ptr<PooledSession> connect(bool readWrite = false);
     void release(std::unique_ptr<PooledSession> session);
-    void closeIdle();
 
     /**
-     * Get the handle of a key, or 0 if the session does not see it.
+     * Close the idle sessions now, and the others once they are released.
+     */
+    void discardSessions();
+
+    /**
+     * Get the handle of a key, or CK_INVALID_HANDLE if the session does not see it.
      */
     static CK_OBJECT_HANDLE findKey(PooledSession &session, const ByteVector &keyId);
 
-    const std::shared_ptr<cppkcs::Library> library_;
+    const std::shared_ptr<pkcs11::Library> library_;
     const CK_SLOT_ID slot_;
-    const std::string password_;
+    std::string password_;
 
     std::mutex loginMutex_;
     std::exception_ptr passwordError_;
     std::atomic<bool> loggedIn_{false};
 
+    /// To check that an identity is free, then use it.
+    std::mutex keyManagementMutex_;
+
+    std::atomic<unsigned> generation_{0};
     std::mutex idleMutex_;
     std::vector<std::unique_ptr<PooledSession>> idle_;
 };

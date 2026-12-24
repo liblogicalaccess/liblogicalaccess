@@ -92,7 +92,7 @@ void ParityDataField::setLinearData(const ByteVector &data)
     }
     unsigned char parity = Format::calculateParity(_data, d_parityType, positions);
     unsigned char currentParity =
-        (unsigned char)((data[getPosition() / 8] << (getPosition() % 8)) >> 7);
+        (data[getPosition() / 8] >> (7 - getPosition() % 8)) & 0x01;
 
     if (parity != currentParity)
     {

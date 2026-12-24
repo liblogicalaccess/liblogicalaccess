@@ -55,3 +55,21 @@ TEST(test_atr_parser, test_cps)
     // Contactless CPS4 cards look like any DESFire
     ASSERT_EQ("DESFire", ATRParser::guessCardType("3B8180018080"));
 }
+
+TEST(test_atr_parser, test_truncated)
+{
+    // T0 announces more bytes than there are: the parser must not read past the end.
+    const ByteVector atr = {0x3B, 0x8F, 0x80, 0x01, 0x80, 0x4F, 0x0C, 0xA0, 0x00, 0x00,
+                            0x03, 0x06, 0x0B, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x77};
+    for (size_t size = 0; size < atr.size(); ++size)
+    {
+        const ByteVector truncated(atr.begin(), atr.begin() + size);
+        try
+        {
+            ATRParser::guessCardType(truncated);
+        }
+        catch (const std::exception &)
+        {
+        }
+    }
+}

@@ -1,9 +1,9 @@
 #include "sessionpool.hpp"
 
-#include "cppkcs11/pkcsexceptions.hpp"
-#include "cppkcs11/services/object_service.hpp"
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+
+#include <openssl/crypto.h>
 
 #include <utility>
 
@@ -46,13 +46,13 @@ bool isConnectionLost(CK_RV error)
 }
 }
 
-std::shared_ptr<SessionPool> SessionPool::get(std::shared_ptr<cppkcs::Library> library,
+std::shared_ptr<SessionPool> SessionPool::get(std::shared_ptr<pkcs11::Library> library,
                                               CK_SLOT_ID slot, const std::string &password)
 {
     // Never destroyed, as contexts with a static lifetime may outlive them.
     static auto &mutex = *new std::mutex;
     static auto &pools =
-        *new std::map<std::pair<cppkcs::Library *, CK_SLOT_ID>, std::weak_ptr<SessionPool>>;
+        *new std::map<std::pair<pkcs11::Library *, CK_SLOT_ID>, std::weak_ptr<SessionPool>>;
 
     std::lock_guard<std::mutex> lock(mutex);
     auto &entry = pools[std::make_pair(library.get(), slot)];
@@ -69,12 +69,18 @@ std::shared_ptr<SessionPool> SessionPool::get(std::shared_ptr<cppkcs::Library> l
     return pool;
 }
 
-SessionPool::SessionPool(std::shared_ptr<cppkcs::Library> library, CK_SLOT_ID slot,
+SessionPool::SessionPool(std::shared_ptr<pkcs11::Library> library, CK_SLOT_ID slot,
                          const std::string &password)
     : library_(std::move(library))
     , slot_(slot)
     , password_(password)
 {
+}
+
+SessionPool::~SessionPool()
+{
+    if (!password_.empty())
+        OPENSSL_cleanse(&password_[0], password_.size());
 }
 
 void SessionPool::open()
@@ -100,13 +106,13 @@ ByteVector SessionPool::run(const ByteVector &keyId, const Operation &operation)
                 session = connect();
 
             const auto handle = findKey(*session, keyId);
-            if (handle == 0)
+            if (handle == CK_INVALID_HANDLE)
             {
                 // Tokens hide their keys, instead of reporting an error, if the login is lost.
                 if (reused && canRetry)
                 {
                     session.reset();
-                    closeIdle();
+                    discardSessions();
                     continue;
                 }
                 release(std::move(session));
@@ -115,19 +121,69 @@ ByteVector SessionPool::run(const ByteVector &keyId, const Operation &operation)
                     "No PKCS#11 object matches the configured key identity.");
             }
 
-            auto result = operation(session->session, cppkcs::Object(session->session, handle));
+            auto result = operation(*session->session, handle);
             release(std::move(session));
             return result;
         }
-        catch (const cppkcs::PKCSException &e)
+        catch (const pkcs11::Error &e)
         {
             // The session is not released: an operation may still be active on it.
-            if (!canRetry || !isConnectionLost(e.error_code()))
+            if (!canRetry || !isConnectionLost(e.code()))
                 throw;
             LOG(LogLevel::WARNINGS) << "PKCS#11 session lost, connecting again: " << e.what();
-            closeIdle();
+            discardSessions();
         }
     }
+}
+
+void SessionPool::createKey(const ByteVector &keyId,
+                            const std::function<void(pkcs11::Session &)> &create)
+{
+    EXCEPTION_ASSERT_WITH_LOG(!keyId.empty(), LibLogicalAccessException,
+                              "A PKCS#11 key needs an identity.");
+    std::lock_guard<std::mutex> lock(keyManagementMutex_);
+    const auto session = connect(true);
+    EXCEPTION_ASSERT_WITH_LOG(session->session->findKey(keyId) == CK_INVALID_HANDLE,
+                              LibLogicalAccessException,
+                              "A PKCS#11 object already has this identity.");
+    create(*session->session);
+}
+
+void SessionPool::deleteKey(const ByteVector &keyId)
+{
+    EXCEPTION_ASSERT_WITH_LOG(!keyId.empty(), LibLogicalAccessException,
+                              "A PKCS#11 key needs an identity.");
+    std::lock_guard<std::mutex> lock(keyManagementMutex_);
+    connect(true)->session->deleteKey(keyId);
+    // The token may give the handle that they remember to another key.
+    discardSessions();
+}
+
+std::vector<PKCSAttributes> SessionPool::findObjects(const PKCSAttributes &attributes,
+                                                     const std::vector<unsigned long> &types)
+{
+    // With a new session, because tokens hide objects if the login of an old one is lost.
+    const auto session = connect();
+    std::vector<PKCSAttributes> result;
+    for (const auto object : session->session->findObjects(attributes))
+        result.push_back(session->session->getAttributes(object, types));
+    return result;
+}
+
+void SessionPool::logout()
+{
+    std::lock_guard<std::mutex> lock(loginMutex_);
+    try
+    {
+        library_->openSession(slot_, false)->logout();
+    }
+    catch (const pkcs11::Error &e)
+    {
+        if (e.code() != CKR_USER_NOT_LOGGED_IN)
+            throw;
+    }
+    loggedIn_ = false;
+    discardSessions();
 }
 
 std::unique_ptr<SessionPool::PooledSession> SessionPool::takeIdle()
@@ -140,25 +196,26 @@ std::unique_ptr<SessionPool::PooledSession> SessionPool::takeIdle()
     return session;
 }
 
-std::unique_ptr<SessionPool::PooledSession> SessionPool::connect()
+std::unique_ptr<SessionPool::PooledSession> SessionPool::connect(bool readWrite)
 {
     // One at a time, so that a wrong password is only tried once.
     std::lock_guard<std::mutex> lock(loginMutex_);
     if (passwordError_)
         std::rethrow_exception(passwordError_);
 
-    auto session = std::make_unique<PooledSession>(library_->open_session(slot_, 0));
+    auto session = std::make_unique<PooledSession>(library_->openSession(slot_, readWrite),
+                                                   generation_.load());
     try
     {
-        session->session.login(cppkcs::SecureString(std::string(password_)));
+        session->session->login(password_);
     }
-    catch (const cppkcs::PKCSException &e)
+    catch (const pkcs11::Error &e)
     {
         // Expected if we have other sessions, if the application uses the token too, or if
         // the token keeps the login after its last session is closed.
-        if (e.error_code() != CKR_USER_ALREADY_LOGGED_IN)
+        if (e.code() != CKR_USER_ALREADY_LOGGED_IN)
         {
-            if (isPasswordError(e.error_code()))
+            if (isPasswordError(e.code()))
             {
                 passwordError_ = std::current_exception();
                 loggedIn_      = false;
@@ -173,15 +230,16 @@ std::unique_ptr<SessionPool::PooledSession> SessionPool::connect()
 void SessionPool::release(std::unique_ptr<PooledSession> session)
 {
     std::lock_guard<std::mutex> lock(idleMutex_);
-    if (idle_.size() < MAX_IDLE_SESSIONS)
+    if (session->generation == generation_ && idle_.size() < MAX_IDLE_SESSIONS)
         idle_.push_back(std::move(session));
 }
 
-void SessionPool::closeIdle()
+void SessionPool::discardSessions()
 {
     // Declared before the lock, to close the sessions once it is released.
     std::vector<std::unique_ptr<PooledSession>> sessions;
     std::lock_guard<std::mutex> lock(idleMutex_);
+    ++generation_;
     sessions.swap(idle_);
 }
 
@@ -191,10 +249,9 @@ CK_OBJECT_HANDLE SessionPool::findKey(PooledSession &session, const ByteVector &
     if (known != session.keys.end())
         return known->second;
 
-    cppkcs::ObjectService service(session.session);
-    const auto objects = service.find_objects(cppkcs::make_attribute<CKA_ID>(keyId));
-    if (objects.empty())
-        return 0;
-    return session.keys[keyId] = objects.front().native_handle();
+    const auto handle = session.session->findKey(keyId);
+    if (handle != CK_INVALID_HANDLE)
+        session.keys[keyId] = handle;
+    return handle;
 }
 }

@@ -29,7 +29,7 @@ void logicalaccess::PCSCControlDataTransport::send(const ByteVector &data)
     if (data.size() > 0)
     {
         std::array<uint8_t, 255> returnedData;
-        ULONG ulNoOfDataReceived;
+        ULONG ulNoOfDataReceived = 0;
 
         LOG(LogLevel::COMS) << "APDU (control) command: " << BufferHelper::getHex(data);
 

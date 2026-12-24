@@ -1,5 +1,6 @@
 #include <string>
 #include <memory>
+#include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
 #include <logicalaccess/plugins/readers/stidstr/stidstrreaderprovider.hpp>
 
@@ -10,7 +11,7 @@ LLA_READERS_STIDSTR_API char *getLibraryName()
 }
 
 LLA_READERS_STIDSTR_API void
-getSTidSTRReader(std::shared_ptr<logicalaccess::STidSTRReaderProvider> *rp)
+getSTidSTRReader(std::shared_ptr<logicalaccess::ReaderProvider> *rp)
 {
     if (rp != nullptr)
     {
@@ -21,23 +22,8 @@ getSTidSTRReader(std::shared_ptr<logicalaccess::STidSTRReaderProvider> *rp)
 LLA_READERS_STIDSTR_API bool getReaderInfoAt(unsigned int index, char *readername,
                                           size_t readernamelen, void **getterfct)
 {
-    bool ret = false;
-    if (readername != nullptr && readernamelen == PLUGINOBJECT_MAXLEN &&
-        getterfct != nullptr)
-    {
-        switch (index)
-        {
-        case 0:
-        {
-            *getterfct = (void *)&getSTidSTRReader;
-            sprintf(readername, READER_STIDSTR);
-            ret = true;
-        }
-        break;
-        default:;
-        }
-    }
-
-    return ret;
+    static const logicalaccess::PluginObjectInfo<logicalaccess::ReaderProvider> objects[] = {
+        {READER_STIDSTR, &getSTidSTRReader}};
+    return logicalaccess::getPluginObjectInfoAt(objects, index, readername, readernamelen, getterfct);
 }
 }
