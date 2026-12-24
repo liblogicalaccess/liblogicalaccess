@@ -41,6 +41,7 @@
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
+#include <logicalaccess/plugins/cards/stmlri/st25chip.hpp>
 #include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
 #include <logicalaccess/plugins/cards/cps3/cps3chip.hpp>
 #include <logicalaccess/plugins/cards/twic/twicchip.hpp>
@@ -94,6 +95,7 @@
 #include <logicalaccess/plugins/readers/pcsc/commands/topazomnikeyxx27commands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazpcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazscmcommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/topazspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcsccontroldatatransport.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscdatatransport.hpp>
 #include <logicalaccess/plugins/readers/pcsc/pcscreaderprovider.hpp>
@@ -224,6 +226,7 @@ std::shared_ptr<Commands> createTopazCommands(PCSCReaderUnitType readerType)
     case PCSC_RUT_ACS_ACR:
     case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<TopazACSACRCommands>();
     case PCSC_RUT_SCM: return std::make_shared<TopazSCMCommands>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<TopazSpringCardCommands>();
     case PCSC_RUT_OMNIKEY_XX27: return std::make_shared<TopazOmnikeyXX27Commands>();
     default: return std::make_shared<TopazPCSCCommands>();
     }
@@ -1555,6 +1558,18 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         {
             LOG(LogLevel::ERRORS) << "Exception while getting card serial number {" << e.what() << "}";
             c->setChipIdentifier(ByteVector());
+        }
+    }
+
+    // The ATR doesn't tell the ST25 from the other ISO 15693 cards, their identifier does.
+    if (c->getCardType() == CHIP_ISO15693 && d_card_type == CHIP_UNKNOWN &&
+        ST25Chip::isST25(c->getChipIdentifier()))
+    {
+        const auto st25 = std::dynamic_pointer_cast<ST25Chip>(createChip(CHIP_ST25));
+        if (st25)
+        {
+            st25->setChipIdentifier(c->getChipIdentifier());
+            c = st25;
         }
     }
     return c;

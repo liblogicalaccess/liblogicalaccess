@@ -9,13 +9,16 @@
 #include <logicalaccess/plugins/cards/topaz/topazstoragecardservice.hpp>
 #include <logicalaccess/cards/locationnode.hpp>
 #include <logicalaccess/plugins/cards/topaz/nfctag1cardservice.hpp>
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+
+#include <algorithm>
 
 namespace logicalaccess
 {
 TopazChip::TopazChip()
     : Chip(CHIP_TOPAZ)
 {
-    d_nbblocks = 15;
+    d_nbblocks = STATIC_BLOCKS;
 }
 
 TopazChip::~TopazChip()
@@ -26,19 +29,45 @@ unsigned short TopazChip::getNbBlocks(bool checkOnCard)
 {
     if (checkOnCard)
     {
-        try
-        {
-            std::shared_ptr<TopazCommands> tzcmd = getTopazCommands();
-            d_nbblocks                           = 15; // Topaz120
-            tzcmd->readPage(63);
-            d_nbblocks = 64; // Topaz512
-        }
-        catch (std::exception &)
-        {
-        }
+        d_nbblocks         = STATIC_BLOCKS;
+        const auto commands = getTopazCommands();
+        if (commands && commands->supportsDynamicMemory())
+            d_nbblocks = readNbBlocks(*commands);
     }
 
     return d_nbblocks;
+}
+
+unsigned short TopazChip::readNbBlocks(TopazCommands &commands)
+{
+    ByteVector header;
+    try
+    {
+        header = commands.readHeader();
+    }
+    catch (const std::exception &)
+    {
+        LOG(LogLevel::INFOS) << "Can't read the header of the Topaz.";
+    }
+    if (!header.empty() && header[0] == 0x11)
+        return STATIC_BLOCKS;
+    if (!header.empty() && header[0] == 0x12)
+        return TOPAZ512_BLOCKS;
+
+    try
+    {
+        // The size is also in the capability container of the NDEF cards.
+        const ByteVector cc = commands.readPage(1);
+        if (cc.size() >= 4 && cc[0] == 0xE1)
+            return (std::max)(static_cast<unsigned short>(cc[2] + 1),
+                              static_cast<unsigned short>(STATIC_BLOCKS));
+        if (header.empty() && commands.readPage(TOPAZ512_BLOCKS - 1).size() == 8)
+            return TOPAZ512_BLOCKS;
+    }
+    catch (const std::exception &)
+    {
+    }
+    return STATIC_BLOCKS;
 }
 
 void TopazChip::checkRootLocationNodeName(std::shared_ptr<LocationNode> rootNode)
@@ -101,7 +130,7 @@ std::shared_ptr<CardService> TopazChip::getService(CardServiceType serviceType)
     case CST_STORAGE:
         service.reset(new TopazStorageCardService(shared_from_this()));
         break;
-    case CST_NFC_TAG: service.reset(new NFCTag1CardService(shared_from_this()));
+    case CST_NFC_TAG: service.reset(new NFCTag1CardService(shared_from_this())); break;
     default: break;
     }
 

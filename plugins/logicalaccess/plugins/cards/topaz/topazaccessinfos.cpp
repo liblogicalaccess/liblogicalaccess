@@ -50,7 +50,7 @@ bool TopazAccessInfo::operator==(const AccessInfo &ai) const
     if (!AccessInfo::operator==(ai))
         return false;
 
-    if (typeid(ai) != typeid(AccessInfo))
+    if (typeid(ai) != typeid(TopazAccessInfo))
         return false;
 
     const TopazAccessInfo *mAi = dynamic_cast<const TopazAccessInfo *>(&ai);

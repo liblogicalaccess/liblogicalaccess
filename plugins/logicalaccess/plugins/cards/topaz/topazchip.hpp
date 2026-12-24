@@ -58,7 +58,9 @@ class LLA_CARDS_TOPAZ_API TopazChip : public Chip
 
     /**
      * \brief Get the number of blocks.
-     * \return Number of blocks.
+     * \param checkOnCard Ask the card. If not, this is the last known number.
+     * \return Number of blocks the reader can access: 15 for a Topaz 96, 64 for a Topaz
+     * 512. Some readers can only access the 15 first ones.
      */
     virtual unsigned short getNbBlocks(bool checkOnCard = false);
 
@@ -84,6 +86,14 @@ class LLA_CARDS_TOPAZ_API TopazChip : public Chip
     }
 
   protected:
+    enum : unsigned short
+    {
+        STATIC_BLOCKS   = 15,
+        TOPAZ512_BLOCKS = 64
+    };
+
+    static unsigned short readNbBlocks(TopazCommands &commands);
+
     static void addBlockNode(std::shared_ptr<LocationNode> rootNode, int block);
 
     void checkRootLocationNodeName(std::shared_ptr<LocationNode> rootNode);

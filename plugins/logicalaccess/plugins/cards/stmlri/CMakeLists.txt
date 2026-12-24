@@ -20,6 +20,7 @@ add_library(stmlri512cards
 SET_TARGET_PROPERTIES(stmlri512cards PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_STRING})
 
 target_link_libraries(stmlri512cards
+        iso15693cards
         logicalaccess)
 LLA_GENERATE_EXPORTS(LLA_CARDS_STMLRI)
 

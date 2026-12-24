@@ -6,6 +6,9 @@
 
 #include <logicalaccess/plugins/readers/pcsc/commands/topazpcsccommands.hpp>
 
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
+
 #include <iostream>
 #include <iomanip>
 #include <sstream>
@@ -31,20 +34,21 @@ TopazPCSCCommands::~TopazPCSCCommands()
 
 ByteVector TopazPCSCCommands::readPage(int page)
 {
+    EXCEPTION_ASSERT_WITH_LOG(page >= 0 && page <= 0xFF, std::invalid_argument,
+                              "The page does not exist.");
     return getPCSCReaderCardAdapter()
-        ->sendAPDUCommand(0xFF, 0xB0, 0x00, static_cast<unsigned char>((page)*8), 8)
+        ->sendAPDUCommand(0xFF, 0xB0, static_cast<unsigned char>(page >> 5),
+                          static_cast<unsigned char>(page * 8), 8)
         .getData();
 }
 
 void TopazPCSCCommands::writePage(int page, const ByteVector &buf)
 {
-    if (buf.size() > 8)
-    {
-        THROW_EXCEPTION_WITH_LOG(std::invalid_argument, "Bad buffer parameter.");
-    }
-
+    EXCEPTION_ASSERT_WITH_LOG(page >= 0 && page <= 0xFF, std::invalid_argument,
+                              "The page does not exist.");
+    checkPageData(buf);
     getPCSCReaderCardAdapter()->sendAPDUCommand(
-        0xFF, 0xD6, 0x00, static_cast<unsigned char>((page)*8),
-        static_cast<unsigned char>(buf.size()), buf);
+        0xFF, 0xD6, static_cast<unsigned char>(page >> 5),
+        static_cast<unsigned char>(page * 8), static_cast<unsigned char>(buf.size()), buf);
 }
 }

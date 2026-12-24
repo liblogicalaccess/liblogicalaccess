@@ -41,9 +41,32 @@ class LLA_CARDS_TOPAZ_API NFCTag1CardService : public NFCTagCardService
 
     std::shared_ptr<NdefMessage> readNDEF() override;
 
+    /**
+     * \brief Write a message. A blank card is formatted. A card with something else than
+     * NDEF is refused.
+     */
     void writeNDEF(std::shared_ptr<NdefMessage> records) override;
 
+    /**
+     * \brief Replace the message by an empty one. The card stays an NDEF one.
+     */
     void eraseNDEF() override;
+
+  private:
+    struct Memory
+    {
+        ByteVector data;          /**< \brief The content of the card, from page 0 */
+        std::vector<size_t> area; /**< \brief Where the bytes of the message TLV go */
+        bool blank     = false;
+        bool valid     = false; /**< \brief NDEF card */
+        bool writable  = false;
+        bool truncated = false; /**< \brief The reader can't access the whole card */
+    };
+
+    Memory readMemory();
+    static void findMessage(Memory &memory);
+    static void format(Memory &memory);
+    void writeMessage(Memory &memory, ByteVector tlv, bool writeHeader);
 
   protected:
     std::shared_ptr<TopazChip> getTopazChip() const

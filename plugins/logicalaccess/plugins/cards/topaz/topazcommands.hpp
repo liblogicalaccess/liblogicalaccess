@@ -36,54 +36,66 @@ class LLA_CARDS_TOPAZ_API TopazCommands : public Commands
 
     /**
      * \brief Read several pages.
-     * \param start_page The start page number, from 0 to stop_page.
-     * \param stop_page The stop page number, from start_page to 15.
-     * \param buf The buffer to fill with the data.
-     * \param buflen The length of buf. Must be at least (stop_page - start_page + 1) * 4
-     * bytes long.
-     * \return The number of bytes red, or a negative value on error.
+     * \param start_page The first page number.
+     * \param stop_page The last page number, included.
+     * \return The data, 8 bytes per page.
      */
     virtual ByteVector readPages(int start_page, int stop_page);
 
     /**
      * \brief Write several pages.
-     * \param start_page The start page number, from 0 to stop_page.
-     * \param stop_page The stop page number, from start_page to 15.
-     * \param buf The buffer to fill with the data.
-     * \param buflen The length of buf. Must be at least (stop_page - start_page + 1) * 4
-     * bytes long.
-     * \return The number of bytes red, or a negative value on error.
+     * \param start_page The first page number.
+     * \param stop_page The last page number, included.
+     * \param buf The data, 8 bytes per page.
      */
     virtual void writePages(int start_page, int stop_page, const ByteVector &buf);
 
     /**
-     * \brief Set a page as read-only.
-     * \param page The page to lock.
+     * \brief Set a page as read-only. Can't be undone.
+     * \param page The page to lock, 1 to 12. The lock bits of the pages after 15 aren't
+     * supported.
      */
     virtual void lockPage(int page);
 
     /**
      * \brief Read a whole page.
-     * \param sector The page number, from 0 to 15.
-     * \param buf A buffer to fill with the data of the page.
-     * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-     * fail.
-     * \return The number of bytes red, or a negative value on error.
+     * \param page The page number.
+     * \return The 8 bytes of the page.
      */
     virtual ByteVector readPage(int page) = 0;
 
     /**
      * \brief Write a whole page.
-     * \param sector The page number, from 0 to 15.
-     * \param buf A buffer to from which to copy the data.
-     * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-     * fail.
-     * \return The number of bytes written, or a negative value on error.
+     * \param page The page number.
+     * \param buf The data, 8 bytes at most.
      */
     virtual void writePage(int page, const ByteVector &buf) = 0;
 
+    /**
+     * \brief Read the header (HR0 and HR1) that tells the type of the card.
+     * \return The two bytes, or nothing if the reader can't read them.
+     */
+    virtual ByteVector readHeader();
+
+    /**
+     * \brief Get if the reader can access the pages after 14, that need other commands.
+     */
+    virtual bool supportsDynamicMemory() const;
+
+    /**
+     * \brief Set bits of a byte of the pages 0 to 14, without erasing it: no bit is
+     * cleared. Throw if the reader can't do it.
+     */
+    virtual void writeByteNoErase(unsigned char address, unsigned char value);
+
   protected:
     std::shared_ptr<TopazChip> getTopazChip() const;
+
+    /** \brief Throw if the data to write doesn't fit in a page. */
+    static void checkPageData(const ByteVector &buf);
+
+    /** \brief Throw if the byte the card returned isn't the one written. */
+    static void checkWrittenByte(const ByteVector &answer, unsigned char value);
 };
 }
 

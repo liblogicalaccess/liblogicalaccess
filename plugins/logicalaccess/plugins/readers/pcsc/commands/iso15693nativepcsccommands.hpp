@@ -65,6 +65,12 @@ class LLA_READERS_PCSC_API ISO15693NativePCSCCommands : public ISO15693PCSCComma
     /** \brief Send a frame, and check the answer of the card. */
     ByteVector exchangeFrame(const ByteVector &frame);
 
+    /**
+     * \brief Read the memory size of the cards with more than 256 blocks. Nothing changes if
+     * the card doesn't give it.
+     */
+    void readExtendedMemorySize(const ByteVector &uid, SystemInformation &info);
+
     /** \brief Send a command that writes or locks something. */
     void change(unsigned char command, const ByteVector &parameters = {});
 };

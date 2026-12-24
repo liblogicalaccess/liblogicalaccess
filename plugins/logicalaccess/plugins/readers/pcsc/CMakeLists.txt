@@ -65,6 +65,7 @@ if (UNIX)
             twiccards
             iso7816cards
             iso15693cards
+            stmlri512cards
             tagitcards
             proxcards
             felicacards
@@ -89,6 +90,7 @@ else ()
             twiccards
             iso7816cards
             iso15693cards
+            stmlri512cards
             tagitcards
             proxcards
             felicacards

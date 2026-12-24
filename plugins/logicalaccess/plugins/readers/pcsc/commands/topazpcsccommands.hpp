@@ -46,21 +46,15 @@ class LLA_READERS_PCSC_API TopazPCSCCommands : public TopazCommands
 
     /**
     * \brief Read a whole page.
-    * \param sector The page number, from 0 to 15.
-    * \param buf A buffer to fill with the data of the page.
-    * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-    * fail.
-    * \return The number of bytes red, or a negative value on error.
+    * \param page The page number.
+    * \return The 8 bytes of the page.
     */
     ByteVector readPage(int page) override;
 
     /**
     * \brief Write a whole page.
-    * \param sector The page number, from 0 to 15.
-    * \param buf A buffer to from which to copy the data.
-    * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-    * fail.
-    * \return The number of bytes written, or a negative value on error.
+    * \param page The page number.
+    * \param buf The data, 8 bytes at most.
     */
     void writePage(int page, const ByteVector &buf) override;
 };

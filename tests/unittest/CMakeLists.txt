@@ -91,7 +91,9 @@ target_link_libraries(test_mifareultralight PUBLIC mifareultralightcards iso7816
 add_gtest_test(test_mifareplus.cpp)
 target_link_libraries(test_mifareplus PUBLIC mifarepluscards mifarecards iso7816readers)
 add_gtest_test(test_iso15693.cpp)
-target_link_libraries(test_iso15693 PUBLIC icode2cards tagitcards iso15693cards iso7816readers)
+target_link_libraries(test_iso15693 PUBLIC icode2cards stmlri512cards tagitcards iso15693cards iso7816readers)
+add_gtest_test(test_topaz.cpp)
+target_link_libraries(test_topaz PUBLIC topazcards iso7816readers)
 add_gtest_test(test_librarymanager.cpp)
 # Logs and copied plugins go to the build tree, never to a publicly writable temp directory
 # (the test loads libraries from there).
@@ -175,6 +177,7 @@ if(WIN32)
     add_dependencies(test_mifareultralight unittest_runtime)
     add_dependencies(test_mifareplus unittest_runtime)
     add_dependencies(test_iso15693 unittest_runtime)
+    add_dependencies(test_topaz unittest_runtime)
     add_dependencies(test_librarymanager unittest_runtime)
     add_dependencies(test_pcscreaderunit unittest_runtime)
     add_dependencies(test_epass_pace unittest_runtime)

@@ -18,11 +18,21 @@ namespace
 const unsigned char MANUFACTURER_INFINEON = 0x05;
 const unsigned char MANUFACTURER_TI       = 0x07;
 
-unsigned char blockAddress(size_t block)
+const unsigned char MANUFACTURER_ST       = 0x02;
+
+/// The extended commands have block numbers of 2 bytes, least significant byte first.
+bool needsExtendedCommand(size_t block)
 {
-    EXCEPTION_ASSERT_WITH_LOG(block <= 0xff, std::invalid_argument,
+    EXCEPTION_ASSERT_WITH_LOG(block <= 0xffff, std::invalid_argument,
                               "The block number is too high.");
-    return static_cast<unsigned char>(block);
+    return block > 0xff;
+}
+
+ByteVector blockAddress(size_t block)
+{
+    if (needsExtendedCommand(block))
+        return {static_cast<unsigned char>(block), static_cast<unsigned char>(block >> 8)};
+    return {static_cast<unsigned char>(block)};
 }
 
 /**
@@ -135,7 +145,7 @@ void ISO15693NativePCSCCommands::stayQuiet()
 
 void ISO15693NativePCSCCommands::lockBlock(size_t block)
 {
-    change(0x22, {blockAddress(block)});
+    change(needsExtendedCommand(block) ? 0x32 : 0x22, blockAddress(block));
 }
 
 void ISO15693NativePCSCCommands::writeAFI(size_t afi)
@@ -203,13 +213,62 @@ ISO15693Commands::SystemInformation ISO15693NativePCSCCommands::getSystemInforma
     }
     if ((info.hasICReference = has(0x08, 1)))
         info.ICReference = *next++;
+    if (!info.hasVICCMemorySize)
+        readExtendedMemorySize(uid, info);
     return info;
+}
+
+void ISO15693NativePCSCCommands::readExtendedMemorySize(const ByteVector &uid,
+                                                        SystemInformation &info)
+{
+    // The cards with more than 256 blocks don't give their size in the usual command.
+    // Extended Get System Information: memory size only, 2-byte addressing. The parameter is
+    // before the identifier.
+    ByteVector extended = {0x22, 0x3B, 0x14};
+    extended.insert(extended.end(), uid.begin(), uid.end());
+    std::vector<ByteVector> frames = {extended};
+    if (uid[6] == MANUFACTURER_ST)
+    {
+        // M24LR16E-R and M24LR64E-R: Get System Information with the protocol extension flag
+        ByteVector frame = {0x2A, 0x2B};
+        frame.insert(frame.end(), uid.begin(), uid.end());
+        frames.push_back(frame);
+    }
+
+    for (const auto &frame : frames)
+    {
+        ByteVector data;
+        try
+        {
+            data = exchangeFrame(frame);
+        }
+        catch (const LibLogicalAccessException &)
+        {
+            continue;
+        }
+        const auto found = std::search(data.begin(), data.end(), uid.begin(), uid.end());
+        if (found == data.begin() || found == data.end())
+            continue;
+        const unsigned char fields = *(found - 1);
+        const std::ptrdiff_t skipped =
+            static_cast<std::ptrdiff_t>(uid.size()) + (fields & 0x01) + ((fields >> 1) & 0x01);
+        if ((fields & 0x04) == 0 || data.end() - found < skipped + 3)
+            continue;
+        const auto size        = found + skipped;
+        info.hasVICCMemorySize = true;
+        info.nbBlocks          = (size[0] | (size[1] << 8)) + 1;
+        info.blockSize         = (size[2] & 0x1f) + 1;
+        return;
+    }
 }
 
 unsigned char ISO15693NativePCSCCommands::getSecurityStatus(size_t block)
 {
     // Get Multiple Block Security Status: the number of blocks is minus one.
-    const ByteVector data = exchange(getUID(), 0x2C, {blockAddress(block), 0x00});
+    ByteVector parameters = blockAddress(block);
+    parameters.resize(2 * parameters.size(), 0x00);
+    const ByteVector data =
+        exchange(getUID(), needsExtendedCommand(block) ? 0x3C : 0x2C, parameters);
     EXCEPTION_ASSERT_WITH_LOG(!data.empty(), CardException,
                               "The answer of the reader is too short.");
     return data.back();

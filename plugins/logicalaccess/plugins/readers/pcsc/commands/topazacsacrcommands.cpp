@@ -6,6 +6,9 @@
 
 #include <logicalaccess/plugins/readers/pcsc/commands/topazacsacrcommands.hpp>
 
+#include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/myexception.hpp>
+
 #include <iostream>
 #include <iomanip>
 #include <sstream>
@@ -29,52 +32,63 @@ TopazACSACRCommands::~TopazACSACRCommands()
 {
 }
 
+ByteVector TopazACSACRCommands::exchange(const ByteVector &command)
+{
+    // Pseudo APDU, Data Exchange command of the NFC chip: D5 41 00, then the answer
+    ByteVector data = {0xD4, 0x40, 0x01};
+    data.insert(data.end(), command.begin(), command.end());
+    const ByteVector result =
+        getPCSCReaderCardAdapter()
+            ->sendAPDUCommand(0xFF, 0x00, 0x00, 0x00, static_cast<unsigned char>(data.size()),
+                              data)
+            .getData();
+    EXCEPTION_ASSERT_WITH_LOG(result.size() > 3 && result[2] == 0x00, CardException,
+                              "The card didn't answer.");
+    return ByteVector(result.begin() + 3, result.end());
+}
+
+unsigned char TopazACSACRCommands::address(int page)
+{
+    EXCEPTION_ASSERT_WITH_LOG(page >= 0 && page <= 14, std::invalid_argument,
+                              "This reader can only access the pages 0 to 14.");
+    return static_cast<unsigned char>(page * 8);
+}
+
 ByteVector TopazACSACRCommands::readPage(int page)
 {
+    const unsigned char start = address(page);
     ByteVector data;
-    ByteVector cmd;
-    // Pseudo APDU, Data Exchange command
-    cmd.push_back(0xD4);
-    cmd.push_back(0x40);
-    cmd.push_back(0x01);
-    cmd.push_back(0x01); // Chip Command
-    cmd.push_back(0x00); // Byte to read
     for (unsigned char i = 0; i < 8; ++i)
     {
-        cmd[4]            = static_cast<unsigned char>(((page)*8) + i);
-        ByteVector result = getPCSCReaderCardAdapter()->sendAPDUCommand(
-            0xFF, 0x00, 0x00, 0x00, static_cast<unsigned char>(cmd.size()), cmd).getData();
-        // D5 41 00 xx
-        if (result.size() == 4)
-        {
-            data.push_back(result[3]);
-        }
+        data.push_back(exchange({0x01, static_cast<unsigned char>(start + i)}).back());
     }
-
     return data;
 }
 
 void TopazACSACRCommands::writePage(int page, const ByteVector &buf)
 {
-    if (buf.size() > 8)
+    checkPageData(buf);
+    const unsigned char start = address(page);
+    for (unsigned char i = 0; i < buf.size(); ++i)
     {
-        THROW_EXCEPTION_WITH_LOG(std::invalid_argument, "Bad buffer parameter.");
+        checkWrittenByte(exchange({0x53, static_cast<unsigned char>(start + i), buf[i]}),
+                         buf[i]);
     }
+}
 
-    ByteVector cmd;
-    // Pseudo APDU
-    cmd.push_back(0xD4);
-    cmd.push_back(0x40);
-    cmd.push_back(0x01);
-    cmd.push_back(0x53); // Card Command
-    cmd.push_back(0x00); // Byte to write
-    cmd.push_back(0x00); // Byte data
-    for (unsigned int i = 0; i < buf.size(); ++i)
-    {
-        cmd[4] = static_cast<unsigned char>(((page)*8) + i);
-        cmd[5] = buf[i];
-        getPCSCReaderCardAdapter()->sendAPDUCommand(
-            0xFF, 0x00, 0x00, 0x00, static_cast<unsigned char>(cmd.size()), cmd);
-    }
+ByteVector TopazACSACRCommands::readHeader()
+{
+    const ByteVector all = exchange({0x00});
+    return all.size() > 2 ? ByteVector(all.begin(), all.begin() + 2) : ByteVector();
+}
+
+bool TopazACSACRCommands::supportsDynamicMemory() const
+{
+    return false;
+}
+
+void TopazACSACRCommands::writeByteNoErase(unsigned char address, unsigned char value)
+{
+    checkWrittenByte(exchange({0x1A, address, value}), value);
 }
 }

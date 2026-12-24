@@ -7,7 +7,7 @@
 #ifndef LOGICALACCESS_STMLRI512CHIP_HPP
 #define LOGICALACCESS_STMLRI512CHIP_HPP
 
-#include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
 #include <logicalaccess/plugins/cards/stmlri/lla_cards_stmlri_api.hpp>
 #include <string>
 #include <vector>
@@ -20,7 +20,7 @@ namespace logicalaccess
 /**
  * \brief The STM LRI512 base chip class.
  */
-class LLA_CARDS_STMLRI_API StmLri512Chip : public Chip
+class LLA_CARDS_STMLRI_API StmLri512Chip : public ISO15693Chip
 {
   public:
     /**
@@ -32,15 +32,6 @@ class LLA_CARDS_STMLRI_API StmLri512Chip : public Chip
      * \brief Destructor.
      */
     virtual ~StmLri512Chip();
-
-    /**
-     * \brief Get the generic card type.
-     * \return The generic card type.
-     */
-    std::string getGenericCardType() const override
-    {
-        return CHIP_STMLRI512;
-    }
 
     /**
      * \brief Get the root location node.

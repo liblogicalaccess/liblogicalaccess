@@ -14,6 +14,8 @@
 #include <logicalaccess/plugins/cards/icode2/icode2commands.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693chip.hpp>
 #include <logicalaccess/plugins/cards/iso15693/iso15693location.hpp>
+#include <logicalaccess/plugins/cards/stmlri/st25chip.hpp>
+#include <logicalaccess/plugins/cards/stmlri/stmicrocommands.hpp>
 #include <logicalaccess/plugins/cards/tagit/tagitcommands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
@@ -273,7 +275,9 @@ TEST(ISO15693, ChipsCreatedByPCSCReaders)
     const std::map<std::string, std::string> names = {{"ISO15693", "ISO 15693"},
                                                       {"TagIt", "Tag-It"},
                                                       {"iCode2", "iCode2"},
-                                                      {"InfineonMYD", "Infineon My-D"}};
+                                                      {"InfineonMYD", "Infineon My-D"},
+                                                      {"ST25", "ST25"},
+                                                      {"StmLri512", "STM LRI512"}};
     for (const auto &name : names)
     {
         SCOPED_TRACE(name.first);
@@ -308,6 +312,7 @@ TEST(ISO15693, CardTypeFromTheATR)
     EXPECT_EQ("TagIt", type("0B0012"));
     EXPECT_EQ("iCode2", type("0B0035"));
     EXPECT_EQ("ISO15693", type("0B0014"));
+    EXPECT_EQ("ISO15693", type("0B0013")); // ST: the identifier tells the model
     EXPECT_EQ("ISO15693", type("0B0000"));
     EXPECT_EQ("ISO15693", type("0BFFD0"));
     // my-d vicinity: SRF55V10P, V02P, V10S, V02S and my-d light
@@ -377,7 +382,7 @@ TEST(ISO15693SpringCard, CommandsAreEncapsulated)
                           0x05, 0x01, 0x07, 0xE0, 0x12}),
               sent.back());
     EXPECT_THROW(card.commands.stayQuiet(), LibLogicalAccessException);
-    EXPECT_THROW(card.commands.lockBlock(256), std::invalid_argument);
+    EXPECT_THROW(card.commands.lockBlock(0x10000), std::invalid_argument);
 }
 
 TEST(ISO15693ACSACR, CommandsUseThePassThrough)
@@ -807,4 +812,273 @@ TEST(ISO15693, CustomCommandsAreOnlySentToTheirChips)
     EXPECT_THROW(ICode2Commands(card.commands).setEAS(), LibLogicalAccessException);
     EXPECT_THROW(TagItCommands::kill(card.commands, 0), LibLogicalAccessException);
     EXPECT_TRUE(card.transport->sent.empty());
+}
+
+TEST(ISO15693SpringCard, ExtendedCommandsAfterBlock255)
+{
+    NativeCard<ISO15693SpringCardCommands> card;
+    const auto frame = [&] {
+        const auto &apdu = card.transport->sent.back();
+        return ByteVector(apdu.begin() + 5, apdu.end());
+    };
+    card.commands.lockBlock(0x0123);
+    EXPECT_EQ((ByteVector{0x22, 0x32, 0x01, 0x02, 0x03, 0x04, 0x05, 0x01, 0x04, 0xE0, 0x23,
+                          0x01}),
+              frame());
+    card.body = {0x01};
+    EXPECT_EQ(0x01, card.commands.getSecurityStatus(0x0123));
+    EXPECT_EQ((ByteVector{0x22, 0x3C, 0x01, 0x02, 0x03, 0x04, 0x05, 0x01, 0x04, 0xE0, 0x23,
+                          0x01, 0x00, 0x00}),
+              frame());
+    card.commands.getSecurityStatus(255);
+    EXPECT_EQ((ByteVector{0x22, 0x2C, 0x01, 0x02, 0x03, 0x04, 0x05, 0x01, 0x04, 0xE0, 0xFF,
+                          0x00}),
+              frame());
+}
+
+namespace
+{
+/// A ST chip that knows its custom commands.
+struct STCard
+{
+    explicit STCard(unsigned char icReference, unsigned char productCode = 0x23)
+        : uid{0x01, 0x02, 0x03, 0x04, 0x05, productCode, 0x02, 0xE0}
+        , commands(std::make_shared<ISO15693SpringCardCommands>())
+        , st(commands)
+    {
+        transport = std::make_shared<FakeDataTransport>([=](const ByteVector &apdu) {
+            ByteVector ret = uid;
+            if (apdu[1] != 0xCA)
+            {
+                const ByteVector frame(apdu.begin() + 5, apdu.end());
+                ret = answer(frame, icReference);
+            }
+            ret.insert(ret.end(), {0x90, 0x00});
+            return ret;
+        });
+        auto adapter = std::make_shared<PCSCReaderCardAdapter>();
+        adapter->setDataTransport(transport);
+        adapter->setResultChecker(std::make_shared<ISO7816ResultChecker>());
+        commands->setReaderCardAdapter(adapter);
+    }
+
+    ByteVector answer(const ByteVector &frame, unsigned char icReference)
+    {
+        const ByteVector notSupported = {0x01, 0x01};
+        ByteVector info               = {0x00, 0x0B};
+        info.insert(info.end(), uid.begin(), uid.end());
+        switch (frame[1])
+        {
+        case 0x2B:
+            info.insert(info.end(), {0xAA, 0xBB});
+            if (frame[0] & 0x08)
+            {
+                if (!protocolExtension)
+                    return {0x01, 0x03};
+                info[1] = 0x0F;
+                info.insert(info.end(), {0xFF, 0x07, 0x03});
+            }
+            else if (nbBlocks <= 256)
+            {
+                info[1] = 0x0F;
+                info.insert(info.end(), {static_cast<unsigned char>(nbBlocks - 1), 0x03});
+            }
+            info.push_back(icReference);
+            return info;
+        case 0x3B:
+            if (protocolExtension)
+                return notSupported;
+            EXPECT_EQ((ByteVector{0x22, 0x3B, 0x14}), ByteVector(frame.begin(), frame.begin() + 3));
+            info[1] = 0x14;
+            info.insert(info.end(), {static_cast<unsigned char>(nbBlocks - 1),
+                                     static_cast<unsigned char>((nbBlocks - 1) >> 8), 0x03});
+            return info;
+        default:;
+        }
+        EXPECT_GE(frame[1], 0xA0);
+        EXPECT_EQ(0x02, frame[2]);
+        custom.push_back(frame);
+        if (frame[1] == 0xB4)
+            return {0x00, 0xE6, 0x1D};
+        return frame[1] == 0xA0 ? ByteVector{0x00, 0x34, 0x12} : ByteVector{0x00};
+    }
+
+    /// The last command and its parameters, without the identifier
+    ByteVector last() const
+    {
+        ByteVector ret = custom.back();
+        if (ret[0] & 0x20)
+        {
+            EXPECT_EQ(uid, ByteVector(ret.begin() + 3, ret.begin() + 11));
+            ret.erase(ret.begin() + 3, ret.begin() + 11);
+        }
+        return ret;
+    }
+
+    ByteVector uid;
+    int nbBlocks           = 64;
+    bool protocolExtension = false;
+    std::vector<ByteVector> custom;
+    std::shared_ptr<FakeDataTransport> transport;
+    std::shared_ptr<ISO15693SpringCardCommands> commands;
+    STMicroCommands st;
+};
+}
+
+TEST(ST25, MemorySizeOfTheBigChips)
+{
+    STCard card(0x49, 0x49);
+    card.nbBlocks = 512; // ST25TV16KC
+    auto info     = card.commands->getSystemInformation();
+    EXPECT_TRUE(info.hasVICCMemorySize);
+    EXPECT_EQ(512, info.nbBlocks);
+    EXPECT_EQ(4, info.blockSize);
+    EXPECT_EQ(0xAA, info.DSFID);
+    EXPECT_EQ(0x49, info.ICReference);
+
+    // M24LR64E-R
+    card.protocolExtension = true;
+    info                   = card.commands->getSystemInformation();
+    EXPECT_EQ(2048, info.nbBlocks);
+    EXPECT_EQ(4, info.blockSize);
+}
+
+TEST(ST25, IsRecognizedFromTheIdentifier)
+{
+    for (const unsigned char code : {0x08, 0x23, 0x24, 0x27, 0x39, 0x49, 0x53})
+    {
+        ByteVector uid = {0xE0, 0x02, code, 0x01, 0x02, 0x03, 0x04, 0x05};
+        EXPECT_TRUE(ST25Chip::isST25(uid));
+        std::reverse(uid.begin(), uid.end());
+        EXPECT_TRUE(ST25Chip::isST25(uid));
+    }
+    EXPECT_FALSE(ST25Chip::isST25({0xE0, 0x04, 0x23, 0x01, 0x02, 0x03, 0x04, 0x05}));
+    EXPECT_FALSE(ST25Chip::isST25({0xE0, 0x02, 0x28, 0x01, 0x02, 0x03, 0x04, 0x05}));
+    EXPECT_FALSE(ST25Chip::isST25({}));
+}
+
+namespace
+{
+struct ConnectReader : SpringCardReaderUnit
+{
+    ConnectReader()
+        : SpringCardReaderUnit("Test")
+    {
+    }
+
+    /// What happens when an ISO 15693 card with this identifier is connected.
+    std::shared_ptr<Chip> connect(ByteVector uid)
+    {
+        uid.insert(uid.end(), {0x90, 0x00});
+        setDataTransport(
+            std::make_shared<FakeDataTransport>([uid](const ByteVector &) { return uid; }));
+        return adjustChip(createChip("ISO15693"));
+    }
+};
+}
+
+TEST(ST25, IsDetectedWhenConnected)
+{
+    const auto reader = std::make_shared<ConnectReader>();
+    const ByteVector uid = {0xE0, 0x02, 0x24, 0x01, 0x02, 0x03, 0x04, 0x05};
+    const auto chip      = reader->connect(uid);
+    ASSERT_TRUE(chip);
+    EXPECT_EQ("ST25", chip->getCardType());
+    EXPECT_EQ("ISO15693", chip->getGenericCardType());
+    EXPECT_EQ(uid, chip->getChipIdentifier());
+    EXPECT_TRUE(std::dynamic_pointer_cast<ISO15693Commands>(chip->getCommands()));
+
+    EXPECT_EQ("ISO15693",
+              reader->connect({0xE0, 0x04, 0x24, 1, 2, 3, 4, 5})->getCardType());
+}
+
+TEST(ST25, Configuration)
+{
+    STCard tv02k(0x23), tv02kc(0x08), m24lr(0x5A), dv(0x24);
+    EXPECT_EQ((ByteVector{0x12}), tv02k.st.readConfiguration({0x03}));
+    EXPECT_EQ((ByteVector{0x22, 0xA0, 0x02, 0x03}), tv02k.last());
+    EXPECT_EQ((ByteVector{0x34, 0x12}), tv02kc.st.readConfiguration({0x02, 0x01}, 2));
+    EXPECT_EQ((ByteVector{0x22, 0xA0, 0x02, 0x02, 0x01}), tv02kc.last());
+    EXPECT_EQ((ByteVector{0x12}), m24lr.st.readConfiguration({}));
+    EXPECT_EQ((ByteVector{0x22, 0xA0, 0x02}), m24lr.last());
+
+    dv.st.writeConfiguration({0x05}, {0x07});
+    EXPECT_EQ((ByteVector{0x22, 0xA1, 0x02, 0x05, 0x07}), dv.last());
+    const size_t count = dv.custom.size();
+    EXPECT_THROW(dv.st.writeConfiguration({0x05, 0x01}, {0x07}), std::invalid_argument);
+    EXPECT_THROW(dv.st.writeConfiguration({0x05}, {0x07, 0x01}), std::invalid_argument);
+    EXPECT_THROW(dv.st.readConfiguration({}), std::invalid_argument);
+    EXPECT_THROW(m24lr.st.writeConfiguration({}, {0x07}), CardException);
+    EXPECT_EQ(count, dv.custom.size());
+}
+
+TEST(ST25, Passwords)
+{
+    STCard dv(0x50), tv02kc(0x08), m24lr(0x4E), dv02k(0x38), tv02k(0x45);
+    dv.st.presentPassword(1, 0x1122334455667788);
+    EXPECT_EQ((ByteVector{0x22, 0xB3, 0x02, 0x01, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22,
+                          0x11}),
+              dv.last());
+    m24lr.st.writePassword(2, 0x11223344);
+    EXPECT_EQ((ByteVector{0x22, 0xB1, 0x02, 0x02, 0x44, 0x33, 0x22, 0x11}), m24lr.last());
+    dv02k.st.presentPassword(1, 1, true);
+    EXPECT_EQ((ByteVector{0x22, 0xB3, 0x02, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0}), dv02k.last());
+
+    // Example of the ST25TV02KC data sheet, table 30
+    tv02kc.st.presentPassword(1, 0xD0D4, true);
+    EXPECT_EQ(0x32, tv02kc.last()[4]);
+    EXPECT_EQ(0xCD, tv02kc.last()[5]);
+    EXPECT_EQ(12u, tv02kc.last().size());
+    tv02kc.st.writePassword(0, 0x00000000);
+    EXPECT_EQ((ByteVector{0x22, 0xB1, 0x02, 0x00, 0xE6, 0x1D, 0xE6, 0x1D}), tv02kc.last());
+
+    EXPECT_THROW(tv02k.st.presentPassword(1, 0), CardException);
+    EXPECT_THROW(m24lr.st.presentPassword(0, 0), std::invalid_argument);
+    EXPECT_THROW(m24lr.st.presentPassword(1, 0x100000000), std::invalid_argument);
+    EXPECT_THROW(dv.st.presentPassword(4, 0), std::invalid_argument);
+    EXPECT_THROW(dv.st.presentPassword(1, 0, true), std::invalid_argument);
+    EXPECT_THROW(dv02k.st.writePassword(1, 0, true), std::invalid_argument);
+}
+
+TEST(ST25, CommandsOfAnotherModelAreNotSent)
+{
+    // A2h enables the EAS mode of a ST25TV02K, and the energy harvesting of a M24LR.
+    STCard tv02k(0x23), m24lr(0x5E), unknown(0x99);
+    tv02k.st.setEAS();
+    EXPECT_EQ((ByteVector{0x22, 0xA2, 0x02}), tv02k.last());
+    tv02k.st.resetEAS();
+    EXPECT_EQ(0xA3, tv02k.last()[1]);
+    tv02k.st.writeEASID(0x1234);
+    EXPECT_EQ((ByteVector{0x22, 0xA7, 0x02, 0x34, 0x12}), tv02k.last());
+    for (STCard *card : {&m24lr, &unknown})
+    {
+        EXPECT_THROW(card->st.setEAS(), CardException);
+        EXPECT_THROW(card->st.lockEAS(), CardException);
+        EXPECT_THROW(card->st.lockKillPassword(), CardException);
+        EXPECT_THROW(card->st.writeKillPassword(0), CardException);
+        EXPECT_THROW(card->st.kill(0), CardException);
+        EXPECT_THROW(card->st.enablePrivacy(0), CardException);
+        EXPECT_TRUE(card->custom.empty());
+    }
+}
+
+TEST(ST25, SimulatedKillAndPrivacy)
+{
+    STCard lri2k(0x20), tv02kc(0x08);
+    lri2k.st.writeKillPassword(0x11223344);
+    EXPECT_EQ((ByteVector{0x22, 0xB1, 0x02, 0x00, 0x44, 0x33, 0x22, 0x11}), lri2k.last());
+    lri2k.st.lockKillPassword();
+    EXPECT_EQ((ByteVector{0x22, 0xB2, 0x02, 0x00, 0x01}), lri2k.last());
+    lri2k.st.kill(0x11223344);
+    EXPECT_EQ((ByteVector{0x22, 0xA6, 0x02, 0x00, 0x44, 0x33, 0x22, 0x11}), lri2k.last());
+
+    tv02kc.st.kill(0);
+    EXPECT_EQ((ByteVector{0x22, 0xA6, 0x02, 0x00, 0xE6, 0x1D, 0xE6, 0x1D}), tv02kc.last());
+    tv02kc.st.enablePrivacy(0);
+    EXPECT_EQ((ByteVector{0x22, 0xBA, 0x02, 0x03, 0xE6, 0x1D, 0xE6, 0x1D}), tv02kc.last());
+    // Not addressed: the card doesn't give its identifier in this mode.
+    tv02kc.transport->sent.clear();
+    tv02kc.st.disablePrivacy(0);
+    EXPECT_EQ((ByteVector{0x02, 0xBA, 0x02, 0x03, 0xE6, 0x1D, 0xE6, 0x1D}), tv02kc.last());
+    EXPECT_EQ(2u, tv02kc.transport->sent.size());
 }
