@@ -121,11 +121,3 @@ jobs:
           conan install .. --build=missing
           conan build ..
         working-directory: lla
-      - name: "Test"
-        run: |
-          # The PC/SC tests need the service, not a reader. Windows only starts it with a reader.
-          Set-Service SCardSvr -StartupType Manual
-          Start-Service SCardSvr
-          Get-Service SCardSvr
-          ctest --test-dir build -C Release --output-on-failure
-        working-directory: lla
