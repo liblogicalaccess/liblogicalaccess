@@ -405,10 +405,9 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
      * \param certificatePresent Whether the certificate of the reader is sent.
      * \param certFileNo The file of the card with its certificate.
      * \param privateKeyNo The private key of the card, 0 to 7, if this is mutual.
-     * \param privateKey The private key of the reader. It has to be empty if this is not mutual.
+     * \param privateKey The private key of the reader. It is always required.
      * \param certificate The certificate of the reader in DER, 880 bytes at most. Empty if
      * certificatePresent is false.
-     * \warning This only works if mutualAuthentication is true. Otherwise, call the two steps instead.
      */
     virtual void isoGeneralAuthenticate(std::uint8_t caRootKeyNo,
                                         std::uint8_t secondaryCaRootKeyNo,

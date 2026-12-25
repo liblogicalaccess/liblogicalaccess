@@ -130,10 +130,10 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
 
     /**
      * \brief Copy the known keys of a key set to another one, for the selected application.
-     * The first argument is the key set to copy, and the second one is the key set that receives the
-     * keys.
+     * \param keySetNbToDuplicate The key set to copy.
+     * \param keySetNb The key set that receives the keys.
      */
-    void duplicateKeySet(std::uint8_t keySetNb, std::uint8_t keySetNbToDuplicate);
+    void duplicateKeySet(std::uint8_t keySetNbToDuplicate, std::uint8_t keySetNb);
 
     void setKeySetCryptoType(std::uint8_t keySetNb, DESFireKeyType cryptoMethod);
 

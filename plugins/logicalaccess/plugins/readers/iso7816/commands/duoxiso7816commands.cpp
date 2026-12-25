@@ -1465,24 +1465,12 @@ void DUOXISO7816Commands::isoGeneralAuthenticate(
         LibLogicalAccessException, "DUOX secondary CA Root Key number must fit into P2 bits 4-6.");
 
     if (mutualAuthentication)
-    {
         EXCEPTION_ASSERT_WITH_LOG(privateKeyNo <= 0x07,
             LibLogicalAccessException, "DUOX private key number must fit into bits 0-2.");
 
-        EXCEPTION_ASSERT_WITH_LOG(!privateKey.empty(),
-            LibLogicalAccessException, "DUOX mutual authentication requires a reader private key.");
-
-        const std::size_t coordinateSize = getCoordinateSize(curve);
-
-        EXCEPTION_ASSERT_WITH_LOG(privateKey.size() == coordinateSize,
-            LibLogicalAccessException, "Invalid DUOX reader private key size.");
-    }
-    else
-    {
-        // PrivateKeyNo and Priv.A are not used for reader-unilateral authentication
-        EXCEPTION_ASSERT_WITH_LOG(privateKey.empty(),
-            LibLogicalAccessException, "Reader private key must be omitted for unilateral authentication.");
-    }
+    // The reader always signs, even when the card does not authenticate itself
+    EXCEPTION_ASSERT_WITH_LOG(privateKey.size() == getCoordinateSize(curve),
+        LibLogicalAccessException, "DUOX authentication requires a reader private key that matches the curve.");
 
     if (certificatePresent)
     {
