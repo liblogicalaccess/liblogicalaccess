@@ -43,13 +43,26 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
      */
     void generateSessionKey(const ByteVector &key_data, const ByteVector &rnda, const ByteVector &rndb);
 
+    /**
+     * \brief Derive the session keys from the authentication key. See the first overload.
+     */
     void generateSessionKey(std::shared_ptr<Key> key, const ByteVector &rnda,
                             const ByteVector &rndb);
 
+    /**
+     * \brief Derive the session keys when the authentication key can't be read.
+     * \param rnda The random number of the reader.
+     * \param rndb The random number of the card.
+     * \param cmac Computes an AES-CMAC with the authentication key.
+     * \param sessionKeySize 16 or 32 bytes.
+     */
     void generateSessionKey(const ByteVector &rnda, const ByteVector &rndb,
                             const std::function<ByteVector(const ByteVector &)> &cmac,
                             std::size_t sessionKeySize = 16);
 
+    /**
+     * \brief Set the transaction identifier, 4 bytes given by the card during the authentication.
+     */
     void setTI(const ByteVector &ti)
     {
         ti_ = ti;
@@ -60,6 +73,9 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
         return ti_;
     }
 
+    /**
+     * \brief Set the number of commands sent since the authentication. It is part of the MAC.
+     */
     void setCmdCtr(std::uint16_t i)
     {
         cmdctr_ = i;
@@ -107,8 +123,16 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
                               ByteVector newKeyDiversify,
                               unsigned char keysetno = 0) override;
 
+    /**
+     * \brief Copy the known keys of the active key set to another one, for the selected application.
+     */
     void duplicateCurrentKeySet(std::uint8_t keySetNb);
 
+    /**
+     * \brief Copy the known keys of a key set to another one, for the selected application.
+     * The first argument is the key set to copy, and the second one is the key set that receives the
+     * keys.
+     */
     void duplicateKeySet(std::uint8_t keySetNb, std::uint8_t keySetNbToDuplicate);
 
     void setKeySetCryptoType(std::uint8_t keySetNb, DESFireKeyType cryptoMethod);
@@ -118,6 +142,9 @@ class LLA_CARDS_DESFIRE_API DESFireEV2Crypto : public DESFireCrypto
      */
     ByteVector d_macSessionKey;
 
+    /**
+     * \brief Keep one byte out of two of an AES-CMAC, as DESFire EV2 does: 8 bytes for 16.
+     */
     static ByteVector truncateMAC(const ByteVector &full_mac);
 
     /**

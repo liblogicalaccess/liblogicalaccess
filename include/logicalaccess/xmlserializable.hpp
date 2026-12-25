@@ -137,6 +137,9 @@ class LLA_CORE_API XmlSerializable
     static ByteVector formatHexString(std::string hexstr);
 
   protected:
+    /**
+     * \brief Parse a decimal number.
+     */
     static unsigned long long atoull(const std::string &str);
 };
 }

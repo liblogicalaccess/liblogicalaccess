@@ -13,6 +13,10 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief What to change in a counter. Each field is a flag: 1 to change, 0 to keep. No other value
+ * can be used.
+ */
 typedef struct s_KucEntryUpdateSettings
 {
     char limit;
@@ -21,11 +25,26 @@ typedef struct s_KucEntryUpdateSettings
     char rfu[5];
 } KucEntryUpdateSettings;
 
+/**
+ * \brief The content of a key usage counter.
+ */
 typedef struct s_SAMKUCEntry
 {
+    /**
+     * \brief How many times the keys can be used, as sent by the SAM.
+     */
     unsigned char limit[4];
+    /**
+     * \brief The key entry that is needed to change this counter.
+     */
     unsigned char keynockuc;
+    /**
+     * \brief The version of this key.
+     */
     unsigned char keyvckuc;
+    /**
+     * \brief How many times the keys were used, as sent by the SAM.
+     */
     unsigned char curval[4];
 } SAMKUCEntryStruct;
 

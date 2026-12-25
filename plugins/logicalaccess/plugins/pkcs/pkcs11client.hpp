@@ -75,6 +75,12 @@ class Session
      */
     PKCSAttributes getAttributes(CK_OBJECT_HANDLE object, const std::vector<unsigned long> &types);
 
+    /**
+     * \brief Create an AES key in the token. Its value can't be read.
+     * \param id The CKA_ID of the key.
+     * \param length 16, 24 or 32 bytes.
+     * \param label The CKA_LABEL of the key.
+     */
     void generateAesKey(const ByteVector &id, size_t length, const std::string &label);
     void importAesKey(const ByteVector &id, const ByteVector &value, const std::string &label);
 
@@ -108,6 +114,11 @@ class Library
      */
     static std::shared_ptr<Library> get(const std::string &path);
 
+    /**
+     * \brief Open a session on a slot.
+     * \param slot The slot of the token.
+     * \param readWrite Whether the session can change what the token contains.
+     */
     std::unique_ptr<Session> openSession(CK_SLOT_ID slot, bool readWrite) const;
 
     std::vector<PKCSSlot> getSlots() const;

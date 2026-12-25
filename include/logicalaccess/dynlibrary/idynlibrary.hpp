@@ -28,6 +28,9 @@ typedef void(CDECL_WIN32_ *setcryptocontext)(std::shared_ptr<Commands> *,
                                              std::shared_ptr<Chip> *);
 typedef bool(CDECL_WIN32_ *getobjectinfoat)(unsigned int, char *, size_t, void **);
 
+/**
+ * \brief A dynamic library, unloaded by the destructor.
+ */
 class IDynLibrary
 {
   public:
@@ -45,6 +48,10 @@ class IDynLibrary
     virtual bool hasSymbol(const char *name)     = 0;
 };
 
+/**
+ * \brief Load a dynamic library, with the implementation for this system.
+ * \return The library, that the caller must delete.
+ */
 IDynLibrary *newDynLibrary(const std::string &dlName);
 }
 

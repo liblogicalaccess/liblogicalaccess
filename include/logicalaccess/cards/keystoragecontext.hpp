@@ -133,7 +133,13 @@ class LLA_CORE_API KeyStorageContextRegistry : public XmlSerializable,
      * \throw LibLogicalAccessException if there already is a context with this type and name.
      */
     void add(std::shared_ptr<KeyStorageContext> context);
+    /**
+     * \brief Remove a context from the list, without closing it.
+     */
     void remove(const std::shared_ptr<KeyStorageContext> &context);
+    /**
+     * \brief Remove all the contexts, without closing them.
+     */
     void clear();
 
     std::vector<std::shared_ptr<KeyStorageContext>> getContexts() const;

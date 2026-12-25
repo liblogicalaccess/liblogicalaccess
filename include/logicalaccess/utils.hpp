@@ -13,7 +13,13 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief Convert from the byte order of the computer to big endian.
+ */
 LLA_CORE_API uint32_t lla_htonl(uint32_t in);
+/**
+ * \brief Convert from the byte order of the computer to big endian.
+ */
 LLA_CORE_API uint16_t lla_htons(uint16_t in);
 
 /**
@@ -104,6 +110,9 @@ ByteVector bitsetToVector(const BitSet &in)
 class LLA_CORE_API ManchesterEncoder
 {
   public:
+    /**
+     * \brief The convention: which transition is a 1.
+     */
     enum Type
     {
         G_E_THOMAS,
@@ -136,10 +145,23 @@ class LLA_CORE_API ManchesterEncoder
         return out;
     }
 
+    /**
+     * \brief Encode a buffer, returns a buffer twice as large.
+     */
     static ByteVector encode(const ByteVector &in, Type t);
+    /**
+     * \brief Decode a buffer, returns a buffer half as large.
+     * \throw LibLogicalAccessException if the buffer is empty or if its size is odd.
+     */
     static ByteVector decode(const ByteVector &in, Type t);
 };
 
+/**
+ * \brief Set an environment variable of this process.
+ * \param name The name of the variable.
+ * \param value Its new value.
+ * \param overwrite If 0, a variable that already exists is not changed.
+ */
 LLA_CORE_API int portable_setenv(const char *name, const char *value, int overwrite);
 LLA_CORE_API std::string base64_encode(unsigned char const *, unsigned int len);
 LLA_CORE_API std::string base64_decode(std::string const &s);

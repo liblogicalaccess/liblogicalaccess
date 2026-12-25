@@ -15,11 +15,11 @@ namespace logicalaccess
  * \brief The key storage types.
  */
 typedef enum {
-    KST_COMPUTER_MEMORY = 0x00, /* Key stored in computer memory */
-    KST_READER_MEMORY   = 0x01, /* Key stored in reader memory */
-    KST_SAM             = 0x02, /* Key stored in SAM */
-    KST_PKCS            = 0x04, /* Key store in PKCS#11 */
-    KST_TPM             = 0x05  /* Key stored in a TPM 2.0 */
+    KST_COMPUTER_MEMORY = 0x00, /**< Key stored in computer memory */
+    KST_READER_MEMORY   = 0x01, /**< Key stored in reader memory */
+    KST_SAM             = 0x02, /**< Key stored in SAM */
+    KST_PKCS            = 0x04, /**< Key store in PKCS#11 */
+    KST_TPM             = 0x05  /**< Key stored in a TPM 2.0 */
 } KeyStorageType;
 
 /**
@@ -117,6 +117,15 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     void addMetadata(const std::string &key, const std::string &value);
 
   protected:
+    /**
+     * \brief Replace the value of a key by its diversified one.
+     * \param key The key to change. It must use this storage.
+     * \param diversification The diversification input. Nothing is done if it is empty.
+     * \param replaceStorage Move the key to the computer memory. This needs a diversification
+     * method that uses the key storage.
+     * \throw LibLogicalAccessException if the key has no diversification method, or if the
+     * result does not have the length of the key.
+     */
     void diversifyKeyToMemory(std::shared_ptr<Key> key, const ByteVector &diversification,
                               bool replaceStorage);
     std::map<std::string, std::string> metadata_;

@@ -12,13 +12,27 @@
 
 namespace logicalaccess
 {
+  /**
+   * \brief Data stored in a TLV on an NFC Forum tag.
+   * The type is the one of the TLV: 0x01 for a lock control, 0x02 for a memory control, 0x03
+   * for an NDEF message.
+   */
   class LLA_CORE_API NfcData : public XmlSerializable
   {
   public:
     NfcData();
     NfcData(char type);
     ~NfcData();
+    /**
+     * \brief Encode as a TLV.
+     * \return The TLV, or an empty buffer if the type is not one of the above.
+     */
     static ByteVector dataToTLV(std::shared_ptr<NfcData> data);
+    /**
+     * \brief Decode a list of TLV.
+     * \return The known ones. The decoding stops at the terminator, or at the first TLV that is
+     * truncated.
+     */
     static std::vector<std::shared_ptr<NfcData> > tlvToData(ByteVector tlv);
     void serialize(boost::property_tree::ptree &parentNode) override;
     void unSerialize(boost::property_tree::ptree &node) override;

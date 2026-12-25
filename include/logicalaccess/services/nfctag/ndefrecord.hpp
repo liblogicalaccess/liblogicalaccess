@@ -12,6 +12,9 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief The type name format: how to interpret the type of a record.
+ */
 enum TNF
 {
     TNF_EMPTY         = 0x00,
@@ -24,6 +27,9 @@ enum TNF
     TNF_RESERVED      = 0x07
 };
 
+/**
+ * \brief A record of an NDEF message.
+ */
 class LLA_CORE_API NdefRecord : public XmlSerializable
 {
   public:
@@ -35,9 +41,20 @@ class LLA_CORE_API NdefRecord : public XmlSerializable
     {
     }
 
+    /**
+     * \brief The size in bytes of the encoded record.
+     */
     size_t getEncodedSize() const;
+    /**
+     * \brief Get the bytes of the record.
+     * \param firstRecord Whether this is the first record of the message (MB flag).
+     * \param lastRecord Whether this is the last record of the message (ME flag).
+     */
     ByteVector encode(bool firstRecord, bool lastRecord);
 
+    /**
+     * \brief Set all the fields of the record. The derived classes decode the payload.
+     */
     virtual void init(TNF tnf, ByteVector type, ByteVector id, ByteVector payload);
 
     void setTnf(TNF tnf)

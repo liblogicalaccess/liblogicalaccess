@@ -165,6 +165,9 @@ class LLA_CORE_API Format : public XmlSerializable
      */
     std::shared_ptr<DataField> getFieldFromName(std::string field) const;
 
+    /**
+     * \brief Whether the data can hold this format several times in a row. It is used to dump cards.
+     */
     bool isRepeatable() const;
 
     void setRepeatable(bool v);

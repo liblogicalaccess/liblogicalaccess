@@ -61,6 +61,10 @@ class LLA_CORE_API PKCSKeyStorageContext : public KeyStorageContext
     const std::unordered_map<std::string, std::string> &getProperties() const;
     void setProperties(const std::unordered_map<std::string, std::string> &properties);
 
+    /**
+     * \brief The PKCS#11 slot of the token. Like for the other settings, changing it closes the
+     * connection.
+     */
     size_t getSlotId() const;
     void setSlotId(size_t slotId);
 
@@ -80,6 +84,9 @@ class LLA_CORE_API PKCSKeyStorageContext : public KeyStorageContext
      * used, and remove the password of the settings. This is serialized.
      */
     void requireRuntimePassword();
+    /**
+     * \brief Whether requireRuntimePassword() was called, or loaded from the settings.
+     */
     bool isRuntimePasswordRequired() const;
 
     /**

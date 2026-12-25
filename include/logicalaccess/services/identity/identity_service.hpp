@@ -7,9 +7,16 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief Reads the identity stored on a document, such as an electronic passport.
+ */
 class LLA_CORE_API IdentityCardService : public CardService
 {
   public:
+    /**
+     * \brief The information that can be read. Each one has a type, that tells which function to use:
+     * getString(), getData() or getTime().
+     */
     enum class MetaData
     {
         /**

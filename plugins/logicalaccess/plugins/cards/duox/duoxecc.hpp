@@ -12,7 +12,7 @@ namespace logicalaccess
 
 // TODO later for a final version : add namespace duox inside namespace logicalaccess
 
-// \brief Identifier of the ECC curve used by DUOX authentication
+/// \brief Identifier of the ECC curve used by DUOX authentication
 enum class CurveID : std::uint8_t
 {
     NIST_P256        = 0x0C,
@@ -20,14 +20,14 @@ enum class CurveID : std::uint8_t
 };
 
 
-// \brief Uncompressed elliptic curve public point without 0x04
+/// \brief Uncompressed elliptic curve public point without 0x04
 struct ECPoint
 {
     ByteVector x;
     ByteVector y;
 };
 
-// \brief ECDSA signature represented as two fixed width big-endian integers
+/// \brief ECDSA signature represented as two fixed width big-endian integers
 struct ECDSASignature
 {
     ByteVector r;
@@ -45,7 +45,7 @@ struct SessionKeys
     ByteVector macKey;
 };
 
-// \brief DUOX elliptic curve key pair
+/// \brief DUOX elliptic curve key pair
 struct ECKeyPair
 {
     ByteVector privateKey;

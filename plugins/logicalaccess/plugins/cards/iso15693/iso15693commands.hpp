@@ -47,24 +47,60 @@ class LLA_CARDS_ISO15693_API ISO15693Commands : public Commands
         unsigned char DSFID;       /**< \brief The Data Storage Format Identifier */
     };
 
+    /**
+     * \brief Put the card in the quiet state: it no longer answers to the inventory, until it leaves
+     * the field or it is reset.
+     */
     virtual void stayQuiet() = 0;
 
+    /**
+     * \brief Read a block.
+     * \param block The block number.
+     * \param le The number of bytes to read, 0xff at most. 0 for the size of the block.
+     */
     virtual ByteVector readBlock(size_t block, size_t le = 0) = 0;
 
+    /**
+     * \brief Write a block.
+     * \param block The block number.
+     * \param data The data, of the size of the block.
+     */
     virtual void writeBlock(size_t block, const ByteVector &data) = 0;
 
+    /**
+     * \brief Make a block read only. This can't be undone.
+     */
     virtual void lockBlock(size_t block) = 0;
 
+    /**
+     * \brief Write the Application Family Identifier, that selects which cards answer to an inventory.
+     */
     virtual void writeAFI(size_t afi) = 0;
 
+    /**
+     * \brief Make the AFI read only. This can't be undone.
+     */
     virtual void lockAFI() = 0;
 
+    /**
+     * \brief Write the Data Storage Format Identifier, that tells how the memory is organized.
+     */
     virtual void writeDSFID(size_t dsfid) = 0;
 
+    /**
+     * \brief Make the DSFID read only. This can't be undone.
+     */
     virtual void lockDSFID() = 0;
 
+    /**
+     * \brief Get the information of the card. The has fields tell which other ones are available.
+     */
     virtual SystemInformation getSystemInformation() = 0;
 
+    /**
+     * \brief Get the lock status of a block.
+     * \return The status byte of the card: the bit 0 is set if the block is locked.
+     */
     virtual unsigned char getSecurityStatus(size_t block) = 0;
 
     /**

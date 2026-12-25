@@ -13,7 +13,7 @@
 namespace logicalaccess
 {
 /**
-* \brief The NFC Tag storage card service base class.
+* \brief A part of the memory of a tag, in bytes.
 */
 
 struct MemoryData
@@ -22,6 +22,9 @@ struct MemoryData
   unsigned int size;
 };
 
+/**
+ * \brief The base class of the services that read and write NDEF messages.
+ */
 class LLA_CORE_API NFCTagCardService : public CardService
 {
   public:
@@ -33,10 +36,20 @@ class LLA_CORE_API NFCTagCardService : public CardService
 
     virtual ~NFCTagCardService();
 
+    /**
+     * \brief Write a message on the tag. This base class does nothing.
+     */
     virtual void writeNDEF(std::shared_ptr<NdefMessage> records);
 
+    /**
+     * \brief Read the message of the tag.
+     */
     virtual std::shared_ptr<NdefMessage> readNDEF() = 0;
 
+    /**
+     * \brief Erase the message of the tag. This base class does nothing.
+     * \warning On some cards, this erases more than the message.
+     */
     virtual void eraseNDEF();
 };
 }

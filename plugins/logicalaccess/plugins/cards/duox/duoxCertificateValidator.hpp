@@ -278,7 +278,7 @@ class LLA_CARDS_DESFIRE_API DUOXCertificateValidator
                   const std::shared_ptr<PublicKey> &caRootKey, const CurveID expectedCurve,
                   const CertificateAccessRights &caRootAccessRights);
 
-    // Extended overload using metadata stored with ManageCARootKey
+    /// Extended overload using metadata stored with ManageCARootKey
     static CertificateChainValidationResult validateChain(const std::vector<ByteVector> &certificates,
                   const std::shared_ptr<PublicKey> &caRootKey, const CARootKeyValidationParameters &rootParameters);
 
@@ -288,10 +288,10 @@ class LLA_CARDS_DESFIRE_API DUOXCertificateValidator
      */
     static void validateStructure(const X509V3Certificate &certificate);
 
-    // \brief Validate that the certificate uses the expected ECC curve.
+    /// \brief Validate that the certificate uses the expected ECC curve.
     static void validateForCurve(const X509V3Certificate &certificate, const CurveID expectedCurve);
 
-    // \brief Verify the certificate signature with an issuer public key.
+    /// \brief Verify the certificate signature with an issuer public key.
     static void validateSignature(const X509V3Certificate &certificate, const std::shared_ptr<PublicKey> &issuerKey);
 
     /**

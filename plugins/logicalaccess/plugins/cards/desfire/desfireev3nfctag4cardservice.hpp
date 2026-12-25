@@ -41,8 +41,25 @@ class LLA_CARDS_DESFIRE_API DESFireEV3NFCTag4CardService
         return NFC_CARDSERVICE_DESFIREEV3;
     }
 
+    /**
+     * \brief Create the NFC application, and write an URI with writeSDMFile().
+     */
     void writeSDM(const std::string& baseUri);
 
+    /**
+     * \brief Write an URI whose parameters are filled in by the card each time it is read, with Secure
+     * Dynamic Messaging.
+     * The NFC application must exist. Its key 2 encrypts the UID and the counter, and its key 1
+     * computes the MAC.
+     * \param baseUri The URI to complete.
+     * \param paramVcuid The name of the parameter for the UID in clear. It is only used if paramPicc is
+     * empty. As for the other ones, an empty name removes the parameter.
+     * \param paramPicc The name of the parameter for the encrypted UID and read counter.
+     * \param paramReadCtr The name of the parameter for the read counter in clear, if paramPicc is
+     * empty.
+     * \param paramMAC The name of the parameter for the MAC.
+     * \param isoFIDNDEFFile The ISO file identifier of the NDEF file.
+     */
     void writeSDMFile(const std::string& baseUri, 
                   const std::string& paramVcuid = "",
                   const std::string& paramPicc = "picc",

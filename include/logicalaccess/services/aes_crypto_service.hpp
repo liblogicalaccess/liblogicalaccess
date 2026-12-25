@@ -13,12 +13,24 @@ namespace logicalaccess
 class LLA_CORE_API AESCryptoService
 {
   public:
+    /**
+     * \brief Encrypt with AES-CBC, without padding: the data must be made of complete blocks.
+     * \param data The data.
+     * \param iv The initialization vector. If it is empty, zeros are used.
+     * \param key The key. Its storage does the operation, so it must support AES.
+     */
     ByteVector aes_encrypt(const ByteVector &data, const ByteVector &iv,
                            std::shared_ptr<Key> key);
 
+    /**
+     * \brief Decrypt with AES-CBC, without removing any padding. See aes_encrypt().
+     */
     ByteVector aes_decrypt(const ByteVector &data, const ByteVector &iv,
                            std::shared_ptr<Key> key);
 
+    /**
+     * \brief Calculate the AES-CMAC of the data, 16 bytes.
+     */
     ByteVector aes_cmac(const ByteVector &data, std::shared_ptr<Key> key);
 
   private:

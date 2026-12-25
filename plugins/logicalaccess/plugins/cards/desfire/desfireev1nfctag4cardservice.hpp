@@ -38,32 +38,61 @@ class LLA_CARDS_DESFIRE_API DESFireEV1NFCTag4CardService
         return NFC_CARDSERVICE_DESFIREEV1;
     }
 
+    /**
+     * \brief Create the application of an NFC Forum Type 4 Tag, with its two files.
+     * The keys must be set before: setAppEmptyKey() is required, setPICCKey() is needed if the card
+     * only creates applications with its master key.
+     * \param aid The application identifier.
+     * \param isoFIDApplication The ISO file identifier of the application.
+     * \param isoFIDCapabilityContainer The ISO file identifier of the capability container.
+     * \param isoFIDNDEFFile The ISO file identifier of the file for the message.
+     * \param NDEFFileSize The size of the file for the message, in bytes.
+     */
     void createNFCApplication(unsigned int aid,
                               unsigned short isoFIDApplication         = 0xe105,
                               unsigned short isoFIDCapabilityContainer = 0xe103,
                               unsigned short isoFIDNDEFFile            = 0xe104,
                               unsigned short NDEFFileSize              = 0xff);
 
+    /**
+     * \brief Delete the application, with the PICC key if it is set, or with the key of the application.
+     */
     void deleteNFCApplication(unsigned int aid) const;
 
     std::shared_ptr<NdefMessage>
     readNDEFFile(const ByteVector &appDFName = {0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01},
                  unsigned short isoFIDNDEFFile    = 0xe104) override;
 
+    /**
+     * \brief Create the NFC application, and write a message in it.
+     */
     void writeNDEF(std::shared_ptr<NdefMessage> records) override;
 
+    /**
+     * \brief Format the card.
+     * \warning This deletes all the applications of the card, not only the NFC one.
+     */
     void eraseNDEF() override;
 
+    /**
+     * \brief The master key of the card.
+     */
     void setPICCKey(std::shared_ptr<DESFireKey> key)
     {
         d_picc_key = key;
     }
 
+    /**
+     * \brief The default key of a new application. Its type is the one of the keys of the application.
+     */
     void setAppEmptyKey(std::shared_ptr<DESFireKey> key)
     {
         d_app_empty_key = key;
     }
 
+    /**
+     * \brief The key to set when the application is created. If there is none, the default key stays.
+     */
     void setAppNewKey(std::shared_ptr<DESFireKey> key)
     {
         d_app_new_key = key;

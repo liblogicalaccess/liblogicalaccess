@@ -10,6 +10,9 @@
 namespace logicalaccess
 {
 
+/**
+ * \brief The authentication command to use.
+ */
 enum class DESFireAuthenticationMode
 {
     Legacy,
@@ -21,6 +24,9 @@ enum class DESFireAuthenticationMode
     DUOXNonFirst
 };
 
+/**
+ * \brief The details of an authentication. See DESFireKeyAuthentication.
+ */
 struct DESFireAuthenticationOptions
 {
     DESFireISOAlgorithm algorithm = DF_ALG_BY_CONTEXT;
@@ -31,6 +37,9 @@ struct DESFireAuthenticationOptions
     std::uint16_t commandCounter = 0;
 };
 
+/**
+ * \brief What an authentication gives to the secure messaging. See DESFireKeyAuthentication.
+ */
 struct DESFireAuthenticationResult
 {
     ByteVector sessionKey;
@@ -66,8 +75,22 @@ class LLA_CARDS_DESFIRE_API DESFireKeyAuthentication
     DESFireKeyAuthentication();
     virtual ~DESFireKeyAuthentication();
 
+    /**
+     * \brief Whether authenticate() can be called with this mode.
+     */
     virtual bool supportsAuthentication(DESFireAuthenticationMode mode) const = 0;
 
+    /**
+     * \brief Authenticate to the card. The description of the class gives the details of each mode.
+     * \param mode The authentication command.
+     * \param keyno The key number on the card.
+     * \param key The key.
+     * \param diversification The diversification input, empty if the key is not diversified.
+     * \param exchange Sends a command to the card.
+     * \param isoCommands The ISO commands of the card, for the ISO7816 mode.
+     * \param options The details of the authentication.
+     * \throw LibLogicalAccessException if the authentication fails.
+     */
     virtual DESFireAuthenticationResult authenticate(
         DESFireAuthenticationMode mode, std::uint8_t keyno,
         std::shared_ptr<DESFireKey> key, const ByteVector &diversification,

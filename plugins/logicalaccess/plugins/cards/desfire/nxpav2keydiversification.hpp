@@ -9,6 +9,9 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief The key diversification of the SAM AV2, based on a CMAC (NXP AN10922).
+ */
 class LLA_CARDS_DESFIRE_API NXPAV2KeyDiversification : public NXPKeyDiversification
 {
   public:

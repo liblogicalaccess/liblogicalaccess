@@ -9,6 +9,9 @@ namespace logicalaccess
 {
 namespace Techno
 {
+/**
+ * \brief The card technologies a reader can enable, to combine in a TechnoBitset.
+ */
 typedef enum : uint32_t {
     ISO_14443_A         = 1,
     ISO_14443_B         = 2,

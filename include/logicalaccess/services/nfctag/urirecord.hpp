@@ -14,16 +14,19 @@
 
 namespace logicalaccess
 {
+  /**
+   * \brief The start of an URI, stored as a single byte on the tag.
+   */
   enum UriType
   {
-      NO_PREFIX = 0x00, // no prefix
-      HTTP_WWW  = 0x01, // http://www.
-      HTTPS_WWW = 0x02, // https://www.
-      HTTP      = 0x03, // http://
-      HTTPS     = 0x04, // https://
-      TEL       = 0x05, // tel:
-      MAIL_TO   = 0x06, // mailto:
-      URI_FILE  = 0x1D  // file://
+      NO_PREFIX = 0x00, /**< no prefix */
+      HTTP_WWW  = 0x01, /**< http://www. */
+      HTTPS_WWW = 0x02, /**< https://www. */
+      HTTP      = 0x03, /**< http:// */
+      HTTPS     = 0x04, /**< https:// */
+      TEL       = 0x05, /**< tel: */
+      MAIL_TO   = 0x06, /**< mailto: */
+      URI_FILE  = 0x1D  /**< file:// */
   };
 }
 
@@ -43,6 +46,9 @@ template<typename T> struct hash;
 
 namespace logicalaccess
 {
+  /**
+   * \brief An NDEF record with an URI.
+   */
   class LLA_CORE_API UriRecord : public NdefRecord
   {
   public:
@@ -65,8 +71,17 @@ namespace logicalaccess
     }
 
     void init(TNF tnf, ByteVector type, ByteVector id, ByteVector payload) override;
+    /**
+     * \brief Build the payload from the URI and the prefix.
+     */
     void updatePayload();
+    /**
+     * \brief Set the URI, without its prefix. See setPrefixe().
+     */
     void setUri(std::string uri);
+    /**
+     * \brief The whole URI, with its prefix.
+     */
     std::string getUri();
     void setPrefixe(UriType prefixe);
     UriType getPrefixe() const;

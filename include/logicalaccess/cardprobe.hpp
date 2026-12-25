@@ -24,6 +24,10 @@ class LLA_CORE_API CardProbe
     explicit CardProbe(ReaderUnit *ru);
     CardProbe(const CardProbe &) = delete;
 
+    /**
+     * \brief Detect the type of the card.
+     * \return "Mifare1K", "DESFireEV1", "DESFire", or "NOT_FOUND" for anything else.
+     */
     virtual std::string guessCardType();
 
     /**

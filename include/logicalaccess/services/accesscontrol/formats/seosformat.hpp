@@ -10,13 +10,23 @@
 namespace logicalaccess
 {
 
+/**
+ * \brief Options of a format that is stored on a Seos card.
+ */
 class SeosFormat
 {
   public:
     SeosFormat() : dont_wrap_with_so(false) {}
+    /**
+     * \brief Write the data as it is, instead of in a secure object.
+     */
     bool dont_wrap_with_so;
 };
 
+/**
+ * \brief A format with the options for Seos cards.
+ * \tparam T The format.
+ */
 template <typename T>
 class LLA_CORE_API SeosFormatT : public T, public SeosFormat
 {

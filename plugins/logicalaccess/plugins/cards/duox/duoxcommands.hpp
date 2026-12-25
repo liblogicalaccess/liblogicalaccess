@@ -36,6 +36,9 @@ enum class DUOXManageKeyPairOption : std::uint8_t
     UpdateMetadata   = 0x02
 };
 
+/**
+ * \brief The settings of an ECC private key, see DUOXCommands::manageKeyPair().
+ */
 struct DUOXECCPrivateKeyMetadata
 {
     std::uint8_t keyNo;
@@ -56,6 +59,9 @@ struct DUOXECCPrivateKeyMetadata
     }
 };
 
+/**
+ * \brief The settings of a CA root public key, see DUOXCommands::manageCARootKey().
+ */
 struct DUOXCARootKeyMetadata
 {
     std::uint8_t keyNo;
@@ -78,6 +84,9 @@ struct DUOXCARootKeyMetadata
     }
 };
 
+/**
+ * \brief What DUOXCommands::getKeySettings() returns.
+ */
 enum class DUOXKeySettingsOption : std::uint8_t
 {
     KeySettings,
@@ -85,6 +94,10 @@ enum class DUOXKeySettingsOption : std::uint8_t
     CARootKeyMetadata
 };
 
+/**
+ * \brief The answer of DUOXCommands::getKeySettings().
+ * responseType tells which fields are set: eccPrivateKeys, caRootKeys, or all the other ones.
+ */
 struct DUOXKeySettings
 {
     DUOXKeySettingsOption responseType;
@@ -122,6 +135,9 @@ struct DUOXKeySettings
     }
 };
 
+/**
+ * \brief The variants of the ECC authentication, as sent to the card.
+ */
 enum class AuthMethod : std::uint8_t
 {
     AsymmetricMutualWithCertificate    = 0x80,
@@ -309,6 +325,11 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
      */
     virtual ByteVector exportKey(std::uint8_t keyNo, EncryptionMode commMode = CM_ENCRYPT) = 0;
 
+    /**
+     * \brief Authenticate with another key, in the transaction started by authenticateEV2First().
+     * \param keyno The key number.
+     * \param currentKey The AES key, or null for the one that is known for this number.
+     */
     virtual void authenticateEV2NonFirst(uint8_t keyno, std::shared_ptr<DESFireKey> currentKey = nullptr) = 0;
 
     /**
@@ -326,23 +347,69 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
      */
     virtual std::uint32_t freeMem() = 0;
 
+    /**
+     * \brief Get the key settings of the selected application, or of the card.
+     * \param option The information to get.
+     */
     virtual DUOXKeySettings getKeySettings(DUOXKeySettingsOption option = DUOXKeySettingsOption::KeySettings) = 0;
 
+    /**
+     * \brief Change a key of the active key set.
+     * \param keyNo The key number.
+     * \param newKey The new key.
+     */
     virtual void changeKey(std::uint8_t keyNo, std::shared_ptr<DESFireKey> newKey) = 0;
 
     // TODO Rewrite function later
     //virtual void changeKeyEV2(std::uint8_t keySetNo, std::uint8_t keyNo, std::shared_ptr<DESFireKey> newKey) = 0;
 
+    /**
+     * \brief Create the file where the card writes a MAC or a signature of each transaction.
+     */
     virtual void createTransactionMACFile(const DUOXTransactionMACFileOptions &options) = 0;
     
+    /**
+     * \brief Get the transaction counter as a number.
+     * \throw LibLogicalAccessException if the result contains no signature.
+     */
     [[nodiscard]] virtual std::uint32_t decodeTransactionSignatureCounter(const CommitTransactionResult &result) = 0;
+    /**
+     * \brief Get the transaction counter as a number, with a MAC or a signature.
+     * \throw LibLogicalAccessException if the result contains none of them.
+     */
     [[nodiscard]] virtual std::uint32_t decodeTransactionResultCounter(const CommitTransactionResult &result) = 0;
 
+    /**
+     * \brief Check the signature of the last transaction that was committed.
+     * \param committed The value returned by commitTransaction().
+     * \param applicationPublicKey The public key of the application.
+     * \return Whether the signature matches what was recorded.
+     * \throw LibLogicalAccessException if no transaction was recorded, see configureTransactionSignature().
+     */
     [[nodiscard]] virtual bool verifyTransactionSignature(const TransactionSignatureFileData &committed,
                                EVP_PKEY *applicationPublicKey) const = 0;
 
+    /**
+     * \brief Record what is read and written from now on, to check the signature of the card with
+     * verifyTransactionSignature().
+     * \param transactionManagementFileNo The file created by createTransactionMACFile().
+     */
     virtual void configureTransactionSignature(unsigned char transactionManagementFileNo) = 0;
 
+    /**
+     * \brief Authenticate the reader with an ECC key, and the card too if this is mutual.
+     * \param caRootKeyNo The CA root key of the card that checks the certificate, 0 to 7.
+     * \param secondaryCaRootKeyNo The second CA root key, 0 to 7.
+     * \param curve The curve of the keys.
+     * \param mutualAuthentication Whether the card also authenticates.
+     * \param certificatePresent Whether the certificate of the reader is sent.
+     * \param certFileNo The file of the card with its certificate.
+     * \param privateKeyNo The private key of the card, 0 to 7, if this is mutual.
+     * \param privateKey The private key of the reader. It has to be empty if this is not mutual.
+     * \param certificate The certificate of the reader in DER, 880 bytes at most. Empty if
+     * certificatePresent is false.
+     * \warning This only works if mutualAuthentication is true. Otherwise, call the two steps instead.
+     */
     virtual void isoGeneralAuthenticate(std::uint8_t caRootKeyNo,
                                         std::uint8_t secondaryCaRootKeyNo,
                                         CurveID curve, bool mutualAuthentication,
@@ -352,15 +419,30 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
                                         const ByteVector &certificate) = 0;
 
     
+    /**
+     * \brief The first step of isoGeneralAuthenticate(): exchange the ephemeral keys.
+     */
     virtual void isoGeneralAuthenticatePart1(std::uint8_t caRootKeyNo,
                                      std::uint8_t secondaryCaRootKeyNo, CurveID curve,
                                      bool mutualAuthentication, bool certificatePresent,
                                      std::uint8_t certFileNo,
                                      std::uint8_t privateKeyNo) = 0;
 
+    /**
+     * \brief The second step of isoGeneralAuthenticate(): send the signature of the reader. No other
+     * command can be sent to the card between the two steps.
+     * \param privateKey The private key of the reader. It is always required.
+     * \param certificate The certificate of the reader in DER, if it was announced in the first step.
+     */
     virtual void isoGeneralAuthenticatePart2(const ByteVector &privateKey,
                                      const ByteVector &certificate) = 0;
 
+    /**
+     * \brief Authenticate the card with one of its ECC keys.
+     * \param keyno The private key of the card, 0 to 7.
+     * \param rndA A random challenge, 16 bytes.
+     * \param optsA The options, 233 bytes at most.
+     */
     virtual ByteVector isoInternalAuthenticate(unsigned char keyno, const ByteVector &rndA,
                                     const ByteVector &optsA = ByteVector()) = 0;
 

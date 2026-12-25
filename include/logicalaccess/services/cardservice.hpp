@@ -60,7 +60,7 @@ class LLA_CORE_API CardService : public std::enable_shared_from_this<CardService
 
     virtual std::string getCSType() = 0;
 
-    /*
+    /**
      * \brief Get the associated chip object.
      * \return The chip.
      */

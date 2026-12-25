@@ -102,33 +102,33 @@ class LLA_CARDS_DESFIRE_API DESFireTransactionMACInput
      */
     void appendHeaderAndData(const ByteVector &header, const ByteVector &payload);
 
-    // ReadData TMI update
+    /// ReadData TMI update
     void appendReadData(std::uint8_t fileNo, std::uint32_t offset, std::uint32_t length, const ByteVector &returnedData);
 
-    // WriteData TMI update
+    /// WriteData TMI update
     void appendWriteData(std::uint8_t fileNo, std::uint32_t offset, const ByteVector &writtenData);
 
-    // CommitReaderID TMI update
-    // Includes the encrypted previous Reader ID when authenticated
+    /// CommitReaderID TMI update
+    /// Includes the encrypted previous Reader ID when authenticated
     void appendCommitReaderID(const ByteVector &readerID, bool authenticated,
                               const ByteVector &encryptedPreviousReaderID = {});
 
-    // GetValue / Credit / Debit / LimitedCredit TMI update
+    /// GetValue / Credit / Debit / LimitedCredit TMI update
     void appendValueOperation(std::uint8_t command, std::uint8_t fileNo, std::int32_t value);
 
-    // ReadRecords TMI update
+    /// ReadRecords TMI update
     void appendReadRecords(std::uint8_t fileNo, std::uint32_t recordNo, std::uint32_t requestedRecordCount,
                            std::uint32_t actualRecordCount, std::uint32_t recordSize, const ByteVector &returnedRecords);
 
-    // WriteRecord TMI update
+    /// WriteRecord TMI update
     void appendWriteRecord(std::uint8_t fileNo, std::uint32_t offset,
                            std::uint32_t recordSize, const ByteVector &recordData);
 
-    // UpdateRecord TMI update
+    /// UpdateRecord TMI update
     void appendUpdateRecord(std::uint8_t fileNo, std::uint32_t recordNo, std::uint32_t offset,
                             std::uint32_t recordSize, const ByteVector &recordData);
 
-    // ClearRecordFile TMI update
+    /// ClearRecordFile TMI update
     void appendClearRecordFile(std::uint8_t fileNo);
 
   private:

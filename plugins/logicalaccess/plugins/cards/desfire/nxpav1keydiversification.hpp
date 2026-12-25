@@ -9,6 +9,9 @@
 
 namespace logicalaccess
 {
+/**
+ * \brief The key diversification of the SAM AV1.
+ */
 class LLA_CARDS_DESFIRE_API NXPAV1KeyDiversification : public NXPKeyDiversification
 {
   public:

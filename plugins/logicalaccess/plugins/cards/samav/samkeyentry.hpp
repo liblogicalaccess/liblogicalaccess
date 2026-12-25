@@ -23,6 +23,9 @@ namespace logicalaccess
 // SET configuration structures
 // ----------------------------------------------
 
+/**
+ * \brief The settings of a key entry (SET) of a SAM AV1. Each value is a bit: 0 or 1.
+ */
 struct SETAV1
 {
     unsigned char dumpsessionkey;
@@ -40,6 +43,9 @@ struct SETAV1
     unsigned char disablegeneratemac;
 };
 
+/**
+ * \brief The settings of a key entry (SET) of a SAM AV2. Each value is a bit: 0 or 1.
+ */
 struct SETAV2
 {
     unsigned char dumpsessionkey;
@@ -57,6 +63,9 @@ struct SETAV2
     unsigned char disablegeneratemac;
 };
 
+/**
+ * \brief The settings of a key entry (SET) of a SAM AV3. Each value is a bit: 0 or 1.
+ */
 struct SETAV3
 {
     unsigned char dumpsessionkey;
@@ -78,6 +87,9 @@ struct SETAV3
 // ExtSET configuration structures
 // ----------------------------------------------
 
+/**
+ * \brief The extended settings of a key entry (ExtSET). Each value is a bit: 0 or 1.
+ */
 struct BaseExtSETStruct
 {
     unsigned char keyclass[3];
@@ -106,14 +118,35 @@ struct ExtSETAV3 : BaseExtSETStruct
 // KST key entry information
 // ----------------------------------------------
 
+/**
+ * \brief What a key entry contains, besides the keys.
+ */
 struct KeyEntryInformationBase
 {
+    /**
+     * \brief The DESFire application the key is for.
+     */
     unsigned char desfireAid[3];
+    /**
+     * \brief The number of the key in this application.
+     */
     unsigned char desfirekeyno;
+    /**
+     * \brief The key entry that is needed to change this one.
+     */
     unsigned char cekno;
+    /**
+     * \brief The version of this key.
+     */
     unsigned char cekv;
+    /**
+     * \brief The key usage counter of the entry.
+     */
     unsigned char kuc;
     unsigned char set[2];
+    /**
+     * \brief The version of the first key. verb and verc are the ones of the other keys.
+     */
     unsigned char vera;
     unsigned char verb;
     unsigned char verc;

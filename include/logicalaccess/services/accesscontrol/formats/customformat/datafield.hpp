@@ -20,13 +20,13 @@
 namespace logicalaccess
 {
 typedef enum {
-    DFT_VALUE    = 0x00, /* ValueDataField */
-    DFT_CHECKSUM = 0x01, /* ChecksumDataField */
-    DFT_PARITY   = 0x02, /* ParityDataField */
-    DFT_BINARY   = 0x03, /* BinaryDataField */
-    DFT_NUMBER   = 0x04, /* NumberDataField */
-    DFT_STRING   = 0x05, /* StringDataField */
-	DFT_TLV      = 0x06  /* TLVDataField */
+    DFT_VALUE    = 0x00, /**< ValueDataField */
+    DFT_CHECKSUM = 0x01, /**< ChecksumDataField */
+    DFT_PARITY   = 0x02, /**< ParityDataField */
+    DFT_BINARY   = 0x03, /**< BinaryDataField */
+    DFT_NUMBER   = 0x04, /**< NumberDataField */
+    DFT_STRING   = 0x05, /**< StringDataField */
+	DFT_TLV      = 0x06  /**< TLVDataField */
 } DataFieldType;
 /**
  * \brief A data field base class.

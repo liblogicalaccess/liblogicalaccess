@@ -97,8 +97,15 @@ class LLA_CORE_API DataTransport : public XmlSerializable
     }
 
   protected:
+    /**
+     * \brief Send the bytes of a command. Called by sendCommand().
+     */
     virtual void send(const ByteVector &data) = 0;
 
+    /**
+     * \brief Wait for the answer of the last command. Called by sendCommand().
+     * \param timeout The timeout in milliseconds.
+     */
     virtual ByteVector receive(long int timeout) = 0;
 
     /**

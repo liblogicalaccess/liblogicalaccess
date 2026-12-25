@@ -42,6 +42,10 @@ typedef enum {
     SAM_KEY_AES256 = 0x38
 } SAMKeyType;
 
+/**
+ * \brief What to change in a key entry. Each field is a flag: 1 to change, 0 to keep. No other
+ * value can be used.
+ */
 typedef struct s_KeyEntryUpdateSettings
 {
     unsigned char keyVa;
@@ -54,21 +58,49 @@ typedef struct s_KeyEntryUpdateSettings
     unsigned char keyversionsentseparatly;
 } KeyEntryUpdateSettings;
 
+/**
+ * \brief The keys of SAMCommands::changeKeyPICC().
+ */
 typedef struct s_changeKeyInfo
 {
+    /**
+     * \brief The number of the key to change on the card.
+     */
     unsigned char desfireNumber;
+    /**
+     * \brief Whether this is the master key of the card.
+     */
     bool isMasterKey;
+    /**
+     * \brief As sent to the SAM: true if the card doesn't need the current key, because it is the one
+     * used to authenticate.
+     */
     bool oldKeyInvolvement;
+    /**
+     * \brief The entry of the SAM with the current key.
+     */
     unsigned char currentKeySlotNo;
     unsigned char currentKeySlotV;
+    /**
+     * \brief The entry of the SAM with the new key.
+     */
     unsigned char newKeySlotNo;
     unsigned char newKeySlotV;
+    /**
+     * \brief Use ChangeKeyEV2, to change a key of the key set keysetNumber.
+     */
     bool useChangeKeyEV2;
     unsigned char keysetNumber;
 } ChangeKeyInfo;
 
+/**
+ * \brief The diversification method of the SAM, named after the version that introduced it.
+ */
 typedef enum { NO_DIV = 0, SAMAV1, SAMAV2 } NXPKeyDiversificationType;
 
+/**
+ * \brief The diversification for SAMCommands::changeKeyPICC(), if the keys are diversified.
+ */
 typedef struct s_changeKeyDiversification
 {
     NXPKeyDiversificationType divType;

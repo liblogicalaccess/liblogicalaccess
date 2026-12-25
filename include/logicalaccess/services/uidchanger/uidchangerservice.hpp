@@ -16,6 +16,9 @@ class LLA_CORE_API UIDChangerCardService : public CardService
     explicit UIDChangerCardService(std::shared_ptr<Chip> chip);
     virtual ~UIDChangerCardService() = default;
 
+    /**
+     * \brief Write a new UID on the card.
+     */
     virtual void changeUID(const ByteVector &new_uid) = 0;
 };
 }
