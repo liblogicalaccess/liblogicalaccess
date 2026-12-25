@@ -1,5 +1,5 @@
 /**
- * \file SAMAV3Commands.hpp
+ * \file samav3commands.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief SAMAV3Commands commands.
  */

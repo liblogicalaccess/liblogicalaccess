@@ -49,10 +49,6 @@ class LLA_CORE_API LittleEndianDataRepresentation : public DataRepresentation
     /**
      * \brief Convert data to the encoding type
      * \param data Data to convert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after conversion
-     * \param convertedLengthBytes Length of "convertedData" in bytes
      * \return Length after conversion in bits
      */
     BitsetStream convertNumeric(const BitsetStream &data) override;
@@ -60,10 +56,6 @@ class LLA_CORE_API LittleEndianDataRepresentation : public DataRepresentation
     /**
      * \brief Convert binary data to the encoding type
      * \param data Data to convert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after conversion
-     * \param convertedLengthBytes Length of "convertedData" in bytes
      * \return Length after conversion in bits
      */
     BitsetStream convertBinary(const BitsetStream &data) override;
@@ -78,10 +70,6 @@ class LLA_CORE_API LittleEndianDataRepresentation : public DataRepresentation
     /**
      * \brief Revert data
      * \param data Data to revert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after reversion
-     * \param convertedLengthBytes Length of "convertedData"
      * \return Length after reversion in bits
      */
     BitsetStream revertNumeric(const BitsetStream &data) override;
@@ -89,10 +77,6 @@ class LLA_CORE_API LittleEndianDataRepresentation : public DataRepresentation
     /**
      * \brief Revert binary data
      * \param data Data to revert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after reversion
-     * \param convertedLengthBytes Length of "convertedData"
      * \return Length after reversion in bits
      */
     BitsetStream revertBinary(const BitsetStream &data) override;

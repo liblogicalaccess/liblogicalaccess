@@ -78,16 +78,12 @@ class LLA_CORE_API TLVDataField : public ValueDataField
     /**
      * \brief Get linear data.
      * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
-     * \param pos The first position bit. Will contain the position bit after the field.
      */
     virtual BitsetStream getLinearData(const BitsetStream &data) const override;
 
     /**
      * \brief Set linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
-     * \param pos The first position bit. Will contain the position bit after the field.
      */
     virtual void setLinearData(const ByteVector &data) override;
 

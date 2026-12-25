@@ -46,8 +46,7 @@ class LLA_CARDS_ISO7816_API ISO7816Location : public Location
 
     /**
      * \brief Serialize the current object to XML.
-     * \param xmlwriter The XML writer.
-     * \return The XML stream.
+     * \param parentNode The XML writer.
      */
     void serialize(boost::property_tree::ptree &parentNode) override;
 

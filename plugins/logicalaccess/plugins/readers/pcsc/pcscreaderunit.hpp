@@ -97,8 +97,6 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
 
     /**
     * \brief Connect to the card.
-    * \param reader The reader name. If an empty or invalid reader name is specified,
-    * connect will fail.
     * \param share_mode The share mode.
     * \return True if the card was connected without error, false otherwise.
     *
@@ -184,8 +182,6 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
 
     /**
      * \brief Get the card ATR.
-     * \param atr The array that will contains the ATR data.
-     * \param atrLength The ATR array length.
      * \return The ATR length.
      */
     const ByteVector &getATR() const;
@@ -303,14 +299,14 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
 
 	/**
      * \brief Reconnect to the card
-     * \param control the behavior of the reconnect.
+     * \param action the behavior of the reconnect.
      */
     void reset(int action = 0);
     
     /**
      * \brief Reconnect to the card with the currently active share mode on the same
      * reader.
-     * \param control the behavior of the reconnect.
+     * \param action the behavior of the reconnect.
      * \return True if the card was reconnected without error, false otherwise.
      */
     bool reconnect(int action) override;

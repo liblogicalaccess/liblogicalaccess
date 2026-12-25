@@ -118,8 +118,6 @@ class LLA_CORE_API SerialPort
     /**
      * \brief Read some data from the serial port.
      * \param buf The buffer into which the new data must be stored.
-     * \param cnt The count of bytes to read. If cnt is 0, the call with return immediatly
-     * with a return value of 0.
      * \return The count of read bytes. buf.size() is also set, accordingly. Return value
      * is 0 if no data is available.
      * \warning If buf contains data, it will be discarded, even if the call fails.

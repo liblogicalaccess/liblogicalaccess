@@ -40,8 +40,6 @@ class LLA_CORE_API DataType : public Encoding
      * \brief Convert "data" to the data type
      * \param data Data to convert
      * \param dataLengthBits Length of data to convert in bits
-     * \param dataConverted Data after conversion
-     * \param dataConvertedLengthBytes Length of "dataConverted" in bytes
      * \return Length of data written in bits
      */
     virtual BitsetStream convert(unsigned long long data,
@@ -50,8 +48,7 @@ class LLA_CORE_API DataType : public Encoding
     /**
      * \brief Revert data type to data
      * \param data Data to revert
-     * \param dataLengthBytes Length of "data" in bits
-     * \param lengthBits Length of data to revert in bits
+     * \param dataLengthBits Length of "data" in bits
      * \return Data after reversion
      */
     virtual unsigned long long revert(BitsetStream &data,
@@ -96,9 +93,6 @@ class LLA_CORE_API DataType : public Encoding
      * \param rightParity The right parity type.
      * \param blocklen The length of a block for calculate parity (in bits).
      * \param buf The current buffer.
-     * \param buflen The current buffer length (in bits).
-     * \param procbuf The allocated buffer with parity.
-     * \param procbuflen The allocated buffer length (in bits).
      * \return The buffer with parity length (in bits).
      */
     static BitsetStream addParity(ParityType leftParity, ParityType rightParity,
@@ -110,9 +104,6 @@ class LLA_CORE_API DataType : public Encoding
      * \param rightParity The right parity type.
      * \param blocklen The length of a block for calculate parity (in bits).
      * \param buf The current buffer with parity.
-     * \param buflen The current buffer length (in bits).
-     * \param procbuf The allocated buffer without parity.
-     * \param procbuflen The allocated buffer length (in bits).
      * \return The buffer without parity length (in bits).
      */
     static BitsetStream removeParity(ParityType leftParity, ParityType rightParity,

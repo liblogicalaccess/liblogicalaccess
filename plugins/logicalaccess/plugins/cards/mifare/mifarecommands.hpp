@@ -133,7 +133,7 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
      * \brief Read bytes from the card.
      * \param blockno The block number.
      * \param len The count of bytes to read. (0 <= len < 16)
-     * \return The count of bytes red.
+     * \return The data read.
      */
     virtual ByteVector readBinary(unsigned char blockno, size_t len) = 0;
 
@@ -141,8 +141,6 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
      * \brief Write bytes to the card.
      * \param blockno The block number.
      * \param buf The buffer containing the data.
-     * \param buflen The length of buffer.
-     * \return The count of bytes written.
      */
     virtual void updateBinary(unsigned char blockno, const ByteVector &buf) = 0;
 
@@ -208,7 +206,6 @@ class LLA_CARDS_MIFARE_API MifareCommands : public Commands
     /**
      * Write a value block, using `value` as the numerical value to be written
      * and backup_blockno as the address of the backup block.
-     *
      */
     bool writeValueBlock(uint8_t blockno, int32_t value, uint8_t backup_blockno);
 

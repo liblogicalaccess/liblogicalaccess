@@ -1,5 +1,5 @@
 /**
- * \file pcscreaderunitconfiguration.hpp
+ * \file iso7816readerunitconfiguration.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief PC/SC Reader unit configuration.
  */

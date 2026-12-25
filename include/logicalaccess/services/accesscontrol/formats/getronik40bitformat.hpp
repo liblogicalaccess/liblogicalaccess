@@ -52,29 +52,24 @@ class LLA_CORE_API Getronik40BitFormat : public StaticFormat
     /**
      * \brief Get a right parity for a buffer.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \return The parity.
      */
     static unsigned char getRightParity(const BitsetStream &data);
 
     /**
      * \brief Get linear data.
-     * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     ByteVector getLinearData() const override;
 
     /**
      * \brief Set linear data
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearData(const ByteVector &data) override;
 
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     size_t getFormatLinearData(ByteVector &data) const override;

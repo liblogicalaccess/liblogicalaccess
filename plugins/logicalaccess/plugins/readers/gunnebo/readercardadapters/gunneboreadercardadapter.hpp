@@ -1,5 +1,5 @@
 /**
- * \file gunneboreadercardadapter.h
+ * \file gunneboreadercardadapter.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Default Gunnebo reader/card adapter.
  */

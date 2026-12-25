@@ -59,7 +59,7 @@ class LLA_CORE_API DataTransport : public XmlSerializable
     virtual void disconnect() = 0;
 
     /**
-     * \briaf Get if connected to the transport layer.
+     * \brief Get if connected to the transport layer.
      * \return True if connected, false otherwise.
      */
     virtual bool isConnected() = 0;

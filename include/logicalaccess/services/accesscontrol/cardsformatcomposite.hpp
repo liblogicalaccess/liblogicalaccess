@@ -68,10 +68,6 @@ class LLA_CORE_API CardsFormatComposite : public XmlSerializable
     /**
      * \brief Retrieve format information for a card type.
      * \param type The card type.
-     * \param format The format.
-     * \param location The format location.
-     * \param aiToUse The format access information.
-     * \param aiToWrite The format access information to write in write mode.
      */
     std::shared_ptr<FormatInfos> retrieveFormatForCard(const std::string &type);
 

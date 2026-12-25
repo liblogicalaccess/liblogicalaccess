@@ -1,5 +1,5 @@
 /**
- * \file SAMCommands.hpp
+ * \file samcommands.hpp
  * \author Adrien J. <adrien.jund@islog.com>
  * \brief SAMCommands commands.
  */

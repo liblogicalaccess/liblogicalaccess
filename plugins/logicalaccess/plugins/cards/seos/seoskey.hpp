@@ -101,14 +101,14 @@ class LLA_CARDS_SEOS_API SeosKey : public Key
 
     /**
      * \brief Equality operator
-     * \param ai SEOS key to compare.
+     * \param key SEOS key to compare.
      * \return True if equals, false otherwise.
      */
     virtual bool operator==(const SeosKey &key) const;
 
     /**
      * \brief Inequality operator
-     * \param ai SEOS key to compare.
+     * \param key SEOS key to compare.
      * \return True if inequals, false otherwise.
      */
     bool operator!=(const SeosKey &key) const

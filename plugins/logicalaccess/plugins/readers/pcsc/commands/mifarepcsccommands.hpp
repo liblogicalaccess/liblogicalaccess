@@ -52,9 +52,7 @@ class LLA_READERS_PCSC_API MifarePCSCCommands : public MifareCommands
      * \brief Read bytes from the card.
      * \param blockno The block number.
      * \param len The count of bytes to read. (0 <= len < 16)
-     * \param buf The buffer in which to place the data.
-     * \param buflen The length of buffer.
-     * \return The count of bytes red.
+     * \return The data read.
      */
     ByteVector readBinary(unsigned char blockno, size_t len) override;
 
@@ -62,8 +60,6 @@ class LLA_READERS_PCSC_API MifarePCSCCommands : public MifareCommands
      * \brief Write bytes to the card.
      * \param blockno The block number.
      * \param buf The buffer containing the data.
-     * \param buflen The length of buffer.
-     * \return The count of bytes written.
      */
     void updateBinary(unsigned char blockno, const ByteVector &buf) override;
 

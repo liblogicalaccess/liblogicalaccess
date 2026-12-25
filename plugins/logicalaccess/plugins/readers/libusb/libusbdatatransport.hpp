@@ -73,7 +73,7 @@ class LLA_READERS_LIBUSB_API LibUSBDataTransport : public DataTransport
     void disconnect() override;
 
     /**
-    * \briaf Get if connected to the transport layer.
+    * \brief Get if connected to the transport layer.
     * \return True if connected, false otherwise.
     */
     bool isConnected() override;

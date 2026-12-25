@@ -1,5 +1,5 @@
 /**
- * \file XmlSerializable.h
+ * \file xmlserializable.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Xml Serializable.
  */
@@ -68,7 +68,7 @@ class LLA_CORE_API XmlSerializable
 #ifndef SWIG
     /**
      * \brief Serialize object to Xml Node.
-     * \param os The XML stream.
+     * \param parentNode The XML node that will contain the object.
      */
     virtual void serialize(boost::property_tree::ptree &parentNode) = 0;
 #endif
@@ -76,7 +76,6 @@ class LLA_CORE_API XmlSerializable
     /**
      * \brief Serialize object to a Xml file.
      * \param filename The Xml file.
-     * \return True on success, false otherwise.
      */
     virtual void serializeToFile(const std::string &filename);
 #ifndef SWIG
@@ -91,7 +90,6 @@ class LLA_CORE_API XmlSerializable
      * \brief UnSerialize object from a Xml Node string.
      * \param xmlstring The Xml Node string.
      * \param rootNode The root node.
-     * \return True on success, false otherwise.
      */
     virtual void unSerialize(const std::string &xmlstring, const std::string &rootNode);
 #ifndef SWIG
@@ -99,7 +97,6 @@ class LLA_CORE_API XmlSerializable
      * \brief UnSerialize object from a Xml node.
      * \param is The Xml stream.
      * \param rootNode The root node.
-     * \return True on success, false otherwise.
      */
     virtual void unSerialize(std::istream &is, const std::string &rootNode);
 
@@ -107,7 +104,6 @@ class LLA_CORE_API XmlSerializable
      * \brief UnSerialize object from a Xml node.
      * \param node The Xml node.
      * \param rootNode The root node.
-     * \return True on success, false otherwise.
      */
     virtual void unSerialize(boost::property_tree::ptree &node,
                              const std::string &rootNode);
@@ -116,7 +112,6 @@ class LLA_CORE_API XmlSerializable
     /**
      * \brief UnSerialize object from a Xml file.
      * \param filename The Xml file.
-     * \return True on success, false otherwise.
      */
     virtual void unSerializeFromFile(const std::string &filename);
 

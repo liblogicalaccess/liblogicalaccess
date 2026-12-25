@@ -82,8 +82,6 @@ class LLA_CARDS_TOPAZ_API TopazStorageCardService : public StorageCardService
      * \brief Read data header on a specific location, using given keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use.
-     * \param data Will contain data after reading.
-     * \param dataLength Data's length to read.
      * \return Data header length.
      */
     ByteVector readDataHeader(std::shared_ptr<Location> location,

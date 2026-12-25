@@ -1,5 +1,5 @@
 /**
- * \file SAMAV1ISO7816Commands.hpp
+ * \file samiso7816commands.hpp
  * \author Adrien J. <adrien.jund@islog.com>
  * \brief SAMAV1ISO7816Commands commands.
  */

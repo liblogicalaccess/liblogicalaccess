@@ -283,7 +283,7 @@ class LLA_CORE_API ReaderUnit : public XmlSerializable,
 
     /**
      * \brief Serialize the current object to XML.
-     * \param parentNode The parent node.
+     * \param node The parent node.
      */
     void serialize(boost::property_tree::ptree &node) override;
 
@@ -297,7 +297,6 @@ class LLA_CORE_API ReaderUnit : public XmlSerializable,
      * \brief UnSerialize object from a Xml node.
      * \param node The Xml node.
      * \param rootNode The root node.
-     * \return True on success, false otherwise.
      */
     void unSerialize(boost::property_tree::ptree &node,
                      const std::string &rootNode) override;
@@ -327,8 +326,7 @@ class LLA_CORE_API ReaderUnit : public XmlSerializable,
     virtual std::shared_ptr<LCDDisplay> getLCDDisplay();
 
     /**
-    * \brief Get the LCD Display for this reader unit.
-    * \return The LCD Display.
+    * \brief Set the LCD Display for this reader unit.
     */
     virtual void setLCDDisplay(std::shared_ptr<LCDDisplay> d);
 
@@ -339,8 +337,7 @@ class LLA_CORE_API ReaderUnit : public XmlSerializable,
     virtual std::shared_ptr<LEDBuzzerDisplay> getLEDBuzzerDisplay();
 
     /**
-    * \brief Get the LCD Display for this reader unit.
-    * \return The LCD Display.
+    * \brief Set the LCD Display for this reader unit.
     */
     virtual void setLEDBuzzerDisplay(std::shared_ptr<LEDBuzzerDisplay> lbd);
 

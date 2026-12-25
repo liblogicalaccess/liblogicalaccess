@@ -75,8 +75,6 @@ class LLA_CORE_API StorageCardService : public CardService
      * \brief Read data header on a specific location, using given keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use.
-     * \param data Will contain data after reading.
-     * \param dataLength Data's length to read.
      * \return Data header length.
      */
     virtual ByteVector readDataHeader(std::shared_ptr<Location> location,

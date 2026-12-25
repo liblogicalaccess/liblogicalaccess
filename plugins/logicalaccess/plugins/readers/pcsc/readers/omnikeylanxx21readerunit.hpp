@@ -1,5 +1,5 @@
 /**
- * \file omnikeyxx21readerunit.hpp
+ * \file omnikeylanxx21readerunit.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Omnikey XX21 Reader unit.
  */

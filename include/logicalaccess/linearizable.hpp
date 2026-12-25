@@ -24,7 +24,6 @@ class LLA_CORE_API Linearizable
 
     /**
      * \brief Export location informations to a buffer.
-     * \param data The buffer.
      */
     virtual ByteVector getLinearData() const = 0;
 

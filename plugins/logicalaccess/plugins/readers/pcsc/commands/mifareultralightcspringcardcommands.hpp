@@ -1,5 +1,5 @@
 /**
- * \file mifareultralightcacscommands.hpp
+ * \file mifareultralightcspringcardcommands.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Mifare Ultralight C - SpringCard.
  */

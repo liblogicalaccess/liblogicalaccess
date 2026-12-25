@@ -254,7 +254,6 @@ class LLA_READERS_STIDSTR_API DESFireEV1STidSTRCommands : public DESFireCommands
      * \param accessRights The file access rights
      * \param fileSize The file size (in bytes).
      * \param maxNumberOfRecords Max number of records in the file.
-     * \return True on success, false otherwise.
      */
     void createLinearRecordFile(unsigned char fileno, EncryptionMode comSettings,
                                 const DESFireAccessRights &accessRights,
@@ -377,11 +376,9 @@ class LLA_READERS_STIDSTR_API DESFireEV1STidSTRCommands : public DESFireCommands
 
     /**
      * \brief Limit credit on a specific value file.
-     * \param handle The SCardHandle
      * \param fileno The file number
      * \param value The value to limit credit
      * \param mode The communication mode
-     * \return True on success, false otherwise.
      */
     virtual void limitedCredit(unsigned char fileno, int32_t value,
                                EncryptionMode mode);
@@ -390,7 +387,6 @@ class LLA_READERS_STIDSTR_API DESFireEV1STidSTRCommands : public DESFireCommands
      * \brief Write record into a specific record file.
      * \param fileno The file number
      * \param offset The byte offset
-     * \param length The length to write
      * \param data The data buffer
      * \param mode The communication mode
      */
@@ -402,9 +398,8 @@ class LLA_READERS_STIDSTR_API DESFireEV1STidSTRCommands : public DESFireCommands
      * \param fileno The file number
      * \param offset The byte offset
      * \param length The length to read
-     * \param data The data buffer
      * \param mode The communication mode
-     * \return The number of bytes read.
+     * \return The data read.
      */
     virtual ByteVector readRecords(unsigned char fileno, unsigned int offset,
                                    unsigned int length, EncryptionMode mode);

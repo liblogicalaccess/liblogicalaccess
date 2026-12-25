@@ -78,29 +78,24 @@ class LLA_CORE_API Format : public XmlSerializable
 
     /**
      * \brief Get linear data.
-     * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     virtual ByteVector getLinearData() const = 0;
 
     /**
      * \brief Set linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
      */
     virtual void setLinearData(const ByteVector &data) = 0;
 
     /**
      * \brief Get skeleton linear data.
      * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     virtual size_t getSkeletonLinearData(ByteVector &data) const = 0;
 
     /**
      * \brief Set skeleton linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length in byte of data
      */
     virtual void setSkeletonLinearData(const ByteVector &data) = 0;
 
@@ -140,10 +135,8 @@ class LLA_CORE_API Format : public XmlSerializable
     /**
      * \brief Calculate parity for a block of data.
      * \param data Data block
-     * \param dataLengthBytes Length of data in bytes
      * \param parityType Parity type
      * \param positions List of positions to calculate parity
-     * \param nbPositions Number of parity in the list
      * \return The parity.
      */
     static unsigned char calculateParity(const BitsetStream &data, ParityType parityType,

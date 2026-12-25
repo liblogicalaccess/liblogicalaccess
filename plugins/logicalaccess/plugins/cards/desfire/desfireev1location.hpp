@@ -1,5 +1,5 @@
 /**
- * \file desfirelocation.hpp
+ * \file desfireev1location.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief DESFireLocation.
  */

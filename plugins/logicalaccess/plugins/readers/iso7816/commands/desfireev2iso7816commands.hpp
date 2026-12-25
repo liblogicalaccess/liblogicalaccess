@@ -298,7 +298,7 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */
@@ -309,7 +309,7 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */

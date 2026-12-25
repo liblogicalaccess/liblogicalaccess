@@ -117,7 +117,6 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
     /**
      * \brief Get settings of a specific file in the current application.
      * \param fileno The file number
-     * \param fileSetting The file setting
      */
     FileSetting getFileSettings(unsigned char fileno) override;
 
@@ -223,10 +222,8 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
     /**
      * \brief Get value from a specific value file.
-     * \param handle The SCardHandle
      * \param fileno The file number
      * \param mode The communicatio mode
-     * \param value The value stored in the card
      */
     int32_t getValue(unsigned char fileno, EncryptionMode mode) override;
 
@@ -248,7 +245,6 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
     /**
      * \brief Limit credit on a specific value file.
-     * \param handle The SCardHandle
      * \param fileno The file number
      * \param value The value to limit credit
      * \param mode The communication mode
@@ -258,9 +254,8 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
     /**
      * \brief Write record into a specific record file.
-     * \param fileNo The file number
+     * \param fileno The file number
      * \param offset The byte offset
-     * \param length The length to write
      * \param data The data buffer
      * \param mode The communication mode
      */
@@ -272,9 +267,8 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
      * \param fileno The file number
      * \param offset The byte offset
      * \param length The length to read
-     * \param data The data buffer
      * \param mode The communication mode
-     * \return The number of bytes read.
+     * \return The data read.
      */
     ByteVector readRecords(unsigned char fileno, unsigned int offset, unsigned int length,
                            EncryptionMode mode) override;
@@ -310,7 +304,6 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
 
     /**
      * \brief Get the card version information.
-     * \param dataVersion The card version information structure that will be filled
      */
     DESFireCardVersion getVersion() override;
 
@@ -411,8 +404,8 @@ class LLA_READERS_ISO7816_API DESFireISO7816Commands : public DESFireCommands
     /**
      * \brief Transmit a command.
      * \param cmd The command code.
-     * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param data The command buffer.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */

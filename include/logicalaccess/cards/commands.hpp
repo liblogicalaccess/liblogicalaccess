@@ -74,7 +74,7 @@ class LLA_CORE_API Commands : public ICommands
 
     /**
      * \brief Set the cmd name.
-     * \param chip The cmd name.
+     * \param command_type The cmd name.
      */
     virtual void setCmdType(const std::string &command_type)
     {

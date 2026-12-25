@@ -39,7 +39,7 @@ class LicenseCheckerService : public ReaderService
          * @param key is the key object that will be written in the reader's key
          * slot. The underlying depends on what type of key can be stored
          * on a given reader.
-         * @param oldkey is the actually that is currently on the reader and that we need
+         * @param oldKey is the actually that is currently on the reader and that we need
          * to use in order to authenticate and change the. It is optional, and if not
          * specified
          * will default to representing the default key.

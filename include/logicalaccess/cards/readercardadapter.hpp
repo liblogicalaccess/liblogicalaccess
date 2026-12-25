@@ -49,7 +49,7 @@ class LLA_CORE_API ReaderCardAdapter
 
     /**
     * \brief Set the data transport.
-    * \param unit The data transport.
+    * \param dataTransport The data transport.
     */
     void setDataTransport(std::shared_ptr<DataTransport> dataTransport)
     {
@@ -75,7 +75,7 @@ class LLA_CORE_API ReaderCardAdapter
 
     /**
     * \brief Set the result checker.
-    * \param unit The result checker.
+    * \param checker The result checker.
     */
     virtual void setResultChecker(std::shared_ptr<ResultChecker> checker)
     {

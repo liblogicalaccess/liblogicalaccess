@@ -40,18 +40,18 @@ class LLA_CORE_API UDPDataTransport : public DataTransport
     }
 
     /**
-     * \param Connect to the transport layer.
+     * \brief Connect to the transport layer.
      * \return True on success, false otherwise.
      */
     bool connect() override;
 
     /**
-     * \param Disconnect from the transport layer.
+     * \brief Disconnect from the transport layer.
      */
     void disconnect() override;
 
     /**
-     * \briaf Get if connected to the transport layer.
+     * \brief Get if connected to the transport layer.
      * \return True if connected, false otherwise.
      */
     bool isConnected() override;

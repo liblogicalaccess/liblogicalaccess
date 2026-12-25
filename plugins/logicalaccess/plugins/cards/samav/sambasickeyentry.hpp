@@ -183,14 +183,14 @@ class LLA_CARDS_SAMAV_API SAMBasicKeyEntry
 
     /**
      * \brief Equality operator
-     * \param ai SAM key to compare.
+     * \param key SAM key to compare.
      * \return True if equals, false otherwise.
      */
     virtual bool operator==(const SAMBasicKeyEntry &key) const;
 
     /**
      * \brief Inequality operator
-     * \param ai SAM key to compare.
+     * \param key SAM key to compare.
      * \return True if inequals, false otherwise.
      */
     bool operator!=(const SAMBasicKeyEntry &key) const

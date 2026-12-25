@@ -50,22 +50,18 @@ class LLA_CORE_API Wiegand37WithFacilityFormat : public Wiegand37Format
 
     /**
      * \brief Get linear data without parity
-     * \param data Buffer to be modified. Should be allocated.
-     * \param dataLengthBytes Length in byte of data
      */
     BitsetStream getLinearDataWithoutParity() const override;
 
     /**
      * \brief Write linear data without parity into data buffer
      * \param data Buffer where data will be written.
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearDataWithoutParity(const ByteVector &data) override;
 
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     size_t getFormatLinearData(ByteVector &data) const override;
@@ -85,8 +81,7 @@ class LLA_CORE_API Wiegand37WithFacilityFormat : public Wiegand37Format
 
     /**
      * \brief Serialize the current object to XML.
-     * \param xmlwriter The XML writer.
-     * \return The XML string.
+     * \param parentNode The XML writer.
      */
     void serialize(boost::property_tree::ptree &parentNode) override;
 

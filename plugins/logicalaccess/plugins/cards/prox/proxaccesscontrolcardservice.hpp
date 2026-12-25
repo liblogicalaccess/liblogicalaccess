@@ -22,7 +22,7 @@ class LLA_CARDS_PROX_API ProxAccessControlCardService : public AccessControlCard
   public:
     /**
      * \brief Constructor.
-     * \param cardProvider The associated card provider.
+     * \param chip The associated chip.
      */
     explicit ProxAccessControlCardService(std::shared_ptr<Chip> chip);
 

@@ -34,7 +34,7 @@ class LLA_CARDS_SEOS_API SeosCommands : public Commands
 
     /**
      * \brief Constructor.
-     * \param ct The cmd type.
+     * \param cmdtype The cmd type.
      */
     explicit SeosCommands(std::string cmdtype)
         : Commands(cmdtype)

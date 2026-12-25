@@ -403,7 +403,7 @@ class LLA_CARDS_SAMAV_API SAMKeyEntry : public SAMBasicKeyEntry
 
     /**
      * \brief Inequality operator
-     * \param ai SAMKeyEntry key to compare.
+     * \param key SAMKeyEntry key to compare.
      * \return True if inequals, false otherwise.
      */
     bool operator!=(const SAMKeyEntry &key) const

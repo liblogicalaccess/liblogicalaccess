@@ -1,5 +1,5 @@
 /**
- * \file mifareultralightchip.hpp
+ * \file mifareultralightcchip.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Mifare Ultralight chip.
  */

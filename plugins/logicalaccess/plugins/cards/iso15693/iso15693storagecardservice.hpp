@@ -63,7 +63,7 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
      * \brief Read data from the block of the location, on as many blocks as needed.
      * \param location The data location.
      * \param aiToUse The key's informations to use for write access.
-     * \param length to read.
+     * \param dataLength to read.
      * \param behaviorFlags Flags which determines the behavior.
              * \return Data readed
      */
@@ -75,8 +75,6 @@ class LLA_CARDS_ISO15693_API ISO15693StorageCardService : public StorageCardServ
      * \brief Read data header on a specific location, using given keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use.
-     * \param data Will contain data after reading.
-     * \param dataLength Data's length to read.
      * \return Data header length.
      */
     ByteVector readDataHeader(std::shared_ptr<Location> location,

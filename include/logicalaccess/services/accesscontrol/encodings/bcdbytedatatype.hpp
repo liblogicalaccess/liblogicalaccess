@@ -50,7 +50,6 @@ class LLA_CORE_API BCDByteDataType : public DataType
      * \brief Convert "data" to the data type
      * \param data Data to convert
      * \param dataLengthBits Length of data to convert in bits
-     * \param dataConverted Data after conversion
      * \return Length of data written in bits
      */
     BitsetStream convert(unsigned long long data, unsigned int dataLengthBits) override;

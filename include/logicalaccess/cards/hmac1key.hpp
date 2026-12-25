@@ -59,7 +59,6 @@ class LLA_CORE_API HMAC1Key : public Key
     /**
      * \brief Serialize the current object to XML.
      * \param parentNode The parent node.
-     * \return The XML string.
      */
     void serialize(boost::property_tree::ptree &parentNode) override;
 

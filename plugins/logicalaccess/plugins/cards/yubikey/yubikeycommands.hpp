@@ -126,7 +126,7 @@ class LLA_CARDS_YUBIKEY_API YubikeyCommands : public Commands
 
     /**
     * \brief Constructor.
-    * \param ct The cmd type.
+    * \param cmdtype The cmd type.
     */
     explicit YubikeyCommands(std::string cmdtype)
         : Commands(cmdtype)
@@ -208,7 +208,6 @@ class LLA_CARDS_YUBIKEY_API YubikeyCommands : public Commands
      * \brief Configures Authentication. If length 0 is sent, authentication is removed.
 	 * The key to be set is expected to be a user-supplied UTF-8 encoded password passed through 1000 rounds of PBKDF2 with the ID from select used as salt. 16 bytes of that are used.
 	 * When configuring authentication you are required to send an 8 byte challenge and one authentication-response with that key, in order to confirm that the application and the host software can calculate the same response for that key.
-     * \param name The credential name.
 	 * \param algorithm The HMAC algorithm to use.
 	 * \param key The HMAC key.
      * \param challenge The challenge.
@@ -241,7 +240,6 @@ class LLA_CARDS_YUBIKEY_API YubikeyCommands : public Commands
 	 * A new challenge is then sent to the application, together with the response.
 	 * The application will then respond with a similar calculation that the host software can verify.
      * \param challenge The challenge.
-	 * \param challenge The host calculated response.
      * \return The calculate response.
      */
     virtual ByteVector oath_validate(const ByteVector& challenge, const ByteVector& response) = 0;

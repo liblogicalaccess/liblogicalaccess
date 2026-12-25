@@ -98,16 +98,12 @@ class LLA_CARDS_TWIC_API TwicCommands
 
     /**
      * \brief Get the Unsigned Cardholder Unique Identifier.
-     * \param data The data buffer.
-     * \param dataLength The buffer length.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     virtual ByteVector getUnsignedCardholderUniqueIdentifier() = 0;
 
     /**
      * \brief Get the TWIC Privacy Key.
-     * \param data The data buffer.
-     * \param dataLength The buffer length.
      * \return True on success, false otherwise.
      * \remarks Only accessible with the contact chip.
      */
@@ -115,25 +111,19 @@ class LLA_CARDS_TWIC_API TwicCommands
 
     /**
      * \brief Get the Cardholder Unique Identifier.
-     * \param data The data buffer.
-     * \param dataLength The buffer length.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     virtual ByteVector getCardholderUniqueIdentifier() = 0;
 
     /**
      * \brief Get the Cardholder Fingerprints.
-     * \param data The data buffer.
-     * \param dataLength The buffer length.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     virtual ByteVector getCardHolderFingerprints() = 0;
 
     /**
      * \brief Get the Security Object.
-     * \param data The data buffer.
-     * \param dataLength The buffer length.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     virtual ByteVector getSecurityObject() = 0;
 

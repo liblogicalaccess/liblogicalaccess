@@ -66,7 +66,7 @@ class LLA_READERS_OSDP_API OSDPReaderUnitConfiguration : public ReaderUnitConfig
     
     /**
      * \brief Get if visual feedback on card insertion/removal.
-     * \param enabled True if enable visual feedback is enabled, false otherwise.
+     * \return True if enable visual feedback is enabled, false otherwise.
      */
     bool getVisualFeedback() const;
     
@@ -78,7 +78,7 @@ class LLA_READERS_OSDP_API OSDPReaderUnitConfiguration : public ReaderUnitConfig
     
     /**
      * \brief Get if install mode is enabled.
-     * \param enabled True if install mode is enabled, false otherwise.
+     * \return True if install mode is enabled, false otherwise.
      */
     bool getInstallMode() const;
     
@@ -90,7 +90,7 @@ class LLA_READERS_OSDP_API OSDPReaderUnitConfiguration : public ReaderUnitConfig
 
     /**
      * \brief Get if using transparent mode, false otherwise.
-     * \param enabled True if transparent mode is enabled, false otherwise.
+     * \return True if transparent mode is enabled, false otherwise.
      */
     bool getTransparentMode() const;
 

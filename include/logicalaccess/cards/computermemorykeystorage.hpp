@@ -1,5 +1,5 @@
 /**
- * \file computermemorykeystorage.h
+ * \file computermemorykeystorage.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Computer memory key storage description.
  */
@@ -44,7 +44,6 @@ class LLA_CORE_API ComputerMemoryKeyStorage : public KeyStorage
     /**
      * \brief Serialize the current object to XML.
      * \param parentNode The parent node.
-     * \return The XML string.
      */
     void serialize(boost::property_tree::ptree &parentNode) override;
 

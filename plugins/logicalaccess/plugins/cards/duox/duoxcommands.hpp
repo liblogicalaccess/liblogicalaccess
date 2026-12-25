@@ -534,7 +534,6 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
      * \brief Writes additional data to the EV Charging application.
      *
      * \param data Data to write.
-     * \param lengthFormat APDU length encoding format.
      */
     virtual void VDE_WriteData(const ByteVector &data) = 0;
 
@@ -546,7 +545,6 @@ class LLA_CARDS_DESFIRE_API DUOXCommands : public DESFireEV3Commands
      * The signature is returned in raw 64 byte r || s format.
      *
      * \param challenge Exactly 32 bytes of challenge data.
-     * \param lengthFormat APDU length encoding format.
      * 
      * \return 64 byte raw ECDSA signature (r || s)
      */

@@ -258,7 +258,6 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnit : public ISO7816ReaderUnit
     /**
      * \brief Change keys on the reader memory.
      * \param key_hmac The new HMAC user key. Empty to keep the current one.
-     * \param key_hmac The new AES user key. Empty to keep the current one.
      */
     void ChangeReaderKeys(const ByteVector &key_hmac, const ByteVector &key_aes);
 

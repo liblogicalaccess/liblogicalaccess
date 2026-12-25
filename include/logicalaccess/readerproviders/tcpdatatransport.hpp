@@ -55,7 +55,7 @@ class LLA_CORE_API TCPDataTransport : public DataTransport
     virtual bool connect(long int timeout);
 
     /**
-     * \param Disconnect from the transport layer.
+     * \brief Disconnect from the transport layer.
      */
     void disconnect() override;
 

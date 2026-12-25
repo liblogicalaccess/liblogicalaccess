@@ -221,85 +221,6 @@ class LLA_CARDS_DESFIRE_API DESFireEV1Commands : public ICommands
     virtual void authenticateAES(unsigned char keyno) = 0;
 
     /**
-     * \brief Read data from a specific file.
-     * \param fileno The file number
-     * \param offset The byte offset
-     * \param length The data length to read
-     * \param data The data buffer
-     * \param mode The communication mode
-     * \return The number of bytes read.
-     */
-    // virtual size_t readData(int fileno, size_t offset, size_t length, void* data,
-    // EncryptionMode mode) = 0;
-
-    /**
-     * \brief Read record from a specific record file.
-     * \param fileno The file number
-     * \param offset The byte offset
-     * \param length The length to read
-     * \param data The data buffer
-     * \param mode The communication mode
-     * \return The number of bytes read.
-     */
-    // virtual size_t readRecords(int fileno, size_t offset, size_t length, void* data,
-    // EncryptionMode mode) = 0;
-
-    /**
-     * \brief Change file settings of a specific file in the current application.
-     * \param fileno The file number
-     * \param comSettings The file communication setting
-     * \param accessRights The file access rights
-     * \param plain Communication is currently in plain data.
-     * \return True on success, false otherwise.
-     */
-    // virtual bool changeFileSettings(int fileno, EncryptionMode comSettings,
-    // DESFireAccessRights accessRights, bool plain) = 0;
-
-    /**
-     * \brief Change key settings for the current application.
-     * \param settings The new key settings
-     * \return True on success, false otherwise.
-     */
-    // virtual bool changeKeySettings(DESFireKeySettings settings) = 0;
-
-    /**
-     * \brief Change a key in the current application.
-     * \param keyno The key number to change
-     * \param key The new key
-     * \return True on success, false otherwise.
-     */
-    // virtual bool changeKey(unsigned char keyno, std::shared_ptr<DESFireKey> key) = 0;
-
-    /**
-     * \brief Get the card version information.
-     * \param dataVersion The card version information structure that will be filled
-     * \return True on success, false otherwise.
-     */
-    // virtual bool getVersion(DESFireCommands::DESFireCardVersion& dataVersion) = 0;
-
-    /**
-     * \brief Get the current application list.
-     * \return The application list.
-     */
-    // virtual std::vector<int> getApplicationIDs() = 0;
-
-    /**
-     * \brief Get the File IDentifiers of all active files within the currently selected
-     * application
-     * \return The file ID list.
-     */
-    // virtual std::vector<int> getFileIDs() = 0;
-
-    /**
-     * \brief Get value from a specific value file.
-     * \param fileno The file number
-     * \param mode The communication mode
-     * \param value The value stored in the card
-     * \return True on success, false otherwise.
-     */
-    // virtual bool getValue(int fileno, EncryptionMode mode, int& value) = 0;
-
-    /**
      * \brief Set the card configuration.
      * \param formatCardEnabled If true, the format card command is enabled.
      * \param randomIdEnabled If true, the CSN is random (can't be changed once
@@ -309,7 +230,7 @@ class LLA_CARDS_DESFIRE_API DESFireEV1Commands : public ICommands
 
     /**
      * \brief Set the card configuration default key.
-     * param defaultKey The new default key.
+     * \param defaultKey The new default key.
      */
     virtual void setConfiguration(std::shared_ptr<DESFireKey> defaultKey) = 0;
 

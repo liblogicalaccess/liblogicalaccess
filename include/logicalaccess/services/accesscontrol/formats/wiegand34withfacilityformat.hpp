@@ -1,5 +1,5 @@
 /**
- * \file wiegand34withfacilityformat.h
+ * \file wiegand34withfacilityformat.hpp
  * \author Arnaud H <arnaud-dev@islog.com>, Maxime C. <maxime@leosac.com>
  * \brief Wiegand34 with facility format class.
  */
@@ -50,22 +50,18 @@ class LLA_CORE_API Wiegand34WithFacilityFormat : public Wiegand34Format
 
     /**
      * \brief Get linear data without parity
-     * \param data Buffer to be modified. Should be allocated.
-     * \param dataLengthBytes Length in byte of data
      */
     BitsetStream getLinearDataWithoutParity() const override;
 
     /**
      * \brief Write linear data without parity into data buffer
      * \param data Buffer where data will be written.
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearDataWithoutParity(const ByteVector &data) override;
 
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     size_t getFormatLinearData(ByteVector &data) const override;

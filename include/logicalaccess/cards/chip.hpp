@@ -139,7 +139,7 @@ class LLA_CORE_API Chip : public IChip, public std::enable_shared_from_this<Chip
 
     /**
      * \brief Set the chip reception level.
-     * \param powerStatus The reception level.
+     * \param receptionLevel The reception level.
      */
     void setReceptionLevel(unsigned char receptionLevel)
     {

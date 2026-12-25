@@ -42,8 +42,6 @@ class LLA_CARDS_DESFIRE_API DESFireStorageCardService : public StorageCardServic
      * \brief Erase a specific location on the card.
      * \param location The data location.
      * \param aiToUse The key's informations to use to delete.
-     * \return true if the card was erased, false otherwise. If false, the card may be
-     * partially erased.
      */
     void erase(std::shared_ptr<Location> location,
                std::shared_ptr<AccessInfo> aiToUse) override;
@@ -76,8 +74,6 @@ class LLA_CARDS_DESFIRE_API DESFireStorageCardService : public StorageCardServic
      * \brief Read data header on a specific location, using given keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use.
-     * \param data Will contain data after reading.
-     * \param dataLength Data's length to read.
      * \return Data header length.
      */
     ByteVector readDataHeader(std::shared_ptr<Location> location,

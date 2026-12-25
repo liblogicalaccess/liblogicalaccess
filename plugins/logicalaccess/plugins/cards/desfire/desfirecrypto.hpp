@@ -211,7 +211,6 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
      * authentication
      * \param data The data source buffer to encrypt
      * \param cipher The cypher to use
-     * \param block_size The bloc size
      * \param param The optional parameters
      * \return The data encrypted buffer
      */
@@ -248,7 +247,6 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
      * authentication
      * \param data The data source buffer to decrypted
      * \param cipher The cipher to use
-     * \param block_size The bloc size
      * \return The data decrypted buffer
      */
     ByteVector
@@ -268,7 +266,6 @@ class LLA_CARDS_DESFIRE_API DESFireCrypto
      * \brief  Return data part for the encrypted communication mode.
      * \param key The key to use, shall be the session key from the previous
      * authentication
-     * \param block_size The bloc size
      * \param data The data source buffer to calculate MAC
      * \return The MAC result for the message.
      */

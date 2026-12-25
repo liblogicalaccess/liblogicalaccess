@@ -34,7 +34,7 @@ class LLA_CORE_API ResultChecker
     /**
      * \brief Check the buffer result and throw exception if needed.
      * \param data The buffer.
-     * \param size_t The buffer length.
+     * \param datalen The buffer length.
      */
     virtual void CheckResult(const void *data, size_t datalen);
 

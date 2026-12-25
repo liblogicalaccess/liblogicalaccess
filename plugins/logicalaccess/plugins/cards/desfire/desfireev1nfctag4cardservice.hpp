@@ -1,5 +1,5 @@
 /**
- * \file desfirenfctag4cardservice.hpp
+ * \file desfireev1nfctag4cardservice.hpp
  * \author Adrien J. <adrien-dev@islog.com>
  * \brief DESFire NFC Tag 4 card service.
  */

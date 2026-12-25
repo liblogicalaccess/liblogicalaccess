@@ -142,7 +142,7 @@ class LLA_READERS_STIDSTR_API STidSTRReaderUnitConfiguration
 
     /**
      * \brief Set the protocol version.
-     * \param ctype The  protocol version.
+     * \param protocol The  protocol version.
      */
     void setProtocolVersion(STidProtocolVersion protocol);
 

@@ -57,7 +57,7 @@ class LLA_CARDS_MIFARE_API MifareAccessInfo : public AccessInfo
 
     /**
      * \brief UnSerialize a XML node to the current object.
-     * \param node The XML node.
+     * \param parentNode The XML node.
      */
     void unSerialize(boost::property_tree::ptree &parentNode) override;
 
@@ -183,7 +183,6 @@ class LLA_CARDS_MIFARE_API MifareAccessInfo : public AccessInfo
 
         /**
          * \brief Import the access bits from a mifare byte array.
-         * \param buf The buffer containing the data.
          * \return true on success, false otherwise.
          *
          * If the array is not a valid mifare sector access bits array, fromArray() fails

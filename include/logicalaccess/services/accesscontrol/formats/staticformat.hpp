@@ -71,7 +71,6 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Calculate parity for a block of data.
      * \param data Data block
-     * \param dataLengthBytes Length of data in bytes
      * \param parityType Parity type
      * \param start Bit to start
      * \param parityLengthBits Length of parity in bits
@@ -83,9 +82,6 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Convert a field into the configured DataRepresentation and DataType.
      * \param data The buffer data that will contains the result.
-     * \param dataLengthBytes The buffer data length.
-     * \param pos The current bit position into the buffer. Will contains the new
-     * position.
      * \param field The field value.
      * \param fieldlen The field length (in bits).
      */
@@ -95,7 +91,6 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Revert a field using the configured DataRepresentation and DataType.
      * \param data The buffer data that contains the encoded field value.
-     * \param dataLengthBytes The buffer data length.
      * \param pos The current bit position into the buffer. Will contains the new
      * position.
      * \param fieldlen The field length (in bits).
@@ -107,14 +102,12 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Get skeleton linear data.
      * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     size_t getSkeletonLinearData(ByteVector &data) const override;
 
     /**
      * \brief Set skeleton linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length in byte of data
      */
     void setSkeletonLinearData(const ByteVector &data) override;
 
@@ -122,7 +115,6 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     virtual size_t getFormatLinearData(ByteVector &data) const = 0;
@@ -130,7 +122,6 @@ class LLA_CORE_API StaticFormat : public Format
     /**
      * \brief Get the encoding linear data in bytes (Data Representation and Data Type).
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The encoding linear data length.
      */
     virtual size_t getEncodingLinearData(ByteVector &data) const;

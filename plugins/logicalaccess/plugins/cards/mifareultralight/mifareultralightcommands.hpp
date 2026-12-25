@@ -37,10 +37,7 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCommands : public Commands
      * \brief Read several pages.
      * \param start_page The start page number, from 0 to stop_page.
      * \param stop_page The stop page number, from start_page to 15.
-     * \param buf The buffer to fill with the data.
-     * \param buflen The length of buf. Must be at least (stop_page - start_page + 1) * 4
-     * bytes long.
-     * \return The number of bytes red, or a negative value on error.
+     * \return The data read.
      */
     virtual ByteVector readPages(int start_page, int stop_page);
 
@@ -49,9 +46,6 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCommands : public Commands
      * \param start_page The start page number, from 0 to stop_page.
      * \param stop_page The stop page number, from start_page to 15.
      * \param buf The buffer to fill with the data.
-     * \param buflen The length of buf. Must be at least (stop_page - start_page + 1) * 4
-     * bytes long.
-     * \return The number of bytes red, or a negative value on error.
      */
     virtual void writePages(int start_page, int stop_page, const ByteVector &buf);
 
@@ -67,21 +61,15 @@ class LLA_CARDS_MIFAREULTRALIGHT_API MifareUltralightCommands : public Commands
 
     /**
      * \brief Read a whole page.
-     * \param sector The page number, from 0 to 15.
-     * \param buf A buffer to fill with the data of the page.
-     * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-     * fail.
-     * \return The number of bytes red, or a negative value on error.
+     * \param page The page number, from 0 to 15.
+     * \return The data read.
      */
     virtual ByteVector readPage(int page) = 0;
 
     /**
      * \brief Write a whole page.
-     * \param sector The page number, from 0 to 15.
+     * \param page The page number, from 0 to 15.
      * \param buf A buffer to from which to copy the data.
-     * \param buflen The length of buffer. Must be at least 4 bytes long or the call will
-     * fail.
-     * \return The number of bytes written, or a negative value on error.
      */
     virtual void writePage(int page, const ByteVector &buf) = 0;
 

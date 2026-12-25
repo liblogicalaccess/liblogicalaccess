@@ -1,5 +1,5 @@
 /**
- * \file ndefmessage.hpp
+ * \file nfcdata.hpp
  * \author Remi W
  * \brief NFC data.
  */

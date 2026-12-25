@@ -60,7 +60,7 @@ class LLA_CARDS_ISO7816_API ISO7816StorageCardService : public StorageCardServic
      * \brief Read data on a specific Tag-It location, using given Tag-It keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use for write access.
-     * \param length to read.
+     * \param Length to read.
      * \param behaviorFlags Flags which determines the behavior.
              * \return The bytes readed.
      */
@@ -72,8 +72,6 @@ class LLA_CARDS_ISO7816_API ISO7816StorageCardService : public StorageCardServic
      * \brief Read data header on a specific location, using given keys.
      * \param location The data location.
      * \param aiToUse The key's informations to use.
-     * \param data Will contain data after reading.
-     * \param dataLength Data's length to read.
      * \return Data header length.
      */
     ByteVector readDataHeader(std::shared_ptr<Location> location,

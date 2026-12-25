@@ -1,5 +1,5 @@
 /**
- * \file Key.hpp
+ * \file key.hpp
  * \author Julien K. <julien-dev@islog.com>, Maxime C. <maxime@leosac.com>
  * \brief Key card.
  */
@@ -103,8 +103,7 @@ class LLA_CORE_API Key : public XmlSerializable,
 
     /**
      * \brief Serialize the current object to XML.
-     * \param npde The XML node.
-     * \return The XML string.
+     * \param node The XML node.
      */
     void serialize(boost::property_tree::ptree &node) override;
 
@@ -165,7 +164,7 @@ class LLA_CORE_API Key : public XmlSerializable,
 
     /**
      * \brief Cipher a key if store ciphered data is true.
-     * \param xmlwriter The xml node.
+     * \param node The xml node.
      */
     void cipherKeyData(boost::property_tree::ptree &node);
 
@@ -198,7 +197,7 @@ class LLA_CORE_API Key : public XmlSerializable,
     bool d_storeCipheredData;
     
     /**
-     * \biref The key data.
+     * \brief The key data.
      */
     ByteVector d_data;
 };

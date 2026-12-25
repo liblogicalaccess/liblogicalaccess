@@ -181,7 +181,7 @@ class LLA_READERS_GUNNEBO_API GunneboReaderUnit : public ReaderUnit
   private:
     /**
      * \brief Process the incomming serial data into the card identifier.
-     * \param port The data read on the COM port.
+     * \param rawSerialData The data read on the COM port.
      * \return The card identifier.
      */
     ByteVector processCardId(ByteVector &rawSerialData) const;

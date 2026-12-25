@@ -51,22 +51,18 @@ class LLA_CORE_API BariumFerritePCSCFormat : public StaticFormat
 
     /**
      * \brief Get linear data.
-     * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     ByteVector getLinearData() const override;
 
     /**
      * \brief Set linear data
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearData(const ByteVector &data) override;
 
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     size_t getFormatLinearData(ByteVector &data) const override;
@@ -112,7 +108,6 @@ class LLA_CORE_API BariumFerritePCSCFormat : public StaticFormat
     /**
      * \brief Calculate data checksum.
      * \param data The data to calculate.
-     * \param datalen The data length.
      * \return The checksum.
      */
     static unsigned char calcChecksum(const ByteVector &data);

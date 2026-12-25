@@ -50,15 +50,12 @@ class LLA_CORE_API CustomFormat : public Format
 
     /**
      * \brief Get linear data.
-     * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     ByteVector getLinearData() const override;
 
     /**
      * \brief Set linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearData(const ByteVector &data) override;
 
@@ -78,14 +75,12 @@ class LLA_CORE_API CustomFormat : public Format
     /**
      * \brief Get skeleton linear data.
      * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     size_t getSkeletonLinearData(ByteVector &data) const override;
 
     /**
      * \brief Set skeleton linear data.
      * \param data Where to get data
-     * \param dataLengthBytes Length in byte of data
      */
     void setSkeletonLinearData(const ByteVector &data) override;
 

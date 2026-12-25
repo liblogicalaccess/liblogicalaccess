@@ -30,13 +30,13 @@ typedef struct s_SAMKUCEntry
 } SAMKUCEntryStruct;
 
 /**
- * \brief A DESFire Key class.
+ * \brief A key usage counter (KUC) entry of a SAM.
  */
 class LLA_CARDS_SAMAV_API SAMKucEntry
 {
   public:
     /**
-     * \brief Build an empty DESFire key.
+     * \brief Build an empty entry.
      */
     SAMKucEntry()
         : d_updatemask(0)
@@ -45,8 +45,8 @@ class LLA_CARDS_SAMAV_API SAMKucEntry
     }
 
     /**
-     * \brief Build a DESFire key given a string representation of it.
-     * \param str The string representation.
+     * \brief Build an entry from the structure used by the SAM.
+     * \param k The structure.
      */
     explicit SAMKucEntry(const SAMKUCEntryStruct &k)
         : d_updatemask(0)

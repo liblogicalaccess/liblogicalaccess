@@ -215,9 +215,8 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      * \param fileno The file number
      * \param offset The byte offset
      * \param length The length to read
-     * \param data The data buffer
      * \param mode The communication mode
-     * \return The number of bytes read.
+     * \return The data read.
      */
     ByteVector readRecords(unsigned char fileno, unsigned int offset, unsigned int length,
                            EncryptionMode mode) override;
@@ -247,7 +246,6 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
 
     /**
      * \brief Get the card version information.
-     * \param dataVersion The card version information structure that will be filled
      */
     DESFireCardVersion getVersion() override;
 
@@ -268,7 +266,6 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      * \brief Get value from a specific value file.
      * \param fileno The file number
      * \param mode The communication mode
-     * \param value The value stored in the card
      */
     int32_t getValue(unsigned char fileno, EncryptionMode mode) override;
 
@@ -355,7 +352,7 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */
@@ -374,7 +371,7 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */
@@ -410,7 +407,7 @@ class LLA_READERS_ISO7816_API DESFireEV1ISO7816Commands : public DESFireISO7816C
      * \brief Transmit a command.
      * \param cmd The command code.
      * \param buf The command buffer.
-     * \param buflen The command buffer length.
+     * \param lc The command buffer length.
      * \param forceLc Undocumented.
      * \return The response.
      */

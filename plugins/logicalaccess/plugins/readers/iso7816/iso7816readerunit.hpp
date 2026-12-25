@@ -1,5 +1,5 @@
 /**
- * \file pcscreaderunit.hpp
+ * \file iso7816readerunit.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief PC/SC Reader unit.
  */
@@ -30,8 +30,6 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
     virtual ~ISO7816ReaderUnit();
     /**
      * \brief Wait for a card insertion.
-     * \param maxwait The maximum time to wait for, in milliseconds. If maxwait is zero,
-     * then the call never times out.
      * \return True if a card was inserted, false otherwise. If a card was inserted, the
      * name of the reader on which the insertion was detected is accessible with
      * getReader().
@@ -44,8 +42,6 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
 
     /**
      * \brief Wait for a card removal.
-     * \param maxwait The maximum time to wait for, in milliseconds. If maxwait is zero,
-     * then the call never times out.
      * \return True if a card was removed, false otherwise. If a card was removed, the
      * name of the reader on which the removal was detected is accessible with
      * getReader().
@@ -66,7 +62,6 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
 
     /**
      * \brief Set the forced card type.
-     * \param cardType The forced card type.
      */
     void setCardType(std::string /*cardType*/) override
     {

@@ -1,5 +1,5 @@
 /**
- * \file mifarechip.hpp
+ * \file mifarepluschip.hpp
  * \author Xavier S. <xavier.schmerber@gmail.com>
  * \brief MifarePlus chip.
  */

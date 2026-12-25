@@ -118,11 +118,9 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
 
     /**
      * \brief Read binary data.
-     * \param data The buffer that will contains data.
-     * \param dataLength The buffer length.
      * \param offset The read offset.
      * \param efid The EF identifier to set as current.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     virtual ByteVector readBinary(size_t length, size_t offset,
                                   unsigned short efid = 0) = 0;
@@ -130,7 +128,6 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
     /**
      * \brief Write binary data.
      * \param data The buffer that contains data to write.
-     * \param dataLength The buffer length.
      * \param offset The write offset.
      * \param efid The EF identifier to set as current.
      */
@@ -140,7 +137,6 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
     /**
      * \brief Update binary data.
      * \param data The buffer that contains data to update.
-     * \param dataLength The buffer length.
      * \param offset The update offset.
      * \param efid The EF identifier to set as current.
      */
@@ -198,7 +194,6 @@ class LLA_CARDS_ISO7816_API ISO7816Commands : public Commands
     /**
      * \brief Put data.
      * \param data The buffer that contains data.
-     * \param dataLength The buffer length.
      * \param dataObject The data object to get.
      */
     virtual void putData(const ByteVector &data, unsigned short dataObject) = 0;

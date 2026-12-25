@@ -1,5 +1,5 @@
 /**
- * \file datadepresentation.hpp
+ * \file datarepresentation.hpp
  * \author Arnaud H <arnaud-dev@islog.com>, Maxime C. <maxime@leosac.com>
  * \brief Data rfepresentation.
  */
@@ -28,11 +28,7 @@ class LLA_CORE_API DataRepresentation : public Encoding
 
     /**
      * \brief Convert data to the encoding type
-     * \param data Data to convert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after conversion
-     * \param convertedLengthBytes Length of "convertedData" in bytes
+     * \param datam Data to convert
      * \return Length after conversion in bits
      */
     virtual BitsetStream convertNumeric(const BitsetStream &datam) = 0;
@@ -40,10 +36,6 @@ class LLA_CORE_API DataRepresentation : public Encoding
     /**
      * \brief Convert binary data to the encoding type
      * \param data Data to convert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after conversion
-     * \param convertedLengthBytes Length of "convertedData" in bytes
      * \return Length after conversion in bits
      */
     virtual BitsetStream convertBinary(const BitsetStream &data) = 0;
@@ -58,10 +50,6 @@ class LLA_CORE_API DataRepresentation : public Encoding
     /**
      * \brief Revert data
      * \param data Data to revert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after reversion
-     * \param convertedLengthBytes Length of "convertedData"
      * \return Length after reversion in bits
      */
     virtual BitsetStream revertNumeric(const BitsetStream &data) = 0;
@@ -69,10 +57,6 @@ class LLA_CORE_API DataRepresentation : public Encoding
     /**
      * \brief Revert binary data
      * \param data Data to revert
-     * \param dataLengthBytes Length of data to convert in bytes
-     * \param dataLengthBits Length of data to convert in bits
-     * \param convertedData Data after reversion
-     * \param convertedLengthBytes Length of "convertedData"
      * \return Length after reversion in bits
      */
     virtual BitsetStream revertBinary(const BitsetStream &data) = 0;

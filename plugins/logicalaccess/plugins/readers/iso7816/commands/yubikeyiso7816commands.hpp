@@ -154,7 +154,6 @@ class LLA_READERS_ISO7816_API YubikeyISO7816Commands : public YubikeyCommands
 	 * A new challenge is then sent to the application, together with the response.
 	 * The application will then respond with a similar calculation that the host software can verify.
      * \param challenge The challenge.
-	 * \param challenge The host calculated response.
      * \return The calculate response.
      */
     ByteVector oath_validate(const ByteVector& challenge, const ByteVector& response) override;

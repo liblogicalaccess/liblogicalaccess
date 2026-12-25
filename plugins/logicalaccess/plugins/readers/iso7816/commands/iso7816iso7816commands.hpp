@@ -59,21 +59,17 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
 
     /**
      * \brief Read binary data.
-     * \param data The buffer that will contains data.
-     * \param dataLength The buffer length.
      * \param offset The read offset.
      * \param efid The EF identifier to set as current.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     ByteVector readBinary(size_t length, size_t offset, unsigned short efid = 0) override;
 
     /**
      * \brief Write binary data.
      * \param data The buffer that contains data to write.
-     * \param dataLength The buffer length.
      * \param offset The write offset.
      * \param efid The EF identifier to set as current.
-     * \return True on success, false otherwise.
      */
     void writeBinary(const ByteVector &data, size_t offset,
                      unsigned short efid = 0) override;
@@ -83,7 +79,6 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
      * \param data The buffer that contains data to update.
      * \param offset The update offset.
      * \param efid The EF identifier to set as current.
-     * \return True on success, false otherwise.
      */
     void updateBinary(const ByteVector &data, size_t offset,
                       unsigned short efid = 0) override;
@@ -92,16 +87,14 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
      * \brief Erase binary data.
      * \param offset The erase offset.
      * \param efid The EF identifier to set as current.
-     * \return True on success, false otherwise.
      */
     void eraseBinary(size_t offset, unsigned short efid = 0) override;
 
     /**
      * \brief Get data.
-     * \param data The buffer that will contains data.
      * \param dataObject The data object to get.
      * \param length The buffer length.
-     * \return True on success, false otherwise.
+     * \return The data read.
      */
     ByteVector getData(unsigned short dataObject, size_t length) override;
 
@@ -117,9 +110,7 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
     /**
      * \brief Put data.
      * \param data The buffer that contains data.
-     * \param dataLength The buffer length.
      * \param dataObject The data object to get.
-     * \return True on success, false otherwise.
      */
     void putData(const ByteVector &data, unsigned short dataObject) override;
 
@@ -135,7 +126,6 @@ class LLA_READERS_ISO7816_API ISO7816ISO7816Commands : public ISO7816Commands
      * \param p1 The parameter 1.
      * \param p2 The parameter 2.
      * \param data The data buffer.
-     * \param datalen The buffer length.
      */
     void selectFile(unsigned char p1, unsigned char p2, const ByteVector &data) override;
 

@@ -70,7 +70,6 @@ class LLA_CORE_API ValueDataField : public DataField
 
     /**
      * \brief Set if the field is a fixed field.
-     * \return isFixed True if the field is a fixed field, false otherwise.
      */
     void setIsFixedField(bool isFixed);
 
@@ -82,7 +81,6 @@ class LLA_CORE_API ValueDataField : public DataField
 
     /**
      * \brief Set if the field is used as identifier.
-     * \return isValue True if the field is used as identifier, false otherwise.
      */
     void setIsIdentifier(bool isIdentifier);
 
@@ -95,9 +93,6 @@ class LLA_CORE_API ValueDataField : public DataField
     /**
      * \brief Convert a numeric data into the configured DataRepresentation and DataType.
      * \param data The buffer data that will contains the result.
-     * \param dataLengthBytes The buffer data length.
-     * \param pos The current bit position into the buffer. Will contains the new
-     * position.
      * \param field The numeric data value.
      * \param fieldlen The field length (in bits).
      */
@@ -107,12 +102,8 @@ class LLA_CORE_API ValueDataField : public DataField
     /**
      * \brief Convert a binary data into the configured DataRepresentation.
      * \param data The buffer data that contains the read buffer.
-     * \param dataLengthBytes The buffer data length.
-     * \param pos The current bit position into the buffer. Will contains the new
-     * position.
      * \param fieldlen The field length (in bits).
      * \param convertedData The buffer data that will contains the result.
-     * \param convertedDataLengthBytes The buffer data length.
      */
     void convertBinaryData(const BitsetStream &data, unsigned int fieldlen,
                            BitsetStream &convertedData) const;
@@ -120,7 +111,6 @@ class LLA_CORE_API ValueDataField : public DataField
     /**
      * \brief Revert a numeric data using the configured DataRepresentation and DataType.
      * \param data The buffer data that contains the encoded field value.
-     * \param dataLengthBytes The buffer data length.
      * \param pos The current bit position into the buffer. Will contains the new
      * position.
      * \param fieldlen The field length (in bits).
@@ -132,12 +122,9 @@ class LLA_CORE_API ValueDataField : public DataField
     /**
      * \brief Revert a binary data using the configured DataRepresentation.
      * \param data The buffer data that contains the encoded buffer.
-     * \param dataLengthBytes The buffer data length.
      * \param pos The current bit position into the buffer. Will contains the new
      * position.
      * \param fieldlen The field length (in bits).
-     * \param revertedData The buffer data that will contains the result.
-     * \param revertedDataLengthBytes The buffer data length.
      */
     BitsetStream revertBinaryData(const BitsetStream &data, unsigned int pos,
                                   unsigned int fieldlen) const;

@@ -1,5 +1,5 @@
 /**
- * \file nfcrecord.hpp
+ * \file ndefrecord.hpp
  * \author Adrien J. <adrien-dev@islog.com>
  * \brief NFC Record.
  */

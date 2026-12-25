@@ -145,7 +145,7 @@ class LLA_CARDS_DESFIRE_API DESFireCommands : public Commands
 
     /**
     * \brief Constructor.
-    * \param ct The cmd type.
+    * \param cmdtype The cmd type.
     */
     explicit DESFireCommands(std::string cmdtype)
         : Commands(cmdtype)
@@ -467,7 +467,6 @@ class LLA_CARDS_DESFIRE_API DESFireCommands : public Commands
      * \param aid The Application ID to create
      * \param settings Key settings
      * \param maxNbKeys Maximum number of keys
-     * \return True on success, false otherwise.
      */
     virtual void createApplication(unsigned int aid, DESFireKeySettings settings,
                                    unsigned char maxNbKeys) = 0;
@@ -502,7 +501,6 @@ class LLA_CARDS_DESFIRE_API DESFireCommands : public Commands
     /**
      * \brief Change key settings for the current application.
      * \param settings The new key settings
-     * \return
      */
     virtual void changeKeySettings(DESFireKeySettings settings) = 0;
 
@@ -671,7 +669,7 @@ class LLA_CARDS_DESFIRE_API DESFireCommands : public Commands
      * \param offset The byte offset
      * \param length The length to read
      * \param mode The communication mode
-     * \return The number of bytes read.
+     * \return The data read.
      */
     virtual ByteVector readRecords(unsigned char fileno, unsigned int offset,
                                    unsigned int length, EncryptionMode mode) = 0;

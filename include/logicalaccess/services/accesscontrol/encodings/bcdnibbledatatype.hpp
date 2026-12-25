@@ -48,8 +48,6 @@ class LLA_CORE_API BCDNibbleDataType : public DataType
      * \brief Convert "data" to the data type
      * \param data Data to convert
      * \param dataLengthBits Length of data to convert in bits
-     * \param dataConverted Data after conversion
-     * \param dataConvertedLengthBytes Length of "dataConverted" in bytes
      * \return Length of data written in bits
      */
     BitsetStream convert(unsigned long long data, unsigned int dataLengthBits) override;
@@ -57,8 +55,7 @@ class LLA_CORE_API BCDNibbleDataType : public DataType
     /**
      * \brief Revert data type to data
      * \param data Data to revert
-     * \param dataLengthBytes Length of "data" in bits
-     * \param lengthBits Length of data to revert in bits
+     * \param dataLengthBits Length of "data" in bits
      * \return Data after reversion
      */
     unsigned long long revert(BitsetStream &data, unsigned int dataLengthBits) override;

@@ -41,7 +41,6 @@ class LLA_CORE_API AccessInfo : public XmlSerializable
 
     /**
      * \brief Generate a key data.
-     * \param seed Seed used for random numbers.
      * \param keySize The key size.
      * \return A generated pseudo-random key.
      */
@@ -49,7 +48,6 @@ class LLA_CORE_API AccessInfo : public XmlSerializable
 
     /**
      * \brief Generate a DES key data.
-     * \param seed Seed used for random numbers.
      * \param keySize The key size.
      * \return A generated pseudo-random key.
      */

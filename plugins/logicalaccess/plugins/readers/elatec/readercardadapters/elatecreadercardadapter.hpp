@@ -1,5 +1,5 @@
 /**
- * \file promagreadercardadapter.hpp
+ * \file elatecreadercardadapter.hpp
  * \author Maxime C. <maxime@leosac.com>
  * \brief Default Elatec reader/card adapter.
  */

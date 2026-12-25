@@ -138,6 +138,7 @@ endfunction()
 # ========================================
 
 add_basic_test(basic)
+add_basic_test(basic_guide mifarecards)
 add_basic_test(basic_nedap nedapmobileaccesscards)
 add_basic_test(basic_sam_pki)
 add_basic_test(basic_desfire_sam samavcards)
@@ -164,6 +165,7 @@ add_basic_test(basic_authenticate basic_test_duox)
 install(
     TARGETS
         basic
+        basic_guide
         basic_nedap
         basic_sam_pki
         basic_desfire_sam

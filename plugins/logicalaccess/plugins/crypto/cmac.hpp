@@ -43,7 +43,7 @@ class LLA_CRYPTO_API CMACCrypto
      * \brief  Return data part for the encrypted communication mode.
      * \param key The key to use, shall be the session key from the previous
      * authentication
-     * \param cipher The cypher to use
+     * \param cipherMAC The cipher to use
      * \param data The data source buffer to calculate MAC
      * \param lastIV The last initialisation vector
      * \return The MAC result for the message.

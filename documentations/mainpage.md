@@ -1,8 +1,9 @@
-LibLogicalAccess Doxygen {#mainpage}
+LibLogicalAccess {#mainpage}
 ==================================================
 
-This is the homepage of the Doxygen generated documentation for
-LibLogicalAccess.
+This is the API reference of LibLogicalAccess, a C++ library to use RFID and NFC cards.
 
-We recommend you take a look at [our wiki](https://github.com/liblogicalaccess/liblogicalaccess/wiki) for
-an introduction of how to use the library. You may find the [quick c++ howto](https://github.com/liblogicalaccess/liblogicalaccess/wiki/How-to-Use-Liblogicalaccess) useful.
+To learn how to use the library, start with:
+- [Getting started](getting-started.md)
+- [Building](building.md)
+- [Key storage](key-storage.md)

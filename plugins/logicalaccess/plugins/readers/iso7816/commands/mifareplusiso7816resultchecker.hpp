@@ -28,7 +28,7 @@ class LLA_READERS_ISO7816_API MifarePlusISO7816ResultChecker : public ResultChec
      * the format SW1 SW2.
      *
      * @param data The buffer.
-     * @param size_t The buffer length.
+     * @param datalen The buffer length.
      */
     void CheckResult(const void *data, size_t datalen) override;
 

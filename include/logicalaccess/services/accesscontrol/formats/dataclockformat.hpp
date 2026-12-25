@@ -45,10 +45,8 @@ class LLA_CORE_API DataClockFormat : public StaticFormat
     /**
      * \brief Get the Data Clock right parity for a buffer and a location.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \param type The parity type.
      * \param locations The buffer containing all the parity mask location.
-     * \param positionLength Number of location contains in the locations buffer.
      * \return The parity.
      */
     static unsigned char getRightParity(const BitsetStream &data, ParityType type,
@@ -57,7 +55,6 @@ class LLA_CORE_API DataClockFormat : public StaticFormat
     /**
      * \brief Get the 1 Data Clock right parity for a buffer.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \return The parity.
      */
     static unsigned char getRightParity1(const BitsetStream &data);
@@ -65,7 +62,6 @@ class LLA_CORE_API DataClockFormat : public StaticFormat
     /**
      * \brief Get the 2 Data Clock right parity for a buffer.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \return The parity.
      */
     static unsigned char getRightParity2(const BitsetStream &data);
@@ -73,7 +69,6 @@ class LLA_CORE_API DataClockFormat : public StaticFormat
     /**
      * \brief Get the 3 Data Clock right parity for a buffer.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \return The parity.
      */
     static unsigned char getRightParity3(const BitsetStream &data);
@@ -81,29 +76,24 @@ class LLA_CORE_API DataClockFormat : public StaticFormat
     /**
      * \brief Get the 4 Data Clock right parity for a buffer.
      * \param data The buffer.
-     * \param dataLengthBytes The buffer length in bytes.
      * \return The parity.
      */
     static unsigned char getRightParity4(const BitsetStream &data);
 
     /**
      * \brief Get linear data.
-     * \param data Where to put data
-     * \param dataLengthBytes Length in byte of data
      */
     ByteVector getLinearData() const override;
 
     /**
      * \brief Set linear data
      * \param data Where to get data
-     * \param dataLengthBytes Length of data in bytes
      */
     void setLinearData(const ByteVector &data) override;
 
     /**
      * \brief Get the format linear data in bytes.
      * \param data The data buffer
-     * \param dataLengthBytes The data buffer length
      * \return The format linear data length.
      */
     size_t getFormatLinearData(ByteVector &data) const override;
