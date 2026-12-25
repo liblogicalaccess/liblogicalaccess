@@ -7,6 +7,10 @@
 #ifndef LOGICALACCESS_ELATECREADERUNIT_HPP
 #define LOGICALACCESS_ELATECREADERUNIT_HPP
 
+#include <chrono>
+#include <memory>
+#include <string>
+
 #include <logicalaccess/readerproviders/readerunit.hpp>
 #include <logicalaccess/readerproviders/serialportxml.hpp>
 #include <logicalaccess/plugins/readers/elatec/elatecreaderunitconfiguration.hpp>
@@ -18,9 +22,15 @@ class Profile;
 class ElatecReaderCardAdapter;
 class ElatecReaderProvider;
 
+class ElatecSimpleProtocolReaderCardAdapter;
+
 /**
- * \brief The Elatec reader unit class. The reader must be setup in Transparent mode (USB:
- * Transparent Virtual COM Port / V24: Transparent Operation).
+ * \brief The Elatec reader unit class.
+ *
+ * The protocol is set in the reader unit configuration: a TWN4 with the Simple Protocol
+ * firmware (the default one), a TWN4 with the standard firmware, or a TWN3. A TWN3 must be
+ * setup in Transparent mode (USB: Transparent Virtual COM Port / V24: Transparent
+ * Operation).
  */
 class LLA_READERS_ELATEC_API ElatecReaderUnit : public ReaderUnit
 {
@@ -100,10 +110,29 @@ class LLA_READERS_ELATEC_API ElatecReaderUnit : public ReaderUnit
     std::shared_ptr<Chip> getChipInAir();
 
     /**
-     * \brief Get the default Elatec reader/card adapter.
-     * \return The default Elatec reader/card adapter.
+     * \brief Get the reader/card adapter of the TWN3.
+     * \return The reader/card adapter, null with the protocols of the TWN4.
      */
     virtual std::shared_ptr<ElatecReaderCardAdapter> getDefaultElatecReaderCardAdapter();
+
+    /**
+     * \brief Get the reader/card adapter of the TWN4, for the Simple Protocol.
+     * \return The reader/card adapter, null with the other protocols.
+     */
+    std::shared_ptr<ElatecSimpleProtocolReaderCardAdapter>
+    getSimpleProtocolReaderCardAdapter();
+
+    /**
+     * \brief Get the version of the firmware of the TWN4, with the Simple Protocol.
+     * \return The version, such as "TWN4/B1.03/CCF1.57/PRS1.03/PI".
+     */
+    std::string getFirmwareVersion();
+
+    /**
+     * \brief Turn off the field of the TWN4, with the Simple Protocol. It is turned on again
+     * by the next search of a card.
+     */
+    void setRFOff();
 
     /**
      * \brief Connect to the card.
@@ -178,6 +207,38 @@ class LLA_READERS_ELATEC_API ElatecReaderUnit : public ReaderUnit
      * \return The Elatec reader provider.
      */
     std::shared_ptr<ElatecReaderProvider> getElatecReaderProvider() const;
+
+  private:
+    /**
+     * \brief A card found by the TWN4.
+     */
+    struct Tag
+    {
+        unsigned char type = 0;
+        ByteVector identifier;
+    };
+
+    void applyProtocol();
+
+    std::shared_ptr<Chip> getChipWithTWN3();
+    std::shared_ptr<Chip> getChipWithSimpleProtocol();
+    std::shared_ptr<Chip> getChipWithStandardFirmware(unsigned int timeout);
+
+    bool searchTag(Tag &tag);
+    std::string identifyTag(const Tag &tag);
+    std::string identifyISO14443A();
+    std::string identifyISO14443_4();
+    bool isCardRemoved();
+
+    ByteVector receiveIdentifier(unsigned int timeout);
+
+    // The settings in use, to know when they change.
+    std::string d_appliedSettings;
+    bool d_tagTypesSent;
+
+    // Standard firmware
+    ByteVector d_nextIdentifier;
+    std::chrono::steady_clock::time_point d_lastSeen;
 };
 }
 

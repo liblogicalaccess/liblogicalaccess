@@ -454,6 +454,14 @@ TEST(test_pcscreaderunit, create_chip_matrix_same_reader)
     SUCCEED();
 }
 
+// Its ATR may be the one of a DESFire: the type of the card must be set.
+TEST(test_pcscreaderunit, create_chip_legic_advant)
+{
+    auto reader = std::make_shared<PCSCReaderUnit>("Plain test reader");
+    reader->setCardType("LegicAdvant");
+    ASSERT_EQ("LegicAdvant", reader->createChip(reader->getCardType())->getCardType());
+}
+
 TEST(test_pcscreaderunit, create_chip_desfire_with_sam)
 {
     ReportSection section("desfire_sam");

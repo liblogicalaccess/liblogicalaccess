@@ -138,6 +138,7 @@ class LLAConan(ConanFile):
         self.cpp_info.libs.append('iso15693cards')
         self.cpp_info.libs.append('iso7816cards')
         self.cpp_info.libs.append('iso7816readers')
+        self.cpp_info.libs.append('legicadvantcards')
         self.cpp_info.libs.append('legicprimecards')
         if self.options.LLA_BUILD_LIBUSB:
             self.cpp_info.libs.append('libusbreaders')
