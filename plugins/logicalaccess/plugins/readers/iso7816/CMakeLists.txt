@@ -30,6 +30,7 @@ SET_TARGET_PROPERTIES(iso7816readers PROPERTIES VERSION ${LIBLOGICALACCESS_VERSI
 
 target_link_libraries(iso7816readers
         logicalaccess-cryptolib
+        alirocards
         calypsocards
         cps3cards
         desfirecards

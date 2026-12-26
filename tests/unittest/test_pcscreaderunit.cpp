@@ -309,7 +309,7 @@ std::vector<std::string> cardTypes()
                                  "MifarePlus_SL0_2K", "MifarePlus_SL0_4K", "MifarePlus_SL1_2K",
                                  "MifarePlus_SL1_4K", "MifarePlus_SL3_2K", "MifarePlus_SL3_4K",
                                  "MifarePlusS", "MifarePlusX", "SAM_AV1", "SAM_AV2", "SAM_AV3",
-                                 "Calypso", "CalypsoSAM", "DESFireLight", "NTAG424DNA",
+                                 "Aliro", "Calypso", "CalypsoSAM", "DESFireLight", "NTAG424DNA",
                                  "NTAG424DNATT", "NTAGXDNA", "MifareUltralightAES",
                                  "UNKNOWN", "NotARealCardType", ""};
     for (const std::string &name : extra)

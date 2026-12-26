@@ -51,6 +51,11 @@ class LLA_READERS_PCSC_API PCSCCardProbe : public CardProbe
      */
     bool is_calypso();
 
+    /**
+     * \brief Check if a phone has the Aliro application.
+     */
+    bool is_aliro();
+
     bool maybe_mifare_classic() override;
 
     bool has_desfire_random_uid(ByteVector *uid) override;

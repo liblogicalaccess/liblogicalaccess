@@ -41,12 +41,14 @@ readers that act as a keyboard.
   MIFARE SAM (AV1, AV2 and AV3), NTAG21x, ICODE
 - NXP, on PC/SC readers only: MIFARE Ultralight AES \*, MIFARE DESFire Light \*, NTAG 424 DNA and
   424 DNA TagTamper \*, NTAG X DNA \*
+- Aliro credentials of phones \*, on PC/SC readers only, by NFC
 - Calypso, on PC/SC readers only: Prime, Light and Basic cards \*, SAM-C1 and SAM-S1 \*
 - HID: Prox, Seos
 - Others: FeliCa, ISO 15693, ISO 7816, electronic passports, YubiKey, CPS3, TWIC, Topaz, Tag-it, ST25, EM4102,
   EM4135, Indala, my-d, LEGIC Prime, LEGIC Advant, SmartFrame
 
-\* Written from public documents and tested with simulated cards only, not yet with real ones.
+\* Written from public documents and tested with simulated cards or phones only, not yet with real
+ones.
 
 What can be done depends on the card and on the reader. Some only give the identifier of the card.
 

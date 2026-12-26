@@ -44,9 +44,11 @@
 #include <logicalaccess/plugins/cards/samav/samav1chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
+#include <logicalaccess/plugins/cards/aliro/alirochip.hpp>
 #include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
 #include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/aliroiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsosamiso7816commands.hpp>
@@ -954,6 +956,11 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     {
         commands = createMifareUltralightCCommands(readerType);
     }
+    else if (type == CHIP_ALIRO)
+    {
+        commands      = std::make_shared<AliroISO7816Commands>();
+        resultChecker = std::make_shared<ISO7816ResultChecker>();
+    }
     else if (type == CHIP_CALYPSO)
     {
         commands      = std::make_shared<CalypsoISO7816Commands>();
@@ -1562,6 +1569,11 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         probe->is_calypso())
     {
         c = createChip(CHIP_CALYPSO);
+    }
+    if (c->getCardType().find("GENERIC_T_CL") == 0 && d_card_type == CHIP_UNKNOWN &&
+        probe->is_aliro())
+    {
+        c = createChip(CHIP_ALIRO);
     }
     const auto calypso = std::dynamic_pointer_cast<CalypsoChip>(c);
     if (calypso)

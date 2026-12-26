@@ -194,6 +194,30 @@ for (const auto aid : commands->getApplicationIDs())
     std::cout << "Application " << aid << std::endl;
 ```
 
+### Aliro credential of a phone
+
+```cpp
+#include <logicalaccess/plugins/cards/aliro/alirochip.hpp>
+
+AliroReaderIdentity identity; // The identifiers and the private key of your reader
+auto aliro = std::dynamic_pointer_cast<AliroChip>(chip)->getAliroCommands();
+aliro->selectApplication();
+auto credential = aliro->authenticate(identity);
+
+// The phone has this key. You decide if it may enter: here with a list of keys.
+bool allowed = isKnown(credential.publicKey);
+aliro->finish(allowed ? AliroReaderStatus::UNSECURE : AliroReaderStatus::PUBLIC_KEY_NOT_TRUSTED);
+```
+
+- Keep `credential.persistentKey` as a secret, and give it back in
+  `AliroAuthenticationOptions::knownCredentials`: the next transactions are faster.
+- Without a list of keys, call `requestDocuments()` before `finish()`, then `verify()` on the document
+  with the keys of its issuer, and `isAllowed()`. This needs a standard authentication: set
+  `AliroAuthenticationOptions::allowFast` to `false`.
+- Monthly and yearly schedules, rules stored in the reader and access extensions are not supported: they
+  refuse the access.
+- Only NFC is supported, not Bluetooth nor UWB.
+
 ## Access control formats
 
 `AccessControlCardService` writes and reads the numbers used by access control systems. This example is for

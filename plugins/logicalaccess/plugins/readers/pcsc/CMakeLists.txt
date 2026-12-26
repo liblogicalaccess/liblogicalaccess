@@ -56,6 +56,7 @@ SET_TARGET_PROPERTIES(pcscreaders PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_
 
 if (UNIX)
     target_link_libraries(pcscreaders
+            alirocards
             calypsocards
             cps3cards
             desfirecards
@@ -82,6 +83,7 @@ if (UNIX)
             )
 else ()
     target_link_libraries(pcscreaders
+            alirocards
             calypsocards
             cps3cards
             desfirecards

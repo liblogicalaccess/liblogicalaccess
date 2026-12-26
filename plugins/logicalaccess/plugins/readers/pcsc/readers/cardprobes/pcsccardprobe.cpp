@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/plugins/cards/aliro/alirochip.hpp>
 #include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
@@ -330,6 +331,26 @@ bool PCSCCardProbe::is_calypso()
         {
             LOG(LogLevel::INFOS) << "No Calypso application : " << e.what();
         }
+    }
+    reset_after_failure();
+    return false;
+}
+
+bool PCSCCardProbe::is_aliro()
+{
+    LLA_LOG_CTX("Probe::is_aliro");
+    try
+    {
+        const auto chip     = reader_unit_->createChip(CHIP_ALIRO);
+        const auto commands = std::dynamic_pointer_cast<AliroCommands>(chip->getCommands());
+        if (!commands)
+            return false;
+        commands->selectApplication();
+        return true;
+    }
+    catch (const std::exception &e)
+    {
+        LOG(LogLevel::INFOS) << "No Aliro application : " << e.what();
     }
     reset_after_failure();
     return false;
