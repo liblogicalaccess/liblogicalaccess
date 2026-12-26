@@ -7,7 +7,10 @@
 #include <logicalaccess/plugins/cards/desfire/desfireev1chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfirelightchip.hpp>
 #include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
+#include <logicalaccess/plugins/cards/ntagdna/ntag424dnachip.hpp>
+#include <logicalaccess/plugins/cards/ntagdna/ntagxdnachip.hpp>
 
 #include <logicalaccess/plugins/cards/desfire/nxpav1keydiversification.hpp>
 #include <logicalaccess/plugins/cards/desfire/nxpav2keydiversification.hpp>
@@ -58,6 +61,34 @@ LLA_CARDS_DESFIRE_API char *getLibraryName()
         *chip = std::make_shared<logicalaccess::DUOXChip>();
     }
 
+    LLA_CARDS_DESFIRE_API void getDESFireLightChip(std::shared_ptr<logicalaccess::Chip> *chip)
+    {
+        if (chip == nullptr)
+            return;
+        *chip = std::make_shared<logicalaccess::DESFireLightChip>();
+    }
+
+    LLA_CARDS_DESFIRE_API void getNTAG424DNAChip(std::shared_ptr<logicalaccess::Chip> *chip)
+    {
+        if (chip == nullptr)
+            return;
+        *chip = std::make_shared<logicalaccess::NTAG424DNAChip>();
+    }
+
+    LLA_CARDS_DESFIRE_API void getNTAG424DNATTChip(std::shared_ptr<logicalaccess::Chip> *chip)
+    {
+        if (chip == nullptr)
+            return;
+        *chip = std::make_shared<logicalaccess::NTAG424DNAChip>(true);
+    }
+
+    LLA_CARDS_DESFIRE_API void getNTAGXDNAChip(std::shared_ptr<logicalaccess::Chip> *chip)
+    {
+        if (chip == nullptr)
+            return;
+        *chip = std::make_shared<logicalaccess::NTAGXDNAChip>();
+    }
+
     LLA_CARDS_DESFIRE_API void getNXPAV1Diversification(
         std::shared_ptr<logicalaccess::KeyDiversification> *keydiversification)
     {
@@ -106,7 +137,11 @@ LLA_CARDS_DESFIRE_API char *getLibraryName()
         {CHIP_DESFIRE_EV1, &getDESFireEV1Chip},
         {CHIP_DESFIRE_EV2, &getDESFireEV2Chip},
         {CHIP_DESFIRE_EV3, &getDESFireEV3Chip},
-        {CHIP_DUOX,        &getDUOXChip}
+        {CHIP_DUOX,        &getDUOXChip},
+        {CHIP_DESFIRE_LIGHT,  &getDESFireLightChip},
+        {CHIP_NTAG424DNA,     &getNTAG424DNAChip},
+        {CHIP_NTAG424DNA_TT,  &getNTAG424DNATTChip},
+        {CHIP_NTAGXDNA,       &getNTAGXDNAChip}
     };
 
     constexpr std::size_t CHIP_PLUGIN_COUNT  = sizeof(CHIP_PLUGINS) / sizeof(CHIP_PLUGINS[0]);

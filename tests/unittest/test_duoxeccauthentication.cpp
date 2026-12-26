@@ -57,7 +57,8 @@ class SimulatedCard : public ISO7816ReaderCardAdapter
     ByteVector sendCommand(const ByteVector &apdu, long) override
     {
         ++commands;
-        if (apdu.size() < 6 || apdu[1] != 0x86 || apdu.size() < 5u + apdu[4])
+        // 0x87: GENERAL AUTHENTICATE, from the data sheet of the card
+        if (apdu.size() < 6 || apdu[1] != 0x87 || apdu.size() < 5u + apdu[4])
             throw std::runtime_error("Unexpected APDU.");
         const ByteVector data(apdu.begin() + 5, apdu.begin() + 5 + apdu[4]);
         return commands == 1 ? exchangeKeys(data) : checkReader(data);

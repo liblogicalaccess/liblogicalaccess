@@ -423,7 +423,10 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
     {
         DESFireTransactionMACInput update;
         appendUpdate(update);
-        transactionMACInput_.appendUpdate(update.data());
+        ByteVector input = update.data();
+        if (!input.empty())
+            input[0] = getCardInstruction(input[0]);
+        transactionMACInput_.appendUpdate(input);
     }
 
     /**
@@ -457,8 +460,7 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
     bool readerIDCommitted_ = false; // CommitReaderID succeeded in the ongoing transaction
     bool readerIDRequired_  = false; // Host configuration : the Transaction MAC file requires CommitReaderID
 
-  private:
-
+  protected:
     /**
      * \brief Generic method to create read file cmd.
      * \param cmd The command to send
@@ -480,6 +482,17 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
                               unsigned int length, EncryptionMode mode) override;
 
     /**
+     * \brief The most bytes that a write command sends in one frame.
+     */
+    virtual size_t getWriteFrameLength() const;
+
+    /**
+     * \brief The instruction code that the card uses for a data command of DESFire EV2, as the
+     * Transaction MAC includes it. The newer cards have other codes for some of them.
+     */
+    virtual unsigned char getCardInstruction(unsigned char cmd) const;
+
+    /**
      * \brief Generic method to write data into a file.
      * \param cmd The command to send
      * \param parameters The command parameters
@@ -489,6 +502,7 @@ class LLA_READERS_ISO7816_API DESFireEV2ISO7816Commands
     void handleWriteData(unsigned char cmd, const ByteVector &parameters,
                          const ByteVector &data, EncryptionMode mode) override;
 
+  private:
     static ByteVector createDelegatedApplicationParam(
         unsigned int aid, unsigned short DAMSlotNo, unsigned char DAMSlotVersion,
         unsigned short quotatLimit, DESFireKeySettings settings, unsigned char maxNbKeys,

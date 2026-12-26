@@ -151,7 +151,8 @@ TEST(test_key_storage, sam_offline_crypto_configuration_roundtrips_and_defaults)
 
 TEST(test_key_storage, serialization_omits_data_for_external_storage)
 {
-    const KeyStorageType types[] = {KST_READER_MEMORY, KST_SAM, KST_PKCS, KST_TPM};
+    const KeyStorageType types[] = {KST_READER_MEMORY, KST_SAM, KST_PKCS, KST_TPM,
+                                    KST_CALYPSO_SAM};
     for (auto type : types)
     {
         SCOPED_TRACE(static_cast<int>(type));

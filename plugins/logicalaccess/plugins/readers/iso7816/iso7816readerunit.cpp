@@ -10,6 +10,7 @@
 #include <thread>
 
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerprovider.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunit.hpp>
 #include <logicalaccess/cards/chip.hpp>
 #include <logicalaccess/dynlibrary/librarymanager.hpp>
@@ -87,7 +88,9 @@ bool ISO7816ReaderUnit::reconnect(int /*action*/)
     try
     {
         auto chip = getSingleChip();
-        if (chip && chip->getGenericCardType() == CHIP_SAM)
+        // A Calypso SAM has nothing to unlock.
+        if (chip && chip->getGenericCardType() == CHIP_SAM &&
+            chip->getCardType() != CHIP_CALYPSOSAM)
         {
             LOG(DEBUGS) << "Running specific behavior on reconnect with a connected SAM...";
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -135,10 +138,14 @@ std::vector<std::shared_ptr<SAMKeyStorageContext>> ISO7816ReaderUnit::getSAMCont
 
 void ISO7816ReaderUnit::openKeyStorageContexts()
 {
-    for (const auto &sam : getSAMContexts())
+    if (const auto configuration = getConfiguration())
     {
-        if (!sam->getReaderProvider())
-            sam->setReaderProvider(getISO7816ReaderProvider());
+        for (const auto &context : configuration->getKeyStorageContexts()->getContexts())
+        {
+            const auto sam = std::dynamic_pointer_cast<SAMReaderKeyStorageContext>(context);
+            if (sam && !sam->getReaderProvider())
+                sam->setReaderProvider(getISO7816ReaderProvider());
+        }
     }
     ReaderUnit::openKeyStorageContexts();
 }

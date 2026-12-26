@@ -105,6 +105,9 @@ void MifareUltralightCPCSCCommands::authenticate(std::shared_ptr<TripleDESKey> a
 
         // An Ultralight AES starts the same way, but with a 16-byte RndB.
         d_answeredAuthentication = result.size() == 9;
+        // Going further would count as a failed authentication, and it can block such a card.
+        EXCEPTION_ASSERT_WITH_LOG(d_answeredAuthentication, CardException,
+                                  "Authentication failed. This isn't an Ultralight C.");
 
         ByteVector iv;
         iv.resize(8, 0x00);

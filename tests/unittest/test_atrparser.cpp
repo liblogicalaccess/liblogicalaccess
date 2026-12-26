@@ -56,6 +56,19 @@ TEST(test_atr_parser, test_cps)
     ASSERT_EQ("DESFire", ATRParser::guessCardType("3B8180018080"));
 }
 
+TEST(test_atr_parser, test_calypso)
+{
+    // Montreal, Lisbon and Bordeaux transport cards
+    ASSERT_EQ("Calypso", ATRParser::guessCardType("3B5F9600805A3F0608201223C42F0E8D829000"));
+    ASSERT_EQ("Calypso", ATRParser::guessCardType("3B6F0000805A08060820020011223344829000"));
+    ASSERT_EQ("Calypso", ATRParser::guessCardType("3B6F0000805A08030300000002C883CB829200"));
+    // SAM-S1 E1, then SAM-C1
+    ASSERT_EQ("CalypsoSAM", ATRParser::guessCardType("3B3F9600805A2380E1083108AE0136DD829000"));
+    ASSERT_EQ("CalypsoSAM", ATRParser::guessCardType("3B3F9600805A4880C120501711223344829000"));
+    // Not the end of such an ATR
+    ASSERT_NE("Calypso", ATRParser::guessCardType("3B6B0000805A4458544F4B454E3031"));
+}
+
 TEST(test_atr_parser, test_truncated)
 {
     // T0 announces more bytes than there are: the parser must not read past the end.

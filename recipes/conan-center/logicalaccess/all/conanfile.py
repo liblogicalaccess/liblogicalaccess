@@ -104,7 +104,7 @@ class LogicalAccessConan(ConanFile):
         if self.options.with_libusb:
             readers.insert(0, "libusb")
         cards = [
-            "cps3", "desfire", "em4102", "em4135", "epass", "felica", "generictag", "icode1",
+            "calypso", "cps3", "desfire", "em4102", "em4135", "epass", "felica", "generictag", "icode1",
             "icode2", "indala", "infineonmyd", "iso15693", "iso7816", "legicadvant", "legicprime",
             "mifare", "mifareplus", "mifareultralight", "nedapmobileaccess", "prox", "proxlite", "samav",
             "seos", "smartframe", "stmlri512", "tagit", "topaz", "twic", "yubikey",

@@ -9,6 +9,7 @@
 
 #include <logicalaccess/cards/locationnode.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightaesaccessinfo.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcaccessinfo.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightev1accessinfo.hpp>
@@ -324,8 +325,8 @@ TEST(MifareUltralightEV1, ModelsAreRecognized)
 
 TEST(MifareUltralightEV1, OtherProductsAreNotTakenForAnEV1)
 {
-    // Ultralight AES
-    EV1Bench b({0x00, 0x04, 0x03, 0x01, 0x04, 0x00, 0x0F, 0x03}, 60);
+    // NTAG I2C
+    EV1Bench b({0x00, 0x04, 0x04, 0x05, 0x02, 0x01, 0x13, 0x03}, 60);
     EXPECT_EQ("MifareUltralight", b.chip->getCardType());
 }
 
@@ -436,7 +437,7 @@ class MifareUltralightAccessInfos : public testing::Test
 };
 using AccessInfoTypes =
     testing::Types<MifareUltralightAccessInfo, MifareUltralightCAccessInfo,
-                   MifareUltralightEV1AccessInfo>;
+                   MifareUltralightEV1AccessInfo, MifareUltralightAESAccessInfo>;
 TYPED_TEST_SUITE(MifareUltralightAccessInfos, AccessInfoTypes);
 
 TYPED_TEST(MifareUltralightAccessInfos, XmlRoundTrip)

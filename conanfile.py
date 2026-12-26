@@ -97,6 +97,7 @@ class LLAConan(ConanFile):
             self.cpp_info.libs.append('llacommon')
             self.cpp_info.libs.append('logicalaccess-cryptolib')
             self.cpp_info.libs.append('iso7816readers')
+            self.cpp_info.libs.append('calypsocards')
             self.cpp_info.libs.append('cps3cards')
             self.cpp_info.libs.append('desfirecards')
             self.cpp_info.libs.append('mifarecards')
@@ -121,6 +122,7 @@ class LLAConan(ConanFile):
         # Linux / Windows common plugins.
         self.cpp_info.libs.append('llacommon')
         self.cpp_info.libs.append('logicalaccess-cryptolib')
+        self.cpp_info.libs.append('calypsocards')
         self.cpp_info.libs.append('cps3cards')
         self.cpp_info.libs.append('deisterreaders')
         self.cpp_info.libs.append('desfirecards')

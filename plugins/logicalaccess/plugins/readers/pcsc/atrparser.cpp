@@ -1,5 +1,7 @@
 #include <logicalaccess/plugins/readers/pcsc/atrparser.hpp>
 #include <logicalaccess/bufferhelper.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <algorithm>
 #include <logicalaccess/myexception.hpp>
@@ -106,6 +108,10 @@ std::string ATRParser::parse(bool ignore_reader_type,
     auto atr = check_hardcoded(ignore_reader_type, reader_type);
     if (atr != "UNKNOWN")
         return atr;
+    if (CalypsoSAMChip::isCalypsoSAMATR(atr_))
+        return CHIP_CALYPSOSAM;
+    if (CalypsoApplication::isCalypsoATR(atr_))
+        return CHIP_CALYPSO;
     atr = check_from_atr();
     if (atr != "UNKNOWN")
         return atr;

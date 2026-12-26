@@ -122,6 +122,16 @@ bool SignatureHelper::verify_ecdsa_secp224r1(const std::vector<unsigned char> &d
                                              const std::vector<unsigned char> &signature,
                                              const std::vector<unsigned char> &pubkey)
 {
+    return verify_ecdsa("secp224r1", data, signature, pubkey);
+}
+
+bool SignatureHelper::verify_ecdsa(const std::string &curve,
+                                   const std::vector<unsigned char> &data,
+                                   const std::vector<unsigned char> &signature,
+                                   const std::vector<unsigned char> &pubkey)
+{
+    // r and s are as long as the coordinates of the public key.
+    const size_t size = pubkey.empty() ? 0 : (pubkey.size() - 1) / 2;
     bool ret = true;
     EVP_PKEY_CTX *ctx;
     EVP_PKEY *pkey = NULL;
@@ -129,7 +139,7 @@ bool SignatureHelper::verify_ecdsa_secp224r1(const std::vector<unsigned char> &d
     OSSL_PARAM *params = NULL;
     param_bld = OSSL_PARAM_BLD_new();
     if (param_bld != NULL
-        && OSSL_PARAM_BLD_push_utf8_string(param_bld, OSSL_PKEY_PARAM_GROUP_NAME, "secp224r1", 0)
+        && OSSL_PARAM_BLD_push_utf8_string(param_bld, OSSL_PKEY_PARAM_GROUP_NAME, curve.c_str(), 0)
         && OSSL_PARAM_BLD_push_octet_string(param_bld, OSSL_PKEY_PARAM_PUB_KEY, pubkey.data(), pubkey.size()))
     {
         params = OSSL_PARAM_BLD_to_param(param_bld);
@@ -167,11 +177,11 @@ bool SignatureHelper::verify_ecdsa_secp224r1(const std::vector<unsigned char> &d
     else
     {
         ByteVector sig;
-        if (signature.size() == 56) // raw format
+        if (size != 0 && signature.size() == 2 * size) // raw format
         {
             // Convert to asn1 format
-            const auto r = toDERInteger(signature.begin(), signature.begin() + 28);
-            const auto s = toDERInteger(signature.begin() + 28, signature.end());
+            const auto r = toDERInteger(signature.begin(), signature.begin() + size);
+            const auto s = toDERInteger(signature.begin() + size, signature.end());
             sig.push_back(0x30); // SEQUENCE tag
             sig.push_back(static_cast<unsigned char>(r.size() + s.size())); // length
             sig.insert(sig.end(), r.begin(), r.end());
@@ -184,7 +194,7 @@ bool SignatureHelper::verify_ecdsa_secp224r1(const std::vector<unsigned char> &d
         else
         {
             LOG(LogLevel::ERRORS) << "Unexpected signature size {" << signature.size() << "}. "
-                                  << "It should either be 56 (raw format) or an asn1 sequence.";
+                                  << "It should either be " << 2 * size << " (raw format) or an asn1 sequence.";
             ret = false;
         }
 

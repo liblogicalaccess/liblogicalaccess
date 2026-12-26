@@ -1,6 +1,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev3iso7816commands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev2crypto.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
+#include <logicalaccess/plugins/cards/desfire/securedynamicmessaging.hpp>
 
 namespace logicalaccess
 {
@@ -328,61 +329,27 @@ void DESFireEV3ISO7816Commands::changeFileSettings(unsigned char fileno, Encrypt
     {
         fileOpt |= 0x40;
 
-        unsigned char sdmOpt = 0x00 |
-            (sdmVCUID ? 0x80 : 0x00) |
-            (sdmReadCtr ? 0x40 : 0x00) |
-            (sdmReadCtrLimit ? 0x20 : 0x00) |
-            (sdmEncFileData ? 0x10 : 0x00) |
-            (asciiEncoding ? 0x01 : 0x00);
-        command.push_back(sdmOpt);
-        ar = AccessRightsInMemory(sdmAccessRights);
-        BufferHelper::setUShort(command, ar);
+        SDMConfiguration sdm;
+        sdm.mirrorUID         = sdmVCUID;
+        sdm.mirrorReadCounter = sdmReadCtr;
+        sdm.limitReadCounter  = sdmReadCtrLimit;
+        sdm.encryptFileData   = sdmEncFileData;
+        sdm.asciiEncoding     = asciiEncoding;
+        sdm.metaReadKey       = sdmAccessRights.readAccess;
+        sdm.fileReadKey       = sdmAccessRights.writeAccess;
+        sdm.signatureKey      = sdmAccessRights.readAndWriteAccess;
+        sdm.counterReadKey    = sdmAccessRights.changeAccess;
+        sdm.uidOffset         = vcuidOffset;
+        sdm.readCounterOffset = sdmReadCtrOffset;
+        sdm.piccDataOffset    = piccDataOffset;
+        sdm.macInputOffset    = sdmMacInputOffset;
+        sdm.encOffset         = sdmEncOffset;
+        sdm.encLength         = sdmEncLength;
+        sdm.macOffset         = sdmMacOffset;
+        sdm.readCounterLimit  = sdmReadCtrLimitValue;
 
-        if (sdmVCUID && sdmAccessRights.readAccess == 0x0E) // SDMMetaRead
-        {
-            command.push_back(static_cast<unsigned char>(vcuidOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((vcuidOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((vcuidOffset & 0xffffff) >> 16));
-        }
-        if (sdmReadCtr && sdmAccessRights.readAccess == 0x0E) // SDMMetaRead
-        {
-            command.push_back(static_cast<unsigned char>(sdmReadCtrOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmReadCtrOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmReadCtrOffset & 0xffffff) >> 16));
-        }
-        if (sdmAccessRights.readAccess != 0x0E && sdmAccessRights.readAccess != 0x0F) // SDMMetaRead
-        {
-            command.push_back(static_cast<unsigned char>(piccDataOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((piccDataOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((piccDataOffset & 0xffffff) >> 16));
-        }
-        if (sdmAccessRights.writeAccess != 0x0F) // SDMFileRead
-        {
-            command.push_back(static_cast<unsigned char>(sdmMacInputOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmMacInputOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmMacInputOffset & 0xffffff) >> 16));
-        }
-        if (sdmEncFileData && sdmAccessRights.writeAccess != 0x0F) // SDMFileRead
-        {
-            command.push_back(static_cast<unsigned char>(sdmEncOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmEncOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmEncOffset & 0xffffff) >> 16));
-            command.push_back(static_cast<unsigned char>(sdmEncLength & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmEncLength & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmEncLength & 0xffffff) >> 16));
-        }
-        if (sdmAccessRights.writeAccess != 0x0F) // SDMFileRead
-        {
-            command.push_back(static_cast<unsigned char>(sdmMacOffset & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmMacOffset & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmMacOffset & 0xffffff) >> 16));
-        }
-        if (sdmReadCtrLimit)
-        {
-            command.push_back(static_cast<unsigned char>(sdmReadCtrLimitValue & 0xff));
-            command.push_back(static_cast<unsigned char>((sdmReadCtrLimitValue & 0xffff) >> 8));
-            command.push_back(static_cast<unsigned char>((sdmReadCtrLimitValue & 0xffffff) >> 16));
-        }
+        const ByteVector encoded = sdm.encode();
+        command.insert(command.end(), encoded.begin(), encoded.end());
     }
 
     if (tmcLimit > 0)

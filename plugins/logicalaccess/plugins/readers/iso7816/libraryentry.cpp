@@ -11,6 +11,7 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/nedapmobileaccessiso7816commands.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirechip.hpp>
 #include <logicalaccess/plugins/readers/iso7816/lla_readers_iso7816_api.hpp>
+#include <logicalaccess/plugins/readers/iso7816/calypsosamkeystoragecontext.hpp>
 #include <logicalaccess/plugins/readers/iso7816/samkeystoragecontext.hpp>
 
 extern "C" {
@@ -123,6 +124,15 @@ getSAMKeyStorageContext(std::shared_ptr<logicalaccess::KeyStorageContext> *conte
     if (context != nullptr)
     {
         *context = std::make_shared<logicalaccess::SAMKeyStorageContext>();
+    }
+}
+
+LLA_READERS_ISO7816_API void
+getCalypsoSAMKeyStorageContext(std::shared_ptr<logicalaccess::KeyStorageContext> *context)
+{
+    if (context != nullptr)
+    {
+        *context = std::make_shared<logicalaccess::CalypsoSAMKeyStorageContext>();
     }
 }
 }

@@ -205,8 +205,11 @@ void parseSDM(const ByteVector &data, std::size_t &offset, DESFireCommands::SDMS
     settings.accessRights[0] = static_cast<unsigned char>(sdmAccessRights & 0xFFU);
     settings.accessRights[1] = static_cast<unsigned char>((sdmAccessRights >> 8U) & 0xFFU);
 
-    const unsigned char sdmMetaRead = static_cast<unsigned char>((sdmAccessRights >> 8U) & 0x0FU);
-    const unsigned char sdmFileRead = static_cast<unsigned char>((sdmAccessRights >> 12U) & 0x0FU);
+    const unsigned char sdmMetaRead = static_cast<unsigned char>((sdmAccessRights >> 12U) & 0x0FU);
+    const unsigned char sdmFileRead = static_cast<unsigned char>((sdmAccessRights >> 8U) & 0x0FU);
+    // NTAG X DNA signs with an ECC key instead of a MAC, always 0xF for the other cards.
+    const unsigned char sdmFileRead2 = static_cast<unsigned char>((sdmAccessRights >> 4U) & 0x0FU);
+    const bool authenticated         = sdmFileRead != 0x0FU || sdmFileRead2 != 0x0FU;
 
     if ((settings.options & 0x80U) != 0U && sdmMetaRead == 0x0EU)
     {
@@ -232,7 +235,7 @@ void parseSDM(const ByteVector &data, std::size_t &offset, DESFireCommands::SDMS
         settings.hasGpioStatusOffset = true;
     }
 
-    if (sdmFileRead != 0x0FU)
+    if (authenticated)
     {
         writeUInt24LE(settings.sdmMacInputOffset, readUInt24LE(data, offset));
         settings.hasSdmMacInputOffset = true;
@@ -246,7 +249,7 @@ void parseSDM(const ByteVector &data, std::size_t &offset, DESFireCommands::SDMS
         settings.hasSdmEncLength = true;
     }
 
-    if (sdmFileRead != 0x0FU)
+    if (authenticated)
     {
         writeUInt24LE(settings.sdmMacOffset, readUInt24LE(data, offset));
         settings.hasSdmMacOffset = true;
@@ -400,6 +403,9 @@ DESFireCommands::DESFireCardVersion DESFireISO7816Commands::getVersion()
 {
     constexpr std::size_t VERSION_FRAME_SIZE       = 7;
     constexpr std::size_t MANUFACTURING_FRAME_SIZE = 14;
+    // The identifier has its format and its length before it, if it isn't a 7-byte one.
+    constexpr std::size_t LONG_UID_SIZE                 = 10;
+    constexpr std::size_t LONG_MANUFACTURING_FRAME_SIZE = 19;
 
     DESFireCardVersion dataVersion{};
 
@@ -431,10 +437,20 @@ DESFireCommands::DESFireCardVersion DESFireISO7816Commands::getVersion()
 
     result = transmit(DF_INS_ADDITIONAL_FRAME);
 
-    if (result.getData().size() != MANUFACTURING_FRAME_SIZE || result.getSW2() != 0x00)
+    if (result.getSW2() != 0x00)
         return dataVersion;
 
-    const auto &data = result.getData();
+    ByteVector data = result.getData();
+    if (data.size() == LONG_MANUFACTURING_FRAME_SIZE && data[1] == LONG_UID_SIZE)
+    {
+        dataVersion.manufacturing.uid.assign(data.begin() + 2, data.begin() + 2 + LONG_UID_SIZE);
+        dataVersion.manufacturing.batchNo.assign(data.begin() + 12, data.begin() + 17);
+        dataVersion.manufacturing.cwProd   = data[17];
+        dataVersion.manufacturing.yearProd = data[18];
+        return dataVersion;
+    }
+    if (data.size() != MANUFACTURING_FRAME_SIZE)
+        return dataVersion;
 
     dataVersion.manufacturing.uid.assign(data.begin(), data.begin() + 7);
     dataVersion.manufacturing.batchNo.assign(data.begin() + 7, data.begin() + 12);

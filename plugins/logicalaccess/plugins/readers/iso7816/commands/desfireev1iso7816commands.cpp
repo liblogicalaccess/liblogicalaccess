@@ -1070,9 +1070,21 @@ DESFireCommands::DESFireCardVersion DESFireEV1ISO7816Commands::getVersion()
     if (!validateAndAccumulate(result, MANUFACTURING_FRAME_SIZE, 0x00))
         return dataVersion;
 
-    const ByteVector &manufacturingData = result.getData();
+    ByteVector manufacturingData = result.getData();
 
-    dataVersion.manufacturing.uid.assign(manufacturingData.begin(), manufacturingData.begin() + 7);
+    // The identifier has its format and its length before it, if it isn't a 7-byte one.
+    constexpr std::size_t LONG_UID_SIZE                 = 10;
+    constexpr std::size_t LONG_MANUFACTURING_FRAME_SIZE = 19;
+    if (manufacturingData.size() >= LONG_MANUFACTURING_FRAME_SIZE && manufacturingData[1] == LONG_UID_SIZE)
+    {
+        const auto uid = manufacturingData.begin() + 2;
+        dataVersion.manufacturing.uid.assign(uid, uid + LONG_UID_SIZE);
+        // Then the rest is as after a 7-byte one
+        manufacturingData.erase(manufacturingData.begin(), manufacturingData.begin() + 5);
+    }
+    else
+        dataVersion.manufacturing.uid.assign(manufacturingData.begin(), manufacturingData.begin() + 7);
+
     dataVersion.manufacturing.batchNo.assign(manufacturingData.begin() + 7, manufacturingData.begin() + 12);
     dataVersion.manufacturing.cwProd = manufacturingData[12];
     dataVersion.manufacturing.yearProd = manufacturingData[13];

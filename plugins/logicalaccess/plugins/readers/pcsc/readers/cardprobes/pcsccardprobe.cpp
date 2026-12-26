@@ -4,13 +4,32 @@
 #include <algorithm>
 
 #include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirecommands.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfirelightchip.hpp>
+#include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
+#include <logicalaccess/plugins/cards/ntagdna/ntag424dnachip.hpp>
+#include <logicalaccess/plugins/cards/ntagdna/ntagxdnachip.hpp>
 #include <logicalaccess/plugins/cards/mifare/mifarecommands.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightccommands.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
 
 using namespace logicalaccess;
+
+namespace
+{
+/// Hardware types of the cards with the commands of DESFire but versions of their own.
+constexpr int HARDWARE_NTAG          = 0x04;
+constexpr int HARDWARE_DESFIRE_LIGHT = 0x08;
+
+bool isDESFireFamily(const PCSCCardProbe::DESFireVersionInfo &version)
+{
+    return version.hardwareType != HARDWARE_NTAG &&
+           version.hardwareType != HARDWARE_DESFIRE_LIGHT;
+}
+}
 
 PCSCCardProbe::PCSCCardProbe(ReaderUnit *ru)
     : CardProbe(ru)
@@ -99,11 +118,24 @@ PCSCCardProbe::DESFireVersionInfo PCSCCardProbe::probe_desfire_version()
             EXCEPTION_ASSERT_WITH_LOG(desfire_command != nullptr,
                 LibLogicalAccessException, "Failed to create DESFire commands while retrieving the card version.");
 
-            desfire_command->selectApplication(0x00);
+            try
+            {
+                desfire_command->selectApplication(0x00);
+            }
+            catch (const CardException &e)
+            {
+                // The DESFire Light and the NTAG DNA don't have this command. After the
+                // reset, the card level is already selected.
+                if (e.error_code() != CardException::FUNCTION_NOT_SUPPORTED)
+                    throw;
+            }
             const auto cardVersion = desfire_command->getVersion();
 
             return DESFireVersionInfo {
+                cardVersion.hardware.type,
+                cardVersion.hardware.subtype,
                 cardVersion.hardware.majorVersion,
+                cardVersion.hardware.storageSize,
                 cardVersion.software.majorVersion,
                 cardVersion.manufacturing.uid
             };
@@ -144,12 +176,44 @@ PCSCCardProbe::DESFireVersionInfo PCSCCardProbe::probe_desfire_version()
     return {};
 }
 
+std::string PCSCCardProbe::desfire_card_type(const DESFireVersionInfo &version)
+{
+    if (version.hardwareType == HARDWARE_DESFIRE_LIGHT)
+        return CHIP_DESFIRE_LIGHT;
+
+    if (version.hardwareType == HARDWARE_NTAG)
+    {
+        // Not the same generation: 8 kB or 16 kB, for 416 bytes in a NTAG 424 DNA
+        constexpr int STORAGE_8KB = 0x1A;
+        if (version.hardwareStorageSize >= STORAGE_8KB)
+            return CHIP_NTAGXDNA;
+
+        constexpr int NTAG_424_DNA = 0x30;
+        if (version.hardwareMajorVersion != NTAG_424_DNA)
+            return "";
+        const bool tagTamper = (version.hardwareSubtype & 0x0F) == 0x08;
+        return tagTamper ? CHIP_NTAG424DNA_TT : CHIP_NTAG424DNA;
+    }
+
+    constexpr int DUOX = 0xA0;
+    if (version.hardwareMajorVersion == DUOX)
+        return CHIP_DUOX;
+
+    switch (version.softwareMajorVersion)
+    {
+    case 1: return CHIP_DESFIRE_EV1;
+    case 2: return CHIP_DESFIRE_EV2;
+    case 3: return CHIP_DESFIRE_EV3;
+    default: return "";
+    }
+}
+
 bool PCSCCardProbe::is_desfire_ev1(std::vector<uint8_t> *uid)
 {
     LLA_LOG_CTX("Probe::is_desfire_ev1");
     const auto version = get_desfire_version();
 
-    if (version.softwareMajorVersion != 1)
+    if (!isDESFireFamily(version) || version.softwareMajorVersion != 1)
         return false;
 
     if (uid != nullptr)
@@ -163,7 +227,7 @@ bool PCSCCardProbe::is_desfire_ev2(std::vector<uint8_t> *uid)
     LLA_LOG_CTX("Probe::is_desfire_ev2");
     const auto version = get_desfire_version();
 
-    if (version.softwareMajorVersion != 2)
+    if (!isDESFireFamily(version) || version.softwareMajorVersion != 2)
         return false;
 
     if (uid != nullptr)
@@ -177,7 +241,7 @@ bool PCSCCardProbe::is_desfire_ev3(std::vector<uint8_t> *uid)
     LLA_LOG_CTX("Probe::is_desfire_ev3");
     const auto version = get_desfire_version();
 
-    if (version.softwareMajorVersion != 3)
+    if (!isDESFireFamily(version) || version.softwareMajorVersion != 3)
         return false;
 
     if (uid != nullptr)
@@ -243,6 +307,32 @@ bool PCSCCardProbe::get_mifare_ultralight_version(MifareUltralightVersion &versi
             reset_after_failure();
         return false;
     }
+}
+
+bool PCSCCardProbe::is_calypso()
+{
+    LLA_LOG_CTX("Probe::is_calypso");
+    const std::vector<ByteVector> names = {{0x31, 0x54, 0x49, 0x43, 0x2E},
+                                           {0xA0, 0x00, 0x00, 0x02, 0x91}};
+    for (const auto &name : names)
+    {
+        try
+        {
+            const auto chip = reader_unit_->createChip(CHIP_CALYPSO);
+            const auto commands =
+                std::dynamic_pointer_cast<CalypsoCommands>(chip->getCommands());
+            if (!commands)
+                return false;
+            commands->selectApplication(name);
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            LOG(LogLevel::INFOS) << "No Calypso application : " << e.what();
+        }
+    }
+    reset_after_failure();
+    return false;
 }
 
 bool PCSCCardProbe::is_mifare_plus()

@@ -19,7 +19,8 @@ typedef enum {
     KST_READER_MEMORY   = 0x01, /**< Key stored in reader memory */
     KST_SAM             = 0x02, /**< Key stored in SAM */
     KST_PKCS            = 0x04, /**< Key store in PKCS#11 */
-    KST_TPM             = 0x05  /**< Key stored in a TPM 2.0 */
+    KST_TPM             = 0x05, /**< Key stored in a TPM 2.0 */
+    KST_CALYPSO_SAM     = 0x06  /**< Key stored in a Calypso SAM */
 } KeyStorageType;
 
 /**

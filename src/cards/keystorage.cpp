@@ -6,6 +6,7 @@
 
 #include <logicalaccess/myexception.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <logicalaccess/cards/calypsosamkeystorage.hpp>
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
@@ -89,6 +90,8 @@ std::shared_ptr<KeyStorage> KeyStorage::getKeyStorageFromType(KeyStorageType kst
     case KST_PKCS: ret.reset(new PKCSKeyStorage()); break;
 
     case KST_TPM: ret.reset(new TPMKeyStorage()); break;
+
+    case KST_CALYPSO_SAM: ret.reset(new CalypsoSAMKeyStorage()); break;
     }
 
     return ret;

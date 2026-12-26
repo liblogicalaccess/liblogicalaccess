@@ -8,6 +8,7 @@ component, and the library then only knows where it is:
 | Computer memory | `ComputerMemoryKeyStorage` | In the `Key` object |
 | Reader memory | `ReaderMemoryKeyStorage` | In the reader |
 | SAM | `SAMKeyStorage` | In a NXP MIFARE SAM |
+| Calypso SAM | `CalypsoSAMKeyStorage` | In a SAM for Calypso cards |
 | PKCS#11 | `PKCSKeyStorage` | In a PKCS#11 token, such as an HSM |
 | TPM | `TPMKeyStorage` | In the TPM of a Windows computer |
 
@@ -35,6 +36,33 @@ the SAM without a name, for these commands only.
 The SAM settings of configurations saved by previous versions are loaded into a
 context without a name. They are then saved in the new format, which previous
 versions cannot read.
+
+## Calypso SAM key storage
+
+The files of a Calypso card are changed in a secure session, which needs a Calypso SAM. Add a
+`CalypsoSAMKeyStorageContext` for it, next to a NXP SAM if there is one:
+
+```cpp
+auto sam = std::make_shared<CalypsoSAMKeyStorageContext>();
+sam->setSAMReaderName("My Calypso SAM reader");
+readerUnit->getConfiguration()->getKeyStorageContexts()->add(sam);
+```
+
+Then open a session on the card. All its changes are done when it closes, or none of them:
+
+```cpp
+auto calypso = std::dynamic_pointer_cast<CalypsoChip>(chip)->getCalypsoCommands();
+calypso->selectApplication(aid);
+calypso->openSecureSession(CalypsoKeyLevel::DEBIT);
+calypso->updateRecord(sfi, 1, data);
+calypso->closeSecureSession();
+```
+
+`CalypsoSAMKeyStorage` is only needed to use a context with a name, or to set the type and the
+version of the key (KIF and KVC): most cards tell them, except the oldest ones. If they are
+set, a card that tells other ones is refused. It holds no key.
+
+Stored value, PIN codes, encrypted sessions and public key authentication are not supported.
 
 ## PKCS#11 key storage
 

@@ -400,6 +400,16 @@ ByteVector DESFireEV2ISO7816Commands::handleReadData(unsigned char err,
     return ret;
 }
 
+size_t DESFireEV2ISO7816Commands::getWriteFrameLength() const
+{
+    return DESFIREEV1_CLEAR_DATA_LENGTH_CHUNK - 8;
+}
+
+unsigned char DESFireEV2ISO7816Commands::getCardInstruction(unsigned char cmd) const
+{
+    return cmd;
+}
+
 void DESFireEV2ISO7816Commands::handleWriteData(unsigned char cmd,
                                                 const ByteVector &parameters,
                                                 const ByteVector &data,
@@ -411,7 +421,7 @@ void DESFireEV2ISO7816Commands::handleWriteData(unsigned char cmd,
         return DESFireEV1ISO7816Commands::handleWriteData(cmd, parameters, data, mode);
 
     ByteVector command;
-    size_t DESFIRE_EV1_CLEAR_DATA_LENGTH_CHUNK = (DESFIREEV1_CLEAR_DATA_LENGTH_CHUNK - 8);
+    const size_t DESFIRE_EV1_CLEAR_DATA_LENGTH_CHUNK = getWriteFrameLength();
 
     crypto->initBuf();
 

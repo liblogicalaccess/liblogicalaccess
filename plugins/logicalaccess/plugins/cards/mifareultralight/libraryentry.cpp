@@ -2,6 +2,7 @@
 #include <memory>
 #include <logicalaccess/dynlibrary/pluginobjectinfo.hpp>
 #include <logicalaccess/readerproviders/readerprovider.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightaeschip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightchip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightev1chip.hpp>
@@ -48,6 +49,15 @@ getNTAG21xChip(std::shared_ptr<logicalaccess::Chip> *chip)
     }
 }
 
+LLA_CARDS_MIFAREULTRALIGHT_API void
+getMifareUltralightAESChip(std::shared_ptr<logicalaccess::Chip> *chip)
+{
+    if (chip != nullptr)
+    {
+        *chip = std::make_shared<logicalaccess::MifareUltralightAESChip>();
+    }
+}
+
 LLA_CARDS_MIFAREULTRALIGHT_API bool getChipInfoAt(unsigned int index, char *chipname,
                                                   size_t chipnamelen, void **getterfct)
 {
@@ -55,7 +65,8 @@ LLA_CARDS_MIFAREULTRALIGHT_API bool getChipInfoAt(unsigned int index, char *chip
         {CHIP_MIFAREULTRALIGHT, &getMifareUltralightChip},
         {CHIP_MIFAREULTRALIGHTC, &getMifareUltralightCChip},
         {CHIP_MIFAREULTRALIGHTEV1, &getMifareUltralightEV1Chip},
-        {CHIP_NTAG21X, &getNTAG21xChip}};
+        {CHIP_NTAG21X, &getNTAG21xChip},
+        {CHIP_MIFAREULTRALIGHTAES, &getMifareUltralightAESChip}};
     return logicalaccess::getPluginObjectInfoAt(objects, index, chipname, chipnamelen, getterfct);
 }
 }

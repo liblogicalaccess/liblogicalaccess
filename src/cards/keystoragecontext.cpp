@@ -49,9 +49,10 @@ std::shared_ptr<KeyStorageContext> KeyStorageContext::createFromType(KeyStorageT
         return std::make_shared<PKCSKeyStorageContext>();
     if (type == KST_TPM)
         return std::make_shared<TPMKeyStorageContext>();
-    if (type == KST_SAM)
+    if (type == KST_SAM || type == KST_CALYPSO_SAM)
     {
-        const auto context = LibraryManager::getInstance()->getKeyStorageContext("SAM");
+        const auto context = LibraryManager::getInstance()->getKeyStorageContext(
+            type == KST_SAM ? "SAM" : "CalypsoSAM");
         EXCEPTION_ASSERT_WITH_LOG(context, LibLogicalAccessException,
                                   "Cannot use a SAM: the ISO7816 reader plugin is missing.");
         return context;

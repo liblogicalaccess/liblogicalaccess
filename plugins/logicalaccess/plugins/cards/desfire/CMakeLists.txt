@@ -8,6 +8,7 @@ endif ()
 
 set(HEADER_RELATIVE_INSTALL_DIR "include/logicalaccess/plugins/cards/desfire")
 set(DUOX_HEADER_INSTALL_DIR "include/logicalaccess/plugins/cards/duox")
+set(NTAGDNA_HEADER_INSTALL_DIR "include/logicalaccess/plugins/cards/ntagdna")
 
 file(GLOB_RECURSE SRCS *.cpp)
 file(GLOB_RECURSE INCLUDE *.hpp)
@@ -15,12 +16,17 @@ file(GLOB_RECURSE INCLUDE *.hpp)
 file(GLOB_RECURSE DUOX_SRCS ../duox/*.cpp)
 file(GLOB_RECURSE DUOX_INCLUDE ../duox/*.hpp)
 
+file(GLOB_RECURSE NTAGDNA_SRCS ../ntagdna/*.cpp)
+file(GLOB_RECURSE NTAGDNA_INCLUDE ../ntagdna/*.hpp)
+
 add_library(desfirecards
         SHARED
         ${SRCS}
         ${INCLUDE}
         ${DUOX_SRCS}
         ${DUOX_INCLUDE}
+        ${NTAGDNA_SRCS}
+        ${NTAGDNA_INCLUDE}
         ${LLA_RESOURCE_RC})
 
 SET_TARGET_PROPERTIES(desfirecards PROPERTIES VERSION ${LIBLOGICALACCESS_VERSION_STRING})
@@ -38,6 +44,7 @@ endif ()
 # Install public headers
 install(FILES ${INCLUDE} DESTINATION ${HEADER_RELATIVE_INSTALL_DIR})
 install(FILES ${DUOX_INCLUDE} DESTINATION ${DUOX_HEADER_INSTALL_DIR})
+install(FILES ${NTAGDNA_INCLUDE} DESTINATION ${NTAGDNA_HEADER_INSTALL_DIR})
 
 # Install library
 install(TARGETS desfirecards

@@ -7,17 +7,15 @@
 
 #include <logicalaccess/cards/samchip.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfirekey.hpp>
 #include <logicalaccess/plugins/cards/samav/samav2keystorage.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav1iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/samav2iso7816commands.hpp>
-#include <logicalaccess/plugins/readers/iso7816/iso7816readerprovider.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunit.hpp>
 
 #include <boost/property_tree/ptree.hpp>
-
-#include <algorithm>
 
 namespace logicalaccess
 {
@@ -40,7 +38,7 @@ class ContextSAMKeyStorage : public SAMAV2KeyStorage
 }
 
 SAMKeyStorageContext::SAMKeyStorageContext(std::string name)
-    : KeyStorageContext(std::move(name), true)
+    : SAMReaderKeyStorageContext(std::move(name))
 {
 }
 
@@ -52,16 +50,6 @@ std::string SAMKeyStorageContext::getSAMType() const
 void SAMKeyStorageContext::setSAMType(const std::string &type)
 {
     type_ = type;
-}
-
-std::string SAMKeyStorageContext::getSAMReaderName() const
-{
-    return readerName_;
-}
-
-void SAMKeyStorageContext::setSAMReaderName(const std::string &name)
-{
-    readerName_ = name;
 }
 
 std::shared_ptr<DESFireKey> SAMKeyStorageContext::getSAMUnlockKey() const
@@ -80,26 +68,6 @@ void SAMKeyStorageContext::setSAMUnlockKey(std::shared_ptr<DESFireKey> key, unsi
     unlockKeyNo_ = keyNo;
 }
 
-bool SAMKeyStorageContext::getCheckSAMReaderIsAvailable() const
-{
-    return checkReader_;
-}
-
-void SAMKeyStorageContext::setCheckSAMReaderIsAvailable(bool check)
-{
-    checkReader_ = check;
-}
-
-bool SAMKeyStorageContext::getAutoConnectToSAMReader() const
-{
-    return autoConnect_;
-}
-
-void SAMKeyStorageContext::setAutoConnectToSAMReader(bool autoConnect)
-{
-    autoConnect_ = autoConnect;
-}
-
 bool SAMKeyStorageContext::getUseSAMAuthenticateHost() const
 {
     return useAuthenticateHost_;
@@ -110,74 +78,34 @@ void SAMKeyStorageContext::setUseSAMAuthenticateHost(bool useAuthenticateHost)
     useAuthenticateHost_ = useAuthenticateHost;
 }
 
-std::shared_ptr<ISO7816ReaderProvider> SAMKeyStorageContext::getReaderProvider() const
-{
-    return provider_.lock();
-}
-
-void SAMKeyStorageContext::setReaderProvider(std::shared_ptr<ISO7816ReaderProvider> provider)
-{
-    provider_ = provider;
-}
-
 bool SAMKeyStorageContext::isOpen() const
 {
     return chip_ != nullptr;
 }
 
-std::shared_ptr<ISO7816ReaderUnit> SAMKeyStorageContext::findReaderUnit() const
-{
-    const auto provider = provider_.lock();
-    if (checkReader_)
-    {
-        EXCEPTION_ASSERT_WITH_LOG(!readerName_.empty(), LibLogicalAccessException,
-                                  "SAM type specified without specifying SAM Reader Name");
-        EXCEPTION_ASSERT_WITH_LOG(provider, LibLogicalAccessException,
-                                  "An ISO7816 reader provider is required to use a SAM.");
-        const auto readers = provider->getReaderList();
-        EXCEPTION_ASSERT_WITH_LOG(readers.size() >= 2, LibLogicalAccessException,
-                                  "Not Enough reader on the system to use SAM");
-        const bool found = std::any_of(readers.begin(), readers.end(),
-                                       [this](const std::shared_ptr<ReaderUnit> &reader) {
-                                           return reader->getName() == readerName_;
-                                       });
-        EXCEPTION_ASSERT_WITH_LOG(found, LibLogicalAccessException,
-                                  "The SAM Reader specified has not been find.");
-    }
-
-    if (readerUnit_ && (!checkReader_ || readerUnit_->getName() == readerName_))
-        return readerUnit_;
-
-    EXCEPTION_ASSERT_WITH_LOG(provider, LibLogicalAccessException,
-                              "An ISO7816 reader provider is required to use a SAM.");
-    return provider->createReaderUnit(readerName_);
-}
-
 void SAMKeyStorageContext::open()
 {
-    if (type_ == "SAM_NONE")
-        return;
+    if (type_ != "SAM_NONE")
+        SAMReaderKeyStorageContext::open();
+}
 
-    chip_.reset();
-    const auto readerUnit = findReaderUnit();
-    if (autoConnect_)
-    {
-        readerUnit->connectToReader();
-        if (!clientContext_.empty())
-            readerUnit->setContext(clientContext_);
-    }
+void SAMKeyStorageContext::close()
+{
+    if (type_ != "SAM_NONE")
+        SAMReaderKeyStorageContext::close();
+}
 
-    EXCEPTION_ASSERT_WITH_LOG(readerUnit->waitInsertion(1), LibLogicalAccessException,
-                              "No SAM detected on the reader");
-    readerUnit->connect();
-
-    const auto chip = readerUnit->getSingleChip();
-    EXCEPTION_ASSERT_WITH_LOG(type_ == "SAM_AUTO" || (chip && type_ == chip->getCardType()),
-                              LibLogicalAccessException,
+void SAMKeyStorageContext::setConnectedChip(const std::shared_ptr<Chip> &chip,
+                                            const std::shared_ptr<ISO7816ReaderUnit> &readerUnit)
+{
+    // A Calypso SAM isn't a NXP one: it has its own context.
+    const bool accepted = type_ == "SAM_AUTO"
+                              ? !std::dynamic_pointer_cast<CalypsoSAMChip>(chip)
+                              : chip && type_ == chip->getCardType();
+    EXCEPTION_ASSERT_WITH_LOG(accepted, LibLogicalAccessException,
                               "SAM on the reader is not the same type as selected.");
 
-    chip_       = std::dynamic_pointer_cast<SAMChip>(chip);
-    readerUnit_ = readerUnit;
+    chip_ = std::dynamic_pointer_cast<SAMChip>(chip);
 
     // An HID SE SAM is ready to be used, there is nothing to unlock.
     if (type_ == "SEProcessor")
@@ -191,7 +119,7 @@ void SAMKeyStorageContext::open()
     {
         LOG(LogLevel::ERRORS) << "Cannot unlock the SAM: " << ex.what();
         chip_.reset();
-        readerUnit_.reset();
+        setSAMReaderUnit(nullptr);
         THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
                                  "The SAM Detected is not the SAM waited.");
     }
@@ -200,18 +128,9 @@ void SAMKeyStorageContext::open()
     readerUnit->setOwnSAMContext(std::static_pointer_cast<SAMKeyStorageContext>(shared_from_this()));
 }
 
-void SAMKeyStorageContext::close()
+void SAMKeyStorageContext::resetConnectedChip()
 {
-    if (type_ == "SAM_NONE" || !readerUnit_)
-        return;
-
     chip_.reset();
-    readerUnit_->disconnect();
-    if (autoConnect_)
-    {
-        clientContext_ = readerUnit_->getContext();
-        readerUnit_->disconnectFromReader();
-    }
 }
 
 void SAMKeyStorageContext::unlock(const std::shared_ptr<Chip> &chip) const
@@ -277,35 +196,25 @@ void SAMKeyStorageContext::setSAMChip(std::shared_ptr<SAMChip> chip)
     chip_ = std::move(chip);
 }
 
-std::shared_ptr<ISO7816ReaderUnit> SAMKeyStorageContext::getSAMReaderUnit() const
-{
-    return readerUnit_;
-}
-
-void SAMKeyStorageContext::setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> readerUnit)
-{
-    readerUnit_ = std::move(readerUnit);
-}
-
 // The names of the nodes are the ones that old versions used in the reader configuration.
 void SAMKeyStorageContext::serializeSettings(boost::property_tree::ptree &node)
 {
     node.put("SAMType", type_);
-    node.put("SAMReaderName", readerName_);
+    node.put("SAMReaderName", getSAMReaderName());
     boost::property_tree::ptree keyNode;
     keyNode.put("KeyNo", unlockKeyNo_);
     if (unlockKey_)
         unlockKey_->serialize(keyNode);
     node.add_child("SAMKey", keyNode);
-    node.put("CheckSAMReaderIsAvailable", checkReader_);
-    node.put("AutoConnectToSAMReader", autoConnect_);
+    node.put("CheckSAMReaderIsAvailable", getCheckSAMReaderIsAvailable());
+    node.put("AutoConnectToSAMReader", getAutoConnectToSAMReader());
     node.put("UseSAMAuthenticateHost", useAuthenticateHost_);
 }
 
 void SAMKeyStorageContext::unSerializeSettings(boost::property_tree::ptree &node)
 {
-    type_       = node.get_child("SAMType").get_value<std::string>();
-    readerName_ = node.get_child("SAMReaderName").get_value<std::string>();
+    type_ = node.get_child("SAMType").get_value<std::string>();
+    setSAMReaderName(node.get_child("SAMReaderName").get_value<std::string>());
 
     auto &keyNode = node.get_child("SAMKey");
     unlockKeyNo_  = keyNode.get_child("KeyNo").get_value<unsigned char>();
@@ -324,8 +233,8 @@ void SAMKeyStorageContext::unSerializeSettings(boost::property_tree::ptree &node
         }
     }
 
-    checkReader_         = node.get_child("CheckSAMReaderIsAvailable").get_value<bool>();
-    autoConnect_         = node.get_child("AutoConnectToSAMReader").get_value<bool>();
+    setCheckSAMReaderIsAvailable(node.get_child("CheckSAMReaderIsAvailable").get_value<bool>());
+    setAutoConnectToSAMReader(node.get_child("AutoConnectToSAMReader").get_value<bool>());
     useAuthenticateHost_ = node.get<bool>("UseSAMAuthenticateHost", false);
 }
 
@@ -338,7 +247,7 @@ SAMKeyStorageContext::createFromReaderConfiguration(boost::property_tree::ptree 
     const auto context = std::make_shared<SAMKeyStorageContext>();
     context->unSerializeSettings(node);
     // Old versions always wrote these settings. Keep the ones of a disabled SAM.
-    if (context->type_ == "SAM_NONE" && context->readerName_.empty() && !context->unlockKey_)
+    if (context->type_ == "SAM_NONE" && context->getSAMReaderName().empty() && !context->unlockKey_)
         return nullptr;
     return context;
 }

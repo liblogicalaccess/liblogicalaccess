@@ -1,31 +1,25 @@
 /**
  * \file samkeystoragecontext.hpp
- * \brief Connection to a SAM.
+ * \brief Connection to a NXP SAM.
  */
 
 #ifndef LOGICALACCESS_SAMKEYSTORAGECONTEXT_HPP
 #define LOGICALACCESS_SAMKEYSTORAGECONTEXT_HPP
 
-#include <logicalaccess/cards/keystoragecontext.hpp>
-#include <logicalaccess/plugins/readers/iso7816/lla_readers_iso7816_api.hpp>
+#include <logicalaccess/plugins/readers/iso7816/samreaderkeystoragecontext.hpp>
 
 namespace logicalaccess
 {
-class Chip;
 class DESFireKey;
-class ISO7816ReaderProvider;
-class ISO7816ReaderUnit;
 class SAMChip;
 
 /**
- * \brief Connection to a SAM, used by SAMKeyStorage.
- *
- * Unlike other contexts, it is required by default, and it must be opened before using a key.
+ * \brief Connection to a NXP SAM, or an HID one, used by SAMKeyStorage.
  *
  * Operations that do not depend on a key, such as selecting the application on the SAM, use
  * the context with an empty name.
  */
-class LLA_READERS_ISO7816_API SAMKeyStorageContext : public KeyStorageContext
+class LLA_READERS_ISO7816_API SAMKeyStorageContext : public SAMReaderKeyStorageContext
 {
   public:
     explicit SAMKeyStorageContext(std::string name = "");
@@ -56,12 +50,6 @@ class LLA_READERS_ISO7816_API SAMKeyStorageContext : public KeyStorageContext
     void setSAMType(const std::string &type);
 
     /**
-     * \brief The name of the reader of the SAM.
-     */
-    std::string getSAMReaderName() const;
-    void setSAMReaderName(const std::string &name);
-
-    /**
      * \brief The key used to unlock the SAM, or to authenticate the host. It also checks that
      * the SAM is the expected one.
      */
@@ -70,31 +58,10 @@ class LLA_READERS_ISO7816_API SAMKeyStorageContext : public KeyStorageContext
     void setSAMUnlockKey(std::shared_ptr<DESFireKey> key, unsigned char keyNo);
 
     /**
-     * \brief Check that the SAM reader is available before use. True by default. This should
-     * be disabled for network-based readers.
-     */
-    bool getCheckSAMReaderIsAvailable() const;
-    void setCheckSAMReaderIsAvailable(bool check);
-
-    /**
-     * \brief Connect to the SAM reader when opening the context. True by default.
-     */
-    bool getAutoConnectToSAMReader() const;
-    void setAutoConnectToSAMReader(bool autoConnect);
-
-    /**
      * \brief Use AuthenticateHost instead of Unlock. False by default.
      */
     bool getUseSAMAuthenticateHost() const;
     void setUseSAMAuthenticateHost(bool useAuthenticateHost);
-
-    /**
-     * \brief The provider that creates the SAM reader. It is not kept alive.
-     *
-     * An ISO7816 reader unit gives its own to the contexts of its configuration that have none.
-     */
-    std::shared_ptr<ISO7816ReaderProvider> getReaderProvider() const;
-    void setReaderProvider(std::shared_ptr<ISO7816ReaderProvider> provider);
 
     /**
      * \brief Connect to the SAM and unlock it, even if it is already connected.
@@ -118,9 +85,6 @@ class LLA_READERS_ISO7816_API SAMKeyStorageContext : public KeyStorageContext
     std::shared_ptr<SAMChip> getSAMChip() const;
     void setSAMChip(std::shared_ptr<SAMChip> chip);
 
-    std::shared_ptr<ISO7816ReaderUnit> getSAMReaderUnit() const;
-    void setSAMReaderUnit(std::shared_ptr<ISO7816ReaderUnit> readerUnit);
-
     /**
      * \brief Unlock a SAM, or authenticate the host, with the settings of this context.
      */
@@ -130,23 +94,17 @@ class LLA_READERS_ISO7816_API SAMKeyStorageContext : public KeyStorageContext
     void serializeSettings(boost::property_tree::ptree &node) override;
     void unSerializeSettings(boost::property_tree::ptree &node) override;
 
-  private:
-    std::shared_ptr<ISO7816ReaderUnit> findReaderUnit() const;
+    void setConnectedChip(const std::shared_ptr<Chip> &chip,
+                          const std::shared_ptr<ISO7816ReaderUnit> &readerUnit) override;
+    void resetConnectedChip() override;
 
+  private:
     std::string type_ = "SAM_AUTO";
-    std::string readerName_;
     std::shared_ptr<DESFireKey> unlockKey_;
     unsigned char unlockKeyNo_ = 0;
-    bool checkReader_          = true;
-    bool autoConnect_          = true;
     bool useAuthenticateHost_  = false;
 
-    std::weak_ptr<ISO7816ReaderProvider> provider_;
     std::shared_ptr<SAMChip> chip_;
-    std::shared_ptr<ISO7816ReaderUnit> readerUnit_;
-
-    // PC/SC context of the SAM reader, reused by the next connection.
-    std::string clientContext_;
 };
 }
 

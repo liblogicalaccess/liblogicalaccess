@@ -21,7 +21,9 @@
 #include <logicalaccess/plugins/cards/desfire/desfireev1chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev3chip.hpp>
+#include <logicalaccess/plugins/cards/desfire/desfirelightchip.hpp>
 #include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
+#include <logicalaccess/plugins/cards/ntagdna/ntag424dnachip.hpp>
 #include <logicalaccess/plugins/cards/epass/epasschip.hpp>
 #include <logicalaccess/plugins/cards/felica/felicachip.hpp>
 #include <logicalaccess/plugins/cards/felica/felicalitechip.hpp>
@@ -34,6 +36,7 @@
 #include <logicalaccess/plugins/cards/mifareplus/mifarepluschip.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL0Commands.hpp>
 #include <logicalaccess/plugins/cards/mifareplus/MifarePlusSL1Chip.hpp>
+#include <logicalaccess/plugins/cards/mifareultralight/mifareultralightaeschip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightcchip.hpp>
 #include <logicalaccess/plugins/cards/mifareultralight/mifareultralightev1chip.hpp>
 #include <logicalaccess/plugins/cards/nedapmobileaccess/nedapmobileaccesschip.hpp>
@@ -41,7 +44,12 @@
 #include <logicalaccess/plugins/cards/samav/samav1chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
+#include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/calypsosamiso7816commands.hpp>
 #include <logicalaccess/plugins/cards/stmlri/st25chip.hpp>
 #include <logicalaccess/plugins/cards/topaz/topazchip.hpp>
 #include <logicalaccess/plugins/cards/cps3/cps3chip.hpp>
@@ -52,7 +60,10 @@
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev2iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireev3iso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/desfireiso7816resultchecker.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/desfirelightiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/ntag424dnaiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/ntagxdnaiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/duoxiso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/epassiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/mifareplusiso7816resultchecker.hpp>
@@ -91,6 +102,7 @@
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcpcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightcspringcardcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightpcsccommands.hpp>
+#include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightaespcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/mifareultralightev1pcsccommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazacsacrcommands.hpp>
 #include <logicalaccess/plugins/readers/pcsc/commands/topazomnikeyxx27commands.hpp>
@@ -156,20 +168,19 @@ std::shared_ptr<Commands> createMifareCommands(PCSCReaderUnitType readerType, st
 }
 
 /**
- * \brief Mifare Ultralight EV1 and NTAG21x commands for the reader type. Readers that can't pass raw commands to the
- * card only get the Mifare Ultralight ones.
+ * \brief The commands of a Mifare Ultralight card that needs raw ones (EV1, AES, NTAG21x), for the reader type. Readers
+ * that can't pass raw commands to the card only get the Mifare Ultralight ones.
+ * \tparam CardCommands The commands of the card, for the Ultralight C commands of the reader.
  */
-std::shared_ptr<Commands> createMifareUltralightEV1Commands(PCSCReaderUnitType readerType)
+template <template <typename> class CardCommands>
+std::shared_ptr<Commands> createRawMifareUltralightCommands(PCSCReaderUnitType readerType)
 {
     switch (readerType)
     {
     case PCSC_RUT_ACS_ACR:
-    case PCSC_RUT_ACS_ACR_1222L:
-        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCACSACRCommands>>();
-    case PCSC_RUT_SPRINGCARD:
-        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCSpringCardCommands>>();
-    case PCSC_RUT_OMNIKEY_XX21:
-        return std::make_shared<MifareUltralightEV1PCSCCommands<MifareUltralightCOmnikeyXX21Commands>>();
+    case PCSC_RUT_ACS_ACR_1222L: return std::make_shared<CardCommands<MifareUltralightCACSACRCommands>>();
+    case PCSC_RUT_SPRINGCARD: return std::make_shared<CardCommands<MifareUltralightCSpringCardCommands>>();
+    case PCSC_RUT_OMNIKEY_XX21: return std::make_shared<CardCommands<MifareUltralightCOmnikeyXX21Commands>>();
     default: return std::make_shared<MifareUltralightPCSCCommands>();
     }
 }
@@ -886,6 +897,21 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
         commands      = std::make_shared<DESFireEV3ISO7816Commands>();
         resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
     }
+    else if (type == CHIP_DESFIRE_LIGHT)
+    {
+        commands      = std::make_shared<DESFireLightISO7816Commands>();
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
+    }
+    else if (type == CHIP_NTAG424DNA || type == CHIP_NTAG424DNA_TT)
+    {
+        commands      = std::make_shared<NTAG424DNAISO7816Commands>();
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
+    }
+    else if (type == CHIP_NTAGXDNA)
+    {
+        commands      = std::make_shared<NTAGXDNAISO7816Commands>();
+        resultChecker = std::make_shared<DESFireISO7816ResultChecker>();
+    }
     else if (type == CHIP_DESFIRE_EV1)
     {
         commands      = std::make_shared<DESFireEV1ISO7816Commands>();
@@ -918,11 +944,25 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
     }
     else if (type == CHIP_MIFAREULTRALIGHTEV1 || type == CHIP_NTAG21X)
     {
-        commands = createMifareUltralightEV1Commands(readerType);
+        commands = createRawMifareUltralightCommands<MifareUltralightEV1PCSCCommands>(readerType);
+    }
+    else if (type == CHIP_MIFAREULTRALIGHTAES)
+    {
+        commands = createRawMifareUltralightCommands<MifareUltralightAESPCSCCommands>(readerType);
     }
     else if (type == CHIP_MIFAREULTRALIGHTC)
     {
         commands = createMifareUltralightCCommands(readerType);
+    }
+    else if (type == CHIP_CALYPSO)
+    {
+        commands      = std::make_shared<CalypsoISO7816Commands>();
+        resultChecker = std::make_shared<CalypsoISO7816ResultChecker>();
+    }
+    else if (type == CHIP_CALYPSOSAM)
+    {
+        commands      = std::make_shared<CalypsoSAMISO7816Commands>();
+        resultChecker = std::make_shared<CalypsoSAMISO7816ResultChecker>();
     }
     else if (type == CHIP_SAMAV1)
     {
@@ -1482,24 +1522,19 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
     }
 
     // DESFire adjustment.
-    // Check whether this is DESFire EV1, EV2, EV3, or DUOX and adjust the cryptographic context
+    // Check whether this is DESFire EV1, EV2, EV3, Light, DUOX or NTAG DNA and adjust the cryptographic context
     if (c->getCardType() == CHIP_DESFIRE && d_card_type == CHIP_UNKNOWN)
     {
-        const auto desfire_version = probe->get_desfire_version();
-        if (desfire_version.hardwareMajorVersion == 0xA0)
-            c = createChip(CHIP_DUOX);
-        else if (desfire_version.softwareMajorVersion == 1)
-            c = createChip(CHIP_DESFIRE_EV1);
-        else if (desfire_version.softwareMajorVersion == 2)
-            c = createChip(CHIP_DESFIRE_EV2);
-        else if (desfire_version.softwareMajorVersion == 3)
-            c = createChip(CHIP_DESFIRE_EV3);
+        const auto type = PCSCCardProbe::desfire_card_type(probe->get_desfire_version());
+        const auto exact = type.empty() ? nullptr : createChip(type);
+        if (exact)
+            c = exact;
     }
     // Keep this value local because 'c' may have been replaced above
     const auto cardType = c->getCardType();
     if (cardType == CHIP_DESFIRE || cardType == CHIP_DESFIRE_EV1 ||
         cardType == CHIP_DESFIRE_EV2 || cardType == CHIP_DESFIRE_EV3 ||
-        cardType == CHIP_DUOX)
+        cardType == CHIP_DUOX || std::dynamic_pointer_cast<DESFireFixedAppChip>(c))
     {
         const auto desfireChip = std::dynamic_pointer_cast<DESFireChip>(c);
         if (desfireChip)
@@ -1522,6 +1557,19 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
         }
     }
 
+    // The ATR of most contactless cards doesn't tell that they have a Calypso application.
+    if (c->getCardType().find("GENERIC_T_CL") == 0 && d_card_type == CHIP_UNKNOWN &&
+        probe->is_calypso())
+    {
+        c = createChip(CHIP_CALYPSO);
+    }
+    const auto calypso = std::dynamic_pointer_cast<CalypsoChip>(c);
+    if (calypso)
+        calypso->setATR(atr_);
+    const auto calypsoSAM = std::dynamic_pointer_cast<CalypsoSAMChip>(c);
+    if (calypsoSAM && CalypsoSAMChip::isCalypsoSAMATR(atr_))
+        calypsoSAM->setATR(atr_);
+
     // Mifare Ultralight adjustement.
     if (c->getCardType() == "MifareUltralight" && d_card_type == CHIP_UNKNOWN)
     {
@@ -1538,6 +1586,8 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
                     c = createChip(type);
                     std::dynamic_pointer_cast<MifareUltralightEV1Chip>(c)->setVersion(version);
                 }
+                else if (MifareUltralightAESChip::hasVersion(version))
+                    c = createChip(CHIP_MIFAREULTRALIGHTAES);
             }
         }
     }
@@ -1577,6 +1627,14 @@ std::shared_ptr<Chip> PCSCReaderUnit::adjustChip(std::shared_ptr<Chip> c)
             LOG(LogLevel::ERRORS) << "Exception while getting card serial number {" << e.what() << "}";
             c->setChipIdentifier(ByteVector());
         }
+    }
+
+    // On contact readers, only the ATR gives an identifier.
+    if (calypso && calypso->getChipIdentifier().empty() &&
+        CalypsoApplication::isCalypsoATR(atr_))
+    {
+        const auto serial = CalypsoApplication::fromATR(atr_).serialNumber;
+        calypso->setChipIdentifier(ByteVector(serial.end() - 4, serial.end()));
     }
 
     // The ATR doesn't tell the ST25 from the other ISO 15693 cards, their identifier does.

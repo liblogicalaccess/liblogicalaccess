@@ -36,6 +36,20 @@ class LLA_CRYPTO_API SignatureHelper
     static bool verify_ecdsa_secp224r1(const std::vector<unsigned char> &data,
                                        const std::vector<unsigned char> &signature,
                                        const std::vector<unsigned char> &pem_pubkey);
+
+    /**
+     * \brief Verify an ECDSA signature of data that isn't hashed.
+     *
+     * \param curve The name of the curve for OpenSSL, for example prime192v1 or secp224r1.
+     * \param data What is signed. It is used as is, in place of a hash.
+     * \param signature The signature, as r then s or as an ASN.1 sequence.
+     * \param pubkey The uncompressed public key: 04h, x then y.
+     * \return true if the signature is valid, false otherwise.
+     */
+    static bool verify_ecdsa(const std::string &curve,
+                             const std::vector<unsigned char> &data,
+                             const std::vector<unsigned char> &signature,
+                             const std::vector<unsigned char> &pubkey);
 };
 }
 

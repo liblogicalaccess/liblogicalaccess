@@ -11,7 +11,10 @@ class LLA_READERS_PCSC_API PCSCCardProbe : public CardProbe
   public:
     struct DESFireVersionInfo
     {
+        int hardwareType         = -1; ///< The product family, 0x01 for DESFire.
+        int hardwareSubtype      = -1;
         int hardwareMajorVersion = -1;
+        int hardwareStorageSize  = -1;
         int softwareMajorVersion = -1;
         ByteVector uid;
     };
@@ -42,11 +45,20 @@ class LLA_READERS_PCSC_API PCSCCardProbe : public CardProbe
      */
     bool is_mifare_plus();
 
+    /**
+     * \brief Check if the card has a common Calypso application: "1TIC.", used by many
+     * transport networks, or one of the Calypso Networks Association.
+     */
+    bool is_calypso();
+
     bool maybe_mifare_classic() override;
 
     bool has_desfire_random_uid(ByteVector *uid) override;
 
     DESFireVersionInfo get_desfire_version();
+
+    /// The card type for a version, empty if it isn't a known one.
+    static std::string desfire_card_type(const DESFireVersionInfo &version);
 
   protected:
     void reset() const;

@@ -5,6 +5,7 @@
  */
 
 #include <logicalaccess/plugins/cards/desfire/desfireev3nfctag4cardservice.hpp>
+#include <logicalaccess/plugins/cards/desfire/securedynamicmessaging.hpp>
 
 namespace logicalaccess
 {
@@ -28,40 +29,16 @@ void DESFireEV3NFCTag4CardService::writeSDMFile(const std::string& baseUri,
                                             const std::string& paramMAC,
                                             unsigned short isoFIDNDEFFile)
 {
-    auto uri = baseUri;
-    if (uri.find("?") == std::string::npos)
-    {
-        uri += "?";
-    }
-
-    unsigned int recordOffset = 7;
-    size_t vcuidOffset = 0;
-    if (paramVcuid.size() > 0)
-    {
-        vcuidOffset = recordOffset + uri.size() + paramVcuid.size() + 1;
-        uri += paramVcuid + "=00000000000000&";
-    }
-    size_t piccOffset = 0;
-    if (paramPicc.size() > 0)
-    {
-        piccOffset = recordOffset + uri.size() + paramPicc.size() + 1;
-        uri += paramPicc + "=00000000000000000000000000000000&";
-    }
-    size_t readCtrOffset = 0;
-    if (paramReadCtr.size() > 0)
-    {
-        readCtrOffset = recordOffset + uri.size() + paramReadCtr.size() + 1;
-        uri += paramReadCtr + "=000000&";
-    }
-    size_t macOffset = 0;
-    if (paramMAC.size() > 0)
-    {
-        macOffset = recordOffset + uri.size() + paramMAC.size() + 1;
-        uri += paramMAC + "=0000000000000000";
-    }
+    SDMUriParameters parameters;
+    parameters.uid         = paramVcuid;
+    parameters.piccData    = paramPicc;
+    parameters.readCounter = paramReadCtr;
+    parameters.mac         = paramMAC;
+    const SDMUri sdm = SecureDynamicMessaging::createUri(baseUri, parameters);
+    const SDMConfiguration &config = sdm.configuration;
 
     auto ndefmsg = std::make_shared<NdefMessage>();
-    ndefmsg->addUriRecord(uri, NO_PREFIX);
+    ndefmsg->addUriRecord(sdm.uri, NO_PREFIX);
 
     auto dfcmd = getDESFireEV3Chip()->getDESFireCommands();
     auto df3cmd = getDESFireEV3Chip()->getDESFireEV3Commands();
@@ -73,14 +50,17 @@ void DESFireEV3NFCTag4CardService::writeSDMFile(const std::string& baseUri,
     dar.writeAccess        = AR_KEY0;
 
     logicalaccess::DESFireAccessRights sdmar;
-    sdmar.readAccess = piccOffset > 0 ? logicalaccess::AR_KEY2 :
-                       (vcuidOffset > 0 || readCtrOffset > 0 ? logicalaccess::AR_FREE : logicalaccess::AR_NEVER); // SDMMetaRead, Plain PICCData mirroring
-    sdmar.writeAccess = logicalaccess::AR_KEY1; // SDMFileRead, 
-    sdmar.readAndWriteAccess = logicalaccess::AR_NEVER; // RFU
-    sdmar.changeAccess = logicalaccess::AR_FREE; // SDMCtrRet
+    sdmar.readAccess         = config.metaReadKey;
+    sdmar.writeAccess        = config.fileReadKey;
+    sdmar.readAndWriteAccess = config.signatureKey; // RFU
+    sdmar.changeAccess       = config.counterReadKey;
 
     writeNDEFFile(ndefmsg, isoFIDNDEFFile);
     dfcmd->authenticate(0, d_app_new_key ? d_app_new_key : d_app_empty_key);
-    df3cmd->changeFileSettings(2, logicalaccess::CM_PLAIN, { dar }, true, 0, vcuidOffset > 0 || piccOffset > 0, readCtrOffset > 0 || piccOffset > 0, false, false, true, sdmar, piccOffset == 0 ? vcuidOffset : 0, piccOffset == 0 ? readCtrOffset : 0, piccOffset, recordOffset, 0, 0, macOffset, 0);
+    df3cmd->changeFileSettings(2, CM_PLAIN, {dar}, true, 0, config.mirrorUID,
+                               config.mirrorReadCounter, false, false, true, sdmar,
+                               config.uidOffset, config.readCounterOffset,
+                               config.piccDataOffset, config.macInputOffset, 0, 0,
+                               config.macOffset, 0);
 }
 }
