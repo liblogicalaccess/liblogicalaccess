@@ -297,6 +297,11 @@ class LLA_READERS_PCSC_API PCSCReaderUnit : public ISO7816ReaderUnit
 
     void endTransaction(DWORD dwDisposition = SCARD_LEAVE_CARD);
 
+    /**
+     * \brief Do a PC/SC transaction, until the returned object is destroyed.
+     */
+    std::shared_ptr<void> lockCard() override;
+
 	/**
      * \brief Reconnect to the card
      * \param action the behavior of the reconnect.

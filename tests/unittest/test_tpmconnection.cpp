@@ -32,6 +32,9 @@ struct FakeTPM
     TSS2_RC error     = TSS2_RC_SUCCESS;
     int errorCount    = 0;
     TSS2_RC openError = TSS2_RC_SUCCESS;
+    // Null for an AES key.
+    std::unique_ptr<TPMT_PUBLIC> publicArea;
+    TPMA_SESSION sessionAttributes = 0;
 };
 FakeTPM *tpm = nullptr;
 
@@ -114,7 +117,12 @@ TSS2_RC Esys_ReadPublic(ESYS_CONTEXT *, ESYS_TR, ESYS_TR, ESYS_TR, ESYS_TR,
 {
     *result    = allocate<TPM2B_PUBLIC>();
     auto &area = (*result)->publicArea;
-    area.type  = TPM2_ALG_SYMCIPHER;
+    if (tpm->publicArea)
+    {
+        area = *tpm->publicArea;
+        return TSS2_RC_SUCCESS;
+    }
+    area.type = TPM2_ALG_SYMCIPHER;
     area.objectAttributes =
         TPMA_OBJECT_SIGN_ENCRYPT | TPMA_OBJECT_DECRYPT | TPMA_OBJECT_USERWITHAUTH;
     auto &symmetric       = area.parameters.symDetail.sym;
@@ -134,14 +142,42 @@ TSS2_RC Esys_StartAuthSession(ESYS_CONTEXT *, ESYS_TR, ESYS_TR, ESYS_TR, ESYS_TR
     *session = 1;
     return TSS2_RC_SUCCESS;
 }
-TSS2_RC Esys_TRSess_SetAttributes(ESYS_CONTEXT *, ESYS_TR, TPMA_SESSION, TPMA_SESSION)
+TSS2_RC Esys_TRSess_SetAttributes(ESYS_CONTEXT *, ESYS_TR, TPMA_SESSION attributes, TPMA_SESSION)
 {
+    tpm->sessionAttributes = attributes;
     return TSS2_RC_SUCCESS;
 }
 TSS2_RC Esys_FlushContext(ESYS_CONTEXT *, ESYS_TR)
 {
     --tpm->concurrent;
     --tpm->openSessions;
+    return TSS2_RC_SUCCESS;
+}
+/// The first number is the digest, and the second one is 0x07 without its first zeros.
+TSS2_RC Esys_Sign(ESYS_CONTEXT *, ESYS_TR, ESYS_TR session, ESYS_TR, ESYS_TR,
+                  const TPM2B_DIGEST *digest, const TPMT_SIG_SCHEME *scheme,
+                  const TPMT_TK_HASHCHECK *ticket, TPMT_SIGNATURE **signature)
+{
+    ++tpm->operations;
+    if (tpm->errorCount > 0)
+    {
+        --tpm->errorCount;
+        return tpm->error;
+    }
+    if (session == ESYS_TR_NONE || !tpm->authorized)
+        return TPM2_RC_AUTH_FAIL | TPM2_RC_S | TPM2_RC_1;
+    if (scheme->scheme != TPM2_ALG_ECDSA || scheme->details.ecdsa.hashAlg != TPM2_ALG_SHA256 ||
+        ticket->tag != TPM2_ST_HASHCHECK || ticket->hierarchy != TPM2_RH_NULL ||
+        ticket->digest.size != 0)
+        return TPM2_RC_SCHEME;
+    *signature           = allocate<TPMT_SIGNATURE>();
+    (*signature)->sigAlg = TPM2_ALG_ECDSA;
+    auto &numbers        = (*signature)->signature.ecdsa;
+    numbers.hash         = TPM2_ALG_SHA256;
+    numbers.signatureR.size = digest->size;
+    std::copy(digest->buffer, digest->buffer + digest->size, numbers.signatureR.buffer);
+    numbers.signatureS.size      = 1;
+    numbers.signatureS.buffer[0] = 0x07;
     return TSS2_RC_SUCCESS;
 }
 /// XOR with the IV. The next IV is the input.
@@ -190,6 +226,28 @@ class TPMConnectionTest : public ::testing::Test
     {
         return connection->aesCrypt(key, authorization, 16, ByteVector(16, 0x42),
                                     ByteVector(16, 0x01), true);
+    }
+
+    /// The first byte of X is a zero, which the TPM leaves out.
+    TPMT_PUBLIC &useP256Key()
+    {
+        fake.publicArea = std::make_unique<TPMT_PUBLIC>();
+        auto &area      = *fake.publicArea;
+        area.type       = TPM2_ALG_ECC;
+        area.objectAttributes = TPMA_OBJECT_SIGN_ENCRYPT | TPMA_OBJECT_USERWITHAUTH;
+        area.parameters.eccDetail.curveID       = TPM2_ECC_NIST_P256;
+        area.parameters.eccDetail.scheme.scheme = TPM2_ALG_NULL;
+        area.unique.ecc.x.size                  = 31;
+        std::fill_n(area.unique.ecc.x.buffer, 31, BYTE(0x11));
+        area.unique.ecc.y.size = 32;
+        std::fill_n(area.unique.ecc.y.buffer, 32, BYTE(0x22));
+        return area;
+    }
+
+    ByteVector sign(const ByteVector &authorization = GOOD_AUTHORIZATION)
+    {
+        return connection->ecdsaSign({KEY_HANDLE, KEY_NAME}, authorization,
+                                     ByteVector(32, 0x42));
     }
 
     void failNext(TSS2_RC error, int count = 1)
@@ -291,6 +349,67 @@ TEST_F(TPMConnectionTest, InvalidParametersAreRejectedBeforeConnecting)
     EXPECT_EQ(0, fake.transports);
     // The key of the TPM has 128 bits.
     EXPECT_THROW(connection->aesCrypt(key, GOOD_AUTHORIZATION, 32, block, iv, true), LibLogicalAccessException);
+}
+
+TEST_F(TPMConnectionTest, Signature)
+{
+    useP256Key();
+    ByteVector signature(32, 0x42);
+    signature.resize(63);
+    signature.push_back(0x07);
+    EXPECT_EQ(signature, sign());
+    EXPECT_EQ(0u, fake.sessionAttributes & (TPMA_SESSION_DECRYPT | TPMA_SESSION_ENCRYPT));
+
+    ByteVector publicKey = {0x04, 0x00};
+    publicKey.insert(publicKey.end(), 31, 0x11);
+    publicKey.insert(publicKey.end(), 32, 0x22);
+    EXPECT_EQ(publicKey, connection->getECPublicKey({KEY_HANDLE, KEY_NAME}));
+    EXPECT_EQ(1, fake.transports);
+    EXPECT_EQ(1, fake.keyLookups);
+    EXPECT_EQ(1, fake.clearedAuths);
+
+    failNext(TSS2_TCTI_RC_IO_ERROR);
+    EXPECT_EQ(signature, sign());
+    EXPECT_EQ(2, fake.transports);
+
+    const int operations = fake.operations;
+    for (int i = 0; i < 3; ++i)
+        EXPECT_THROW(sign({0x66}), LibLogicalAccessException);
+    EXPECT_EQ(operations + 1, fake.operations);
+    EXPECT_EQ(publicKey, connection->getECPublicKey({KEY_HANDLE, KEY_NAME}));
+    EXPECT_EQ(signature, sign());
+}
+
+TEST_F(TPMConnectionTest, SignatureWithUnsuitableKeys)
+{
+    const TPMConnection::KeyReference key{KEY_HANDLE, KEY_NAME};
+    EXPECT_THROW(connection->ecdsaSign(key, GOOD_AUTHORIZATION, ByteVector(20)),
+                 LibLogicalAccessException);
+    EXPECT_THROW(sign({}), LibLogicalAccessException);
+    EXPECT_EQ(0, fake.transports);
+
+    EXPECT_THROW(sign(), LibLogicalAccessException) << "AES key";
+    EXPECT_THROW(connection->getECPublicKey(key), LibLogicalAccessException);
+
+    const std::vector<std::function<void(TPMT_PUBLIC &)>> changes = {
+        [](TPMT_PUBLIC &area) { area.parameters.eccDetail.curveID = TPM2_ECC_NIST_P384; },
+        [](TPMT_PUBLIC &area) { area.objectAttributes &= ~TPMA_OBJECT_SIGN_ENCRYPT; },
+        [](TPMT_PUBLIC &area) { area.objectAttributes &= ~TPMA_OBJECT_USERWITHAUTH; },
+        [](TPMT_PUBLIC &area) { area.objectAttributes |= TPMA_OBJECT_RESTRICTED; },
+        [](TPMT_PUBLIC &area) {
+            area.parameters.eccDetail.scheme.scheme = TPM2_ALG_ECDSA;
+            area.parameters.eccDetail.scheme.details.ecdsa.hashAlg = TPM2_ALG_SHA384;
+        }};
+    for (const auto &change : changes)
+    {
+        change(useP256Key());
+        connection->close();
+        EXPECT_THROW(sign(), LibLogicalAccessException);
+    }
+    useP256Key();
+    connection->close();
+    EXPECT_THROW(run(), LibLogicalAccessException) << "AES with a P-256 key";
+    EXPECT_EQ(0, fake.operations);
 }
 
 TEST_F(TPMConnectionTest, ConcurrentOperationsWaitForEachOther)

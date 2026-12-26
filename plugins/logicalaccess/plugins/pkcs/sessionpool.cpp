@@ -94,7 +94,8 @@ bool SessionPool::isOpen() const
     return loggedIn_;
 }
 
-ByteVector SessionPool::run(const ByteVector &keyId, const Operation &operation)
+ByteVector SessionPool::run(const ByteVector &keyId, const Operation &operation,
+                            KeyFinder find)
 {
     for (bool canRetry = true;; canRetry = false)
     {
@@ -105,7 +106,7 @@ ByteVector SessionPool::run(const ByteVector &keyId, const Operation &operation)
             if (!session)
                 session = connect();
 
-            const auto handle = findKey(*session, keyId);
+            const auto handle = findKey(*session, keyId, find);
             if (handle == CK_INVALID_HANDLE)
             {
                 // Tokens hide their keys, instead of reporting an error, if the login is lost.
@@ -243,15 +244,18 @@ void SessionPool::discardSessions()
     sessions.swap(idle_);
 }
 
-CK_OBJECT_HANDLE SessionPool::findKey(PooledSession &session, const ByteVector &keyId)
+CK_OBJECT_HANDLE SessionPool::findKey(PooledSession &session, const ByteVector &keyId,
+                                      KeyFinder find)
 {
-    const auto known = session.keys.find(keyId);
-    if (known != session.keys.end())
+    // A key can have the same identity as a private key.
+    auto &keys = find == &pkcs11::Session::findPrivateKey ? session.privateKeys : session.keys;
+    const auto known = keys.find(keyId);
+    if (known != keys.end())
         return known->second;
 
-    const auto handle = session.session->findKey(keyId);
+    const auto handle = (session.session.get()->*find)(keyId);
     if (handle != CK_INVALID_HANDLE)
-        session.keys[keyId] = handle;
+        keys[keyId] = handle;
     return handle;
 }
 }

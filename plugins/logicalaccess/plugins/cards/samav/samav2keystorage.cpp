@@ -39,7 +39,8 @@ ByteVector SAMAV2KeyStorage::aesCrypt(const ByteVector &data, const ByteVector &
                                        const std::shared_ptr<Key> &key, bool encrypt)
 {
     EXCEPTION_ASSERT_WITH_LOG(key && key->getKeyStorage().get() == this &&
-                              (key->getLength() == 16 || key->getLength() == 32) &&
+                              (key->getLength() == 16 || key->getLength() == 24 ||
+                               key->getLength() == 32) &&
                               iv.size() == 16 && data.size() % 16 == 0,
                               LibLogicalAccessException, "Invalid SAM AES key, IV or data length.");
     if (data.empty())

@@ -5,10 +5,14 @@
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/cards/tpmkeystorage.hpp>
 #include <logicalaccess/cards/aes128key.hpp>
+#include <logicalaccess/cards/p256key.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
+#include <logicalaccess/services/ecdsa_crypto_service.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
+#include <logicalaccess/plugins/crypto/p256.hpp>
+#include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/bufferhelper.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -275,6 +279,76 @@ TEST(test_key_storage, tpm_reference_accepts_individual_identifiers)
     EXPECT_THROW(storage.unSerialize(invalid), boost::property_tree::ptree_bad_data);
 }
 
+// RFC 6979, A.2.5: P-256, SHA-256 and the "sample" message.
+TEST(test_key_storage, ecdsa_known_vector)
+{
+    const auto privateKey = BufferHelper::fromHexString(
+        "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721");
+    const auto publicKey = BufferHelper::fromHexString(
+        "0460FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6"
+        "7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299");
+    auto signature = BufferHelper::fromHexString(
+        "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716"
+        "F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8");
+    const ByteVector message = {'s', 'a', 'm', 'p', 'l', 'e'};
+    const auto digest        = openssl::SHA256Hash(message);
+    EXPECT_TRUE(p256::verify(publicKey, digest, signature));
+    ++signature.back();
+    EXPECT_FALSE(p256::verify(publicKey, digest, signature));
+    EXPECT_FALSE(p256::verify(publicKey, digest, ByteVector(64)));
+    EXPECT_FALSE(p256::verify(publicKey, digest, ByteVector(64, 0xFF)));
+    EXPECT_FALSE(p256::verify(publicKey, digest, {}));
+
+    ECDSACryptoService service;
+    const auto key = std::make_shared<P256Key>(privateKey);
+    EXPECT_TRUE(key->getKeyStorage()->supportsECDSA());
+    EXPECT_EQ(publicKey, service.getPublicKey(key));
+    EXPECT_TRUE(p256::verify(publicKey, digest, service.sign(message, key)));
+    EXPECT_THROW(key->getKeyStorage()->ecdsaSign(message, key), LibLogicalAccessException);
+
+    // A public key of another key, then not on the curve
+    key->setPublicKey(p256::getPublicKey(ByteVector(32, 0x01)));
+    EXPECT_THROW(service.sign(message, key), LibLogicalAccessException);
+    auto invalid = publicKey;
+    ++invalid.back();
+    key->setPublicKey(invalid);
+    EXPECT_THROW(service.getPublicKey(key), LibLogicalAccessException);
+}
+
+TEST(test_key_storage, ecdsa_refuses_invalid_keys)
+{
+    ECDSACryptoService service;
+    EXPECT_THROW(service.sign({}, nullptr), LibLogicalAccessException);
+    EXPECT_THROW(service.sign({}, std::make_shared<P256Key>()), LibLogicalAccessException);
+    for (const auto &value : {ByteVector(32, 0x00), ByteVector(32, 0xFF), ByteVector(31, 0x01)})
+        EXPECT_THROW(p256::getPublicKey(value), LibLogicalAccessException);
+
+    const auto key = std::make_shared<P256Key>(ByteVector(32, 0x01));
+    key->setKeyStorage(std::make_shared<SAMKeyStorage>());
+    EXPECT_FALSE(key->getKeyStorage()->supportsECDSA());
+    EXPECT_THROW(service.sign({}, key), LibLogicalAccessException);
+}
+
+TEST(test_key_storage, p256_key_serialization)
+{
+    P256Key key(ByteVector(32, 0x42));
+    key.setPublicKey(p256::getPublicKey(key.getData()));
+    boost::property_tree::ptree tree;
+    key.serialize(tree);
+    P256Key loaded;
+    loaded.unSerialize(tree.get_child("P256Key"));
+    EXPECT_EQ(key.getData(), loaded.getData());
+    EXPECT_EQ(key.getPublicKey(), loaded.getPublicKey());
+
+    // The value of a key that is elsewhere isn't saved, but its public key is.
+    key.setKeyStorage(std::make_shared<TPMKeyStorage>());
+    tree.clear();
+    key.serialize(tree);
+    EXPECT_EQ("", tree.get<std::string>("P256Key.Data"));
+    loaded.unSerialize(tree.get_child("P256Key"));
+    EXPECT_EQ(key.getPublicKey(), loaded.getPublicKey());
+}
+
 TEST(test_key_storage, tpm_rejects_invalid_or_unavailable_operations)
 {
     auto storage = std::make_shared<TPMKeyStorage>();
@@ -287,6 +361,8 @@ TEST(test_key_storage, tpm_rejects_invalid_or_unavailable_operations)
     EXPECT_THROW(storage->aesEncrypt(ByteVector(16), ByteVector(16), key),
                  LibLogicalAccessException);
     EXPECT_THROW(storage->exportKeyData(key), LibLogicalAccessException);
+    EXPECT_THROW(storage->ecdsaSign(ByteVector(32), key), LibLogicalAccessException);
+    EXPECT_THROW(storage->getECPublicKey(key), LibLogicalAccessException);
 
     storage->setHandle(0x81010002);
     storage->setObjectName({0x00, 0x0b, 0x12, 0x34});

@@ -45,10 +45,12 @@
 #include <logicalaccess/plugins/cards/samav/samav2chip.hpp>
 #include <logicalaccess/plugins/cards/samav/samav3chip.hpp>
 #include <logicalaccess/plugins/cards/aliro/alirochip.hpp>
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformchip.hpp>
 #include <logicalaccess/plugins/cards/calypso/calypsochip.hpp>
 #include <logicalaccess/plugins/cards/calypso/calypsosamchip.hpp>
 #include <logicalaccess/plugins/cards/seos/seoschip.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/aliroiso7816commands.hpp>
+#include <logicalaccess/plugins/readers/iso7816/commands/globalplatformiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816commands.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsoiso7816resultchecker.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/calypsosamiso7816commands.hpp>
@@ -961,6 +963,15 @@ std::shared_ptr<Chip> PCSCReaderUnit::createChip(std::string type)
         commands      = std::make_shared<AliroISO7816Commands>();
         resultChecker = std::make_shared<ISO7816ResultChecker>();
     }
+    else if (type == CHIP_GLOBALPLATFORM)
+    {
+        // No result checker: these commands examine the status themselves.
+        commands = std::make_shared<GlobalPlatformISO7816Commands>();
+    }
+    else if (type == CHIP_JCOP)
+    {
+        commands = std::make_shared<JCOPISO7816Commands>();
+    }
     else if (type == CHIP_CALYPSO)
     {
         commands      = std::make_shared<CalypsoISO7816Commands>();
@@ -1247,6 +1258,25 @@ void PCSCReaderUnit::endTransaction(DWORD dwDisposition)
     {
         THROW_EXCEPTION_WITH_LOG(CardException, "Failed SCardEndTransaction error: " + std::to_string(r));
     }
+}
+
+std::shared_ptr<void> PCSCReaderUnit::lockCard()
+{
+    beginTransaction();
+    // Not kept alive: a disconnection also ends the transaction.
+    const std::weak_ptr<ReaderUnit> unit = shared_from_this();
+    return std::shared_ptr<void>(this, [unit](void *) {
+        try
+        {
+            const auto reader = std::dynamic_pointer_cast<PCSCReaderUnit>(unit.lock());
+            if (reader)
+                reader->endTransaction();
+        }
+        catch (const std::exception &e)
+        {
+            LOG(LogLevel::WARNINGS) << "Can't end the PC/SC transaction: " << e.what();
+        }
+    });
 }
 
 unsigned long PCSCReaderUnit::getActiveProtocol() const

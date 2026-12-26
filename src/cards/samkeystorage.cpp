@@ -29,6 +29,7 @@ void SAMKeyStorage::serialize(boost::property_tree::ptree &parentNode)
     node.put("DumpKey", d_dumpKey);
     node.put("UseOfflineCrypto", d_useOfflineCrypto);
     node.put("IsAbsolute", d_is_absolute);
+    node.put("KeyVersion", static_cast<unsigned int>(d_keyVersion));
     node.put("ContextName", d_contextName);
 
     parentNode.add_child(getDefaultXmlNodeName(), node);
@@ -40,6 +41,7 @@ void SAMKeyStorage::unSerialize(boost::property_tree::ptree &node)
     d_dumpKey = node.get<bool>("DumpKey", false);
     d_useOfflineCrypto = node.get<bool>("UseOfflineCrypto", false);
     d_is_absolute = node.get<bool>("IsAbsolute", true);
+    d_keyVersion = static_cast<unsigned char>(node.get<unsigned int>("KeyVersion", 0));
     d_contextName = node.get<std::string>("ContextName", "");
 }
 

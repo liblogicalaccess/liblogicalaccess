@@ -41,6 +41,7 @@ class LogicalAccessConan(ConanFile):
         self.requires("boost/1.91.0", transitive_headers=True, transitive_libs=True)
         self.requires("openssl/[>=3 <4]", transitive_headers=True, transitive_libs=True)
         self.requires("nlohmann_json/3.12.0", transitive_headers=True)
+        self.requires("zlib/[>=1.2.11 <2]")
         if self.options.with_pcsc and self.settings.os == "Linux":
             # winscard.h is used in the public headers. Windows has its own.
             self.requires("pcsc-lite/system", transitive_headers=True)
@@ -104,7 +105,7 @@ class LogicalAccessConan(ConanFile):
         if self.options.with_libusb:
             readers.insert(0, "libusb")
         cards = [
-            "aliro", "calypso", "cps3", "desfire", "em4102", "em4135", "epass", "felica", "generictag", "icode1",
+            "aliro", "calypso", "cps3", "desfire", "em4102", "em4135", "epass", "felica", "generictag", "globalplatform", "icode1",
             "icode2", "indala", "infineonmyd", "iso15693", "iso7816", "legicadvant", "legicprime",
             "mifare", "mifareplus", "mifareultralight", "nedapmobileaccess", "prox", "proxlite", "samav",
             "seos", "smartframe", "stmlri512", "tagit", "topaz", "twic", "yubikey",
@@ -117,7 +118,7 @@ class LogicalAccessConan(ConanFile):
         self.cpp_info.resdirs = ["res"]
         self.cpp_info.requires = [
             "boost::headers", "boost::filesystem", "openssl::crypto", "openssl::ssl",
-            "nlohmann_json::nlohmann_json",
+            "nlohmann_json::nlohmann_json", "zlib::zlib",
         ]
         if self.options.with_pcsc and self.settings.os == "Linux":
             self.cpp_info.requires.append("pcsc-lite::pcsc-lite")

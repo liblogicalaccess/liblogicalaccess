@@ -14,6 +14,8 @@
 
 #include "pkcs11.h"
 
+#include <logicalaccess/plugins/crypto/p256.hpp>
+
 #include <algorithm>
 #include <iterator>
 #include <map>
@@ -32,6 +34,7 @@ struct FakeSession
     bool readWrite  = false;
     std::vector<CK_OBJECT_HANDLE> found;
     std::vector<CK_BYTE> iv;
+    CK_OBJECT_HANDLE signingKey = CK_INVALID_HANDLE;
 };
 
 std::mutex mutex;
@@ -42,6 +45,7 @@ CK_OBJECT_HANDLE keyHandle    = 42;
 using Attributes              = std::map<CK_ATTRIBUTE_TYPE, std::vector<CK_BYTE>>;
 std::map<CK_OBJECT_HANDLE, Attributes> createdObjects;
 CK_OBJECT_HANDLE nextObject = 1000;
+std::map<CK_OBJECT_HANDLE, Attributes> p256Keys;
 bool initialized              = false;
 FakePKCS11Counters counters;
 
@@ -54,7 +58,8 @@ std::vector<CK_BYTE> raw(T value)
 
 std::map<CK_OBJECT_HANDLE, Attributes> allObjects()
 {
-    auto result       = createdObjects;
+    auto result = createdObjects;
+    result.insert(p256Keys.begin(), p256Keys.end());
     result[keyHandle] = {{CKA_ID, {0x01, 0x02}},
                          {CKA_CLASS, raw<CK_ULONG>(CKO_SECRET_KEY)},
                          {CKA_LABEL, {'f', 'a', 'k', 'e'}}};
@@ -102,10 +107,12 @@ CK_RV cryptInit(CK_SESSION_HANDLE handle, CK_MECHANISM_PTR mechanism, CK_OBJECT_
         return CKR_USER_NOT_LOGGED_IN;
     if (allObjects().count(key) == 0)
         return CKR_KEY_HANDLE_INVALID;
-    if (mechanism->mechanism != CKM_AES_CBC || mechanism->ulParameterLen != 16)
+    const CK_ULONG blockSize = mechanism->mechanism == CKM_DES3_CBC ? 8 : 16;
+    if ((mechanism->mechanism != CKM_AES_CBC && mechanism->mechanism != CKM_DES3_CBC) ||
+        mechanism->ulParameterLen != blockSize)
         return CKR_MECHANISM_INVALID;
     const auto iv = static_cast<const CK_BYTE *>(mechanism->pParameter);
-    session->second.iv.assign(iv, iv + 16);
+    session->second.iv.assign(iv, iv + blockSize);
     return CKR_OK;
 }
 
@@ -120,8 +127,9 @@ CK_RV crypt(CK_SESSION_HANDLE handle, const CK_BYTE *input, CK_ULONG length, CK_
         return CKR_OPERATION_NOT_INITIALIZED;
     if (*outputLength < length)
         return CKR_BUFFER_TOO_SMALL;
+    const auto &iv = session->second.iv;
     for (CK_ULONG i = 0; i < length; ++i)
-        output[i] = static_cast<CK_BYTE>(input[i] ^ session->second.iv[i % 16] ^ FAKE_PKCS11_MASK);
+        output[i] = static_cast<CK_BYTE>(input[i] ^ iv[i % iv.size()] ^ FAKE_PKCS11_MASK);
     *outputLength = length;
     session->second.iv.clear();
     return CKR_OK;
@@ -140,6 +148,37 @@ void fakePKCS11ResetCounters()
 {
     std::lock_guard<std::mutex> lock(mutex);
     counters = FakePKCS11Counters();
+}
+
+void fakePKCS11AddP256Keys(const std::vector<unsigned char> &publicKey,
+                           const std::vector<unsigned char> &privateKey)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    auto encodedKey = publicKey;
+    encodedKey.insert(encodedKey.begin(), {0x04, 0x41});
+    const Attributes key = {{CKA_CLASS, raw<CK_ULONG>(CKO_PRIVATE_KEY)}, {CKA_VALUE, privateKey}};
+    // The public keys are found first.
+    p256Keys[2] = {{CKA_CLASS, raw<CK_ULONG>(CKO_PUBLIC_KEY)},
+                   {CKA_ID, {0x01, 0x02}},
+                   {CKA_EC_POINT, encodedKey}};
+    p256Keys[3]               = p256Keys[2];
+    p256Keys[3][CKA_ID]       = {0x05};
+    p256Keys[4]               = key;
+    p256Keys[4][CKA_ID]       = {0x01, 0x02};
+    p256Keys[5]               = key;
+    p256Keys[5][CKA_ID]       = {0x03};
+    p256Keys[5][CKA_EC_POINT] = publicKey;
+    p256Keys[6]               = key;
+    p256Keys[6][CKA_ID]       = {0x04};
+    p256Keys[7]               = key;
+    p256Keys[7][CKA_ID]       = {0x05};
+    ++p256Keys[7][CKA_VALUE].back();
+}
+
+void fakePKCS11RemoveP256Keys()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    p256Keys.clear();
 }
 
 void fakePKCS11LoseSessions()
@@ -389,6 +428,44 @@ CK_RV C_Decrypt(CK_SESSION_HANDLE handle, CK_BYTE_PTR data, CK_ULONG length, CK_
     return crypt(handle, data, length, output, outputLength);
 }
 
+CK_RV C_SignInit(CK_SESSION_HANDLE handle, CK_MECHANISM_PTR mechanism, CK_OBJECT_HANDLE key)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto session = sessions.find(handle);
+    if (session == sessions.end())
+        return CKR_SESSION_HANDLE_INVALID;
+    if (!loggedIn[session->second.slot])
+        return CKR_USER_NOT_LOGGED_IN;
+    const auto object = p256Keys.find(key);
+    if (object == p256Keys.end() || object->second.count(CKA_VALUE) == 0)
+        return CKR_KEY_HANDLE_INVALID;
+    if (mechanism->mechanism != CKM_ECDSA || mechanism->ulParameterLen != 0)
+        return CKR_MECHANISM_INVALID;
+    session->second.signingKey = key;
+    return CKR_OK;
+}
+
+CK_RV C_Sign(CK_SESSION_HANDLE handle, CK_BYTE_PTR data, CK_ULONG length, CK_BYTE_PTR output,
+             CK_ULONG_PTR outputLength)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto session = sessions.find(handle);
+    if (session == sessions.end())
+        return CKR_SESSION_HANDLE_INVALID;
+    if (session->second.signingKey == CK_INVALID_HANDLE)
+        return CKR_OPERATION_NOT_INITIALIZED;
+    if (length != logicalaccess::p256::DIGEST_SIZE)
+        return CKR_DATA_LEN_RANGE;
+    const auto signature = logicalaccess::p256::sign(
+        p256Keys[session->second.signingKey][CKA_VALUE], {data, data + length});
+    session->second.signingKey = CK_INVALID_HANDLE;
+    if (*outputLength < signature.size())
+        return CKR_BUFFER_TOO_SMALL;
+    std::copy(signature.begin(), signature.end(), output);
+    *outputLength = static_cast<CK_ULONG>(signature.size());
+    return CKR_OK;
+}
+
 CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR list)
 {
     // The functions that the PKCS plugin doesn't need are null.
@@ -416,6 +493,8 @@ CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR list)
         result.C_Encrypt          = C_Encrypt;
         result.C_DecryptInit      = C_DecryptInit;
         result.C_Decrypt          = C_Decrypt;
+        result.C_SignInit         = C_SignInit;
+        result.C_Sign             = C_Sign;
         return result;
     }();
     *list = &functions;

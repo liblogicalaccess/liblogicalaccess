@@ -8,7 +8,7 @@ namespace logicalaccess
 class TPMKeyStorageContext;
 
 /**
- * Reference to a pre-provisioned persistent TPM 2.0 AES key.
+ * Reference to a pre-provisioned persistent TPM 2.0 key: AES, or P-256 to sign.
  * Configure a persistent handle, an expected object Name, or both. A Name alone
  * searches persistent objects and requires a unique match; a handle and Name
  * together verify that handle.
@@ -37,6 +37,9 @@ class LLA_CORE_API TPMKeyStorage : public KeyStorage
                           std::shared_ptr<Key> key) override;
     ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
                           std::shared_ptr<Key> key) override;
+    bool supportsECDSA() const override;
+    ByteVector ecdsaSign(const ByteVector &digest, std::shared_ptr<Key> key) override;
+    ByteVector getECPublicKey(std::shared_ptr<Key> key) override;
 
     std::string getDefaultXmlNodeName() const override { return "TPMKeyStorage"; }
     void serialize(boost::property_tree::ptree &parentNode) override;
@@ -68,6 +71,7 @@ class LLA_CORE_API TPMKeyStorage : public KeyStorage
   private:
     ByteVector aesCrypt(const ByteVector &data, const ByteVector &iv,
                         const std::shared_ptr<Key> &key, bool encrypt);
+    void checkUsable(const std::shared_ptr<Key> &key) const;
 
     uint32_t handle_ = 0;
     ByteVector objectName_;

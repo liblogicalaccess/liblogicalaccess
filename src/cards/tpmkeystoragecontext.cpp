@@ -68,6 +68,20 @@ ByteVector TPMKeyStorageContext::aesCrypt(uint32_t handle, const ByteVector &obj
                                  keyLength, data, iv, encrypt);
 }
 
+ByteVector TPMKeyStorageContext::ecdsaSign(uint32_t handle, const ByteVector &objectName,
+                                           const ByteVector &authorization,
+                                           const ByteVector &digest)
+{
+    return connection_->ecdsaSign({handle, objectName},
+                                  authorization.empty() ? authorization_ : authorization,
+                                  digest);
+}
+
+ByteVector TPMKeyStorageContext::getECPublicKey(uint32_t handle, const ByteVector &objectName)
+{
+    return connection_->getECPublicKey({handle, objectName});
+}
+
 void TPMKeyStorageContext::serializeSettings(boost::property_tree::ptree &)
 {
     // Only the name, which the base class writes.

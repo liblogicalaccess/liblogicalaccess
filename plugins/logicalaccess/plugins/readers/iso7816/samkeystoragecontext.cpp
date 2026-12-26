@@ -179,11 +179,12 @@ std::shared_ptr<KeyStorage> SAMKeyStorageContext::bind(const std::shared_ptr<Key
     const auto desfireKey = std::dynamic_pointer_cast<DESFireKey>(key);
     const auto storage =
         std::dynamic_pointer_cast<SAMKeyStorage>(key ? key->getKeyStorage() : nullptr);
-    EXCEPTION_ASSERT_WITH_LOG(desfireKey && storage, LibLogicalAccessException,
-                              "A SAM context requires a DESFire key with a SAM key storage.");
+    EXCEPTION_ASSERT_WITH_LOG(storage, LibLogicalAccessException,
+                              "A SAM context requires a key with a SAM key storage.");
     EXCEPTION_ASSERT_WITH_LOG(chip_, LibLogicalAccessException,
                               "SAMKeyStorage set on the key but no SAM is connected.");
-    return std::make_shared<ContextSAMKeyStorage>(*storage, chip_, desfireKey->getKeyVersion());
+    const auto version = desfireKey ? desfireKey->getKeyVersion() : storage->getKeyVersion();
+    return std::make_shared<ContextSAMKeyStorage>(*storage, chip_, version);
 }
 
 std::shared_ptr<SAMChip> SAMKeyStorageContext::getSAMChip() const

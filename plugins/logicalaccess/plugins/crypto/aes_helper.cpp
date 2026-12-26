@@ -26,7 +26,7 @@ ByteVector AESHelper::AESDecrypt(const ByteVector &data, const ByteVector &key,
 ByteVector AESHelper::AESRun(const ByteVector &data, const ByteVector &key,
                              const ByteVector &iv_data, bool crypt)
 {
-    assert(key.size() != 0 && key.size() % 16 == 0);
+    assert(key.size() != 0 && key.size() % 8 == 0);
     assert(iv_data.size() % 16 == 0);
     assert(data.size() % 16 == 0);
 

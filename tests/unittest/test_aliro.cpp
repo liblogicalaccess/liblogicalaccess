@@ -7,6 +7,7 @@
 #include <logicalaccess/plugins/cards/aliro/alirocrypto.hpp>
 #include <logicalaccess/plugins/cards/aliro/alirotlv.hpp>
 #include <logicalaccess/plugins/cards/duox/duoxecc.hpp>
+#include <logicalaccess/plugins/crypto/p256.hpp>
 #include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/aliroiso7816commands.hpp>
 
@@ -422,6 +423,38 @@ class Phone : public ISO7816ReaderCardAdapter
     bool inStepUp_       = false;
 };
 
+/// Signs with a key that it doesn't give, as a PKCS#11 token or a TPM.
+class SigningStorage : public KeyStorage
+{
+  public:
+    explicit SigningStorage(ByteVector privateKey)
+        : privateKey_(std::move(privateKey))
+    {
+    }
+
+    KeyStorageType getType() const override { return KST_PKCS; }
+    std::string getDefaultXmlNodeName() const override { return "SigningStorage"; }
+    bool supportsECDSA() const override { return true; }
+
+    ByteVector ecdsaSign(const ByteVector &digest, std::shared_ptr<Key>) override
+    {
+        ++signatures;
+        EXCEPTION_ASSERT_WITH_LOG(!fails, LibLogicalAccessException, "Token removed");
+        return p256::sign(privateKey_, digest);
+    }
+
+    ByteVector getECPublicKey(std::shared_ptr<Key>) override
+    {
+        return p256::getPublicKey(privateKey_);
+    }
+
+    int signatures = 0;
+    bool fails     = false;
+
+  private:
+    const ByteVector privateKey_;
+};
+
 class AliroTest : public ::testing::Test
 {
   protected:
@@ -429,7 +462,7 @@ class AliroTest : public ::testing::Test
     {
         commands->setReaderCardAdapter(phone);
         const auto keys             = aliro::generateKeyPair();
-        identity.privateKey         = keys.privateKey;
+        identity.privateKey         = std::make_shared<P256Key>(keys.privateKey);
         identity.groupIdentifier    = ByteVector(16, 0x11);
         identity.groupSubIdentifier = ByteVector(16, 0x22);
         phone->groupPublicKey       = keys.publicKey;
@@ -488,6 +521,28 @@ TEST_F(AliroTest, StandardTransaction)
     EXPECT_THROW(commands->readMailbox(0, 8), LibLogicalAccessException);
 }
 
+TEST_F(AliroTest, ReaderKeyInAKeyStorage)
+{
+    const auto storage  = std::make_shared<SigningStorage>(identity.privateKey->getData());
+    identity.privateKey = std::make_shared<P256Key>();
+    EXPECT_THROW(authenticate(), LibLogicalAccessException) << "No key";
+    identity.privateKey->setKeyStorage(storage);
+    EXPECT_EQ(phone->credential.publicKey, authenticate().publicKey);
+    EXPECT_EQ(1, storage->signatures);
+
+    storage->fails = true;
+    presentAgain();
+    EXPECT_THROW(authenticate(), LibLogicalAccessException);
+    EXPECT_THROW(commands->requestDocuments("aliro-a", {}), LibLogicalAccessException);
+    storage->fails = false;
+    presentAgain();
+    EXPECT_EQ(phone->credential.publicKey, authenticate().publicKey);
+
+    identity.privateKey = nullptr;
+    presentAgain();
+    EXPECT_THROW(authenticate(), LibLogicalAccessException);
+}
+
 TEST_F(AliroTest, FastTransaction)
 {
     AliroAuthenticationOptions options;
@@ -528,7 +583,7 @@ TEST_F(AliroTest, ReaderCertificate)
     // The certificate of another key, then of another issuer
     commands->selectApplication();
     auto other       = identity;
-    other.privateKey = aliro::generateKeyPair().privateKey;
+    other.privateKey = std::make_shared<P256Key>(aliro::generateKeyPair().privateKey);
     EXPECT_THROW(commands->authenticate(other), LibLogicalAccessException);
     other                 = identity;
     other.issuerPublicKey = aliro::generateKeyPair().publicKey;
@@ -844,7 +899,7 @@ TEST(test_aliro, TruncatedData)
         EXPECT_THROW(AliroDocument::fromResponse(
                          ByteVector(response.begin(), response.begin() + size)),
                      LibLogicalAccessException);
-    for (const std::string data : {"41", "4102AA", "7F", "4183000001AA", "418201"})
+    for (const std::string data : {"41", "4102AA", "7F", "418400000001AA", "418201"})
         EXPECT_THROW(parseTLV(hex(data)), LibLogicalAccessException) << data;
 }
 

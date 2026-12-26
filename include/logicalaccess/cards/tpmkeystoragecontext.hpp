@@ -55,6 +55,14 @@ class LLA_CORE_API TPMKeyStorageContext : public KeyStorageContext
                         const ByteVector &authorization, size_t keyLength,
                         const ByteVector &data, const ByteVector &iv, bool encrypt);
 
+    /**
+     * \brief P-256 operations, for internal usage by TPMKeyStorage.
+     * \param authorization The one of the key, or empty to use the one of the context.
+     */
+    ByteVector ecdsaSign(uint32_t handle, const ByteVector &objectName,
+                         const ByteVector &authorization, const ByteVector &digest);
+    ByteVector getECPublicKey(uint32_t handle, const ByteVector &objectName);
+
   protected:
     void serializeSettings(boost::property_tree::ptree &node) override;
     void unSerializeSettings(boost::property_tree::ptree &node) override;

@@ -103,7 +103,11 @@ std::string errorMessage(const std::string &operation, CK_RV code)
     return message.str();
 }
 
-void check(CK_RV code, const char *operation)
+constexpr uint8_t ASN1_OCTET_STRING = 0x04;
+constexpr size_t P256_POINT_SIZE    = 65;
+constexpr size_t MAX_SIGNATURE_SIZE = 132; // Of the largest curve, P-521
+
+void check(CK_RV code, const std::string &operation)
 {
     if (code != CKR_OK)
         throw Error(operation, code);
@@ -173,10 +177,15 @@ std::string toString(const CK_UTF8CHAR (&text)[Size])
     return result;
 }
 
-CK_MECHANISM aesCbc(const ByteVector &iv)
+std::string cipherName(const std::string &operation, CK_MECHANISM_TYPE cipher)
+{
+    return operation + (cipher == CKM_AES_CBC ? " (AES)" : " (3DES)");
+}
+
+CK_MECHANISM toMechanism(CK_MECHANISM_TYPE cipher, const ByteVector &iv)
 {
     CK_MECHANISM mechanism{};
-    mechanism.mechanism      = CKM_AES_CBC;
+    mechanism.mechanism      = cipher;
     mechanism.pParameter     = readOnly(iv);
     mechanism.ulParameterLen = toLength(iv.size());
     return mechanism;
@@ -278,6 +287,13 @@ CK_OBJECT_HANDLE Session::findKey(const ByteVector &id)
     return keys.empty() ? CK_INVALID_HANDLE : keys.front();
 }
 
+CK_OBJECT_HANDLE Session::findPrivateKey(const ByteVector &id)
+{
+    const auto keys =
+        findObjects({{CKA_CLASS, rawValue<CK_OBJECT_CLASS>(CKO_PRIVATE_KEY)}, {CKA_ID, id}});
+    return keys.empty() ? CK_INVALID_HANDLE : keys.front();
+}
+
 std::vector<CK_OBJECT_HANDLE> Session::findObjects(const PKCSAttributes &attributes)
 {
     auto native = toNative(attributes);
@@ -374,27 +390,29 @@ void Session::deleteKey(const ByteVector &id)
     check(functions_.C_DestroyObject(handle_, keys.front()), "DestroyObject");
 }
 
-ByteVector Session::aesEncrypt(const ByteVector &data, const ByteVector &iv,
-                               CK_OBJECT_HANDLE key)
+ByteVector Session::encrypt(CK_MECHANISM_TYPE cipher, const ByteVector &data,
+                            const ByteVector &iv, CK_OBJECT_HANDLE key)
 {
-    CK_MECHANISM mechanism = aesCbc(iv);
-    check(functions_.C_EncryptInit(handle_, &mechanism, key), "Encrypt (AES)");
+    const auto operation   = cipherName("Encrypt", cipher);
+    CK_MECHANISM mechanism = toMechanism(cipher, iv);
+    check(functions_.C_EncryptInit(handle_, &mechanism, key), operation);
 
     ByteVector result(data.size());
     CK_ULONG length = toLength(result.size());
     check(functions_.C_Encrypt(handle_, readOnly(data), toLength(data.size()), result.data(),
                                &length),
-          "Encrypt (AES)");
+          operation);
     EXCEPTION_ASSERT_WITH_LOG(length == data.size(), LibLogicalAccessException,
                               "Unexpected length of the data encrypted by the PKCS#11 token.");
     return result;
 }
 
-ByteVector Session::aesDecrypt(const ByteVector &data, const ByteVector &iv,
-                               CK_OBJECT_HANDLE key)
+ByteVector Session::decrypt(CK_MECHANISM_TYPE cipher, const ByteVector &data,
+                            const ByteVector &iv, CK_OBJECT_HANDLE key)
 {
-    CK_MECHANISM mechanism = aesCbc(iv);
-    check(functions_.C_DecryptInit(handle_, &mechanism, key), "Decrypt (AES)");
+    const auto operation   = cipherName("Decrypt", cipher);
+    CK_MECHANISM mechanism = toMechanism(cipher, iv);
+    check(functions_.C_DecryptInit(handle_, &mechanism, key), operation);
 
     ByteVector result(data.size());
     CK_ULONG length  = toLength(result.size());
@@ -402,10 +420,54 @@ ByteVector Session::aesDecrypt(const ByteVector &data, const ByteVector &iv,
                                             result.data(), &length);
     if (code != CKR_OK || length != data.size())
         security::secureZeroBuffer(result);
-    check(code, "Decrypt (AES)");
+    check(code, operation);
     EXCEPTION_ASSERT_WITH_LOG(length == data.size(), LibLogicalAccessException,
                               "Unexpected length of the data decrypted by the PKCS#11 token.");
     return result;
+}
+
+ByteVector Session::sign(const ByteVector &digest, CK_OBJECT_HANDLE key)
+{
+    CK_MECHANISM mechanism{};
+    mechanism.mechanism = CKM_ECDSA;
+    check(functions_.C_SignInit(handle_, &mechanism, key), "Sign (ECDSA)");
+
+    ByteVector result(MAX_SIGNATURE_SIZE);
+    CK_ULONG length = toLength(result.size());
+    check(functions_.C_Sign(handle_, readOnly(digest), toLength(digest.size()), result.data(),
+                            &length),
+          "Sign (ECDSA)");
+    EXCEPTION_ASSERT_WITH_LOG(length <= result.size(), LibLogicalAccessException,
+                              "Unexpected length of the signature of the PKCS#11 token.");
+    result.resize(length);
+    return result;
+}
+
+ByteVector Session::getECPublicKey(const ByteVector &id, CK_OBJECT_HANDLE privateKey)
+{
+    auto objects =
+        findObjects({{CKA_CLASS, rawValue<CK_OBJECT_CLASS>(CKO_PUBLIC_KEY)}, {CKA_ID, id}});
+    objects.push_back(privateKey);
+    for (const auto object : objects)
+    {
+        const auto attributes = getAttributes(object, {CKA_EC_POINT});
+        const auto point      = attributes.find(CKA_EC_POINT);
+        if (point == attributes.end() || point->second.empty())
+            continue;
+
+        // An ASN.1 octet string, but some tokens give the point itself. Both start with the
+        // same byte, so the length tells which one it is.
+        const auto &value    = point->second;
+        const bool isEncoded = value.size() == P256_POINT_SIZE + 2 &&
+                               value[0] == ASN1_OCTET_STRING && value[1] == P256_POINT_SIZE;
+        return isEncoded ? ByteVector(value.begin() + 2, value.end()) : value;
+    }
+    // Tokens hide their objects, instead of reporting an error, if the login is lost.
+    if (findPrivateKey(id) == CK_INVALID_HANDLE)
+        throw Error("FindObjects", CKR_USER_NOT_LOGGED_IN);
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "The PKCS#11 token doesn't have the public key of this private "
+                             "key. It must be set on the key.");
 }
 
 Library::Library(const CK_FUNCTION_LIST &functions)

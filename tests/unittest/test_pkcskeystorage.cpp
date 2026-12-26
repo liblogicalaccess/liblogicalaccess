@@ -8,11 +8,15 @@
 #include <gtest/gtest.h>
 
 #include <logicalaccess/cards/aes128key.hpp>
+#include <logicalaccess/cards/p256key.hpp>
 #include <logicalaccess/cards/pkcskeystorage.hpp>
 #include <logicalaccess/cards/pkcskeystoragecontext.hpp>
 #include <logicalaccess/myexception.hpp>
+#include <logicalaccess/plugins/crypto/p256.hpp>
+#include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/llacommon/settings.hpp>
 #include <logicalaccess/services/aes_crypto_service.hpp>
+#include <logicalaccess/services/ecdsa_crypto_service.hpp>
 #include <logicalaccess/services/pkcs_connection.hpp>
 
 #include <boost/property_tree/ptree.hpp>
@@ -49,23 +53,25 @@ std::shared_ptr<PKCSKeyStorageContext> makeContext(size_t slot                 =
     return context;
 }
 
-std::shared_ptr<AES128Key> makeUnboundKey(const ByteVector &id            = {0x01, 0x02},
-                                          const std::string &contextName = "hsm")
+template <typename KeyT = AES128Key>
+std::shared_ptr<KeyT> makeUnboundKey(const ByteVector &id           = {0x01, 0x02},
+                                     const std::string &contextName = "hsm")
 {
     auto storage = std::make_shared<PKCSKeyStorage>();
     storage->set_context_name(contextName);
     storage->set_key_id(id);
-    auto key = std::make_shared<AES128Key>();
+    auto key = std::make_shared<KeyT>();
     key->setKeyStorage(storage);
     return key;
 }
 
-std::shared_ptr<AES128Key> makeKey(const std::shared_ptr<PKCSKeyStorageContext> &context,
-                                   const ByteVector &id = {0x01, 0x02})
+template <typename KeyT = AES128Key>
+std::shared_ptr<KeyT> makeKey(const std::shared_ptr<PKCSKeyStorageContext> &context,
+                              const ByteVector &id = {0x01, 0x02})
 {
     auto contexts = std::make_shared<KeyStorageContextRegistry>();
     contexts->add(context);
-    return bindKeyStorage(makeUnboundKey(id, context->getName()),
+    return bindKeyStorage(makeUnboundKey<KeyT>(id, context->getName()),
                           std::shared_ptr<KeyStorageContextProvider>(contexts));
 }
 
@@ -94,6 +100,7 @@ class test_pkcskeystorage : public ::testing::Test
 
     void SetUp() override
     {
+        fakePKCS11RemoveP256Keys();
         // The login of the sticky slot outlives the tests.
         fakePKCS11LoseSessions();
         fakePKCS11ResetCounters();
@@ -144,6 +151,59 @@ TEST_F(test_pkcskeystorage, operations_share_one_session)
         EXPECT_EQ(1, counters.loginAttempts);
         EXPECT_EQ(1, counters.keySearches);
     }
+}
+
+TEST_F(test_pkcskeystorage, triple_des)
+{
+    const auto key     = makeKey(makeContext());
+    const auto storage = key->getKeyStorage();
+    EXPECT_TRUE(storage->supportsTripleDES());
+    const ByteVector desIv(8, 0x17);
+    const auto encrypted = storage->tripleDESEncrypt(plain, desIv, key);
+    EXPECT_NE(plain, encrypted);
+    EXPECT_EQ(plain, storage->tripleDESDecrypt(encrypted, desIv, key));
+    EXPECT_EQ(1, fakePKCS11Counters().sessionsOpened);
+
+    EXPECT_THROW(storage->tripleDESEncrypt(plain, iv, key), LibLogicalAccessException);
+}
+
+TEST_F(test_pkcskeystorage, ecdsa)
+{
+    const ByteVector privateKey(32, 0x42);
+    const auto publicKey = p256::getPublicKey(privateKey);
+    fakePKCS11AddP256Keys(publicKey, privateKey);
+    const auto context = makeContext();
+    const auto key     = makeKey<P256Key>(context);
+    EXPECT_TRUE(key->getKeyStorage()->supportsECDSA());
+
+    ECDSACryptoService service;
+    const auto isSigned = [&](const std::shared_ptr<P256Key> &signingKey) {
+        return p256::verify(publicKey, openssl::SHA256Hash(plain),
+                            service.sign(plain, signingKey));
+    };
+    EXPECT_EQ(publicKey, service.getPublicKey(key));
+    EXPECT_TRUE(isSigned(key));
+    // An AES key has the same identity.
+    expectRoundTrip(makeKey(context));
+    EXPECT_TRUE(isSigned(key));
+    EXPECT_EQ(1, fakePKCS11Counters().sessionsOpened);
+
+    fakePKCS11LoseSessions();
+    EXPECT_TRUE(isSigned(key));
+    fakePKCS11LoseLogin();
+    EXPECT_TRUE(isSigned(key));
+
+    EXPECT_TRUE(isSigned(makeKey<P256Key>(context, {0x03})));
+
+    const auto withoutPublicKey = makeKey<P256Key>(context, {0x04});
+    expectError("doesn't have the public key", [&] { service.sign(plain, withoutPublicKey); });
+    withoutPublicKey->setPublicKey(publicKey);
+    EXPECT_TRUE(isSigned(withoutPublicKey));
+
+    const auto mismatch = makeKey<P256Key>(context, {0x05});
+    expectError("expected key", [&] { service.sign(plain, mismatch); });
+    const auto unknown = makeKey<P256Key>(context, {0x06});
+    expectError("No PKCS#11 object", [&] { service.sign(plain, unknown); });
 }
 
 TEST_F(test_pkcskeystorage, login_that_outlives_the_sessions_is_accepted)

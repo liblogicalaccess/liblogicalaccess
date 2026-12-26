@@ -5,13 +5,15 @@
 
 #include <logicalaccess/plugins/readers/iso7816/commands/aliroiso7816commands.hpp>
 
+#include <logicalaccess/cards/chip.hpp>
+#include <logicalaccess/cards/keystoragecontext.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/aliro/alirocertificate.hpp>
 #include <logicalaccess/plugins/cards/aliro/alirocrypto.hpp>
-#include <logicalaccess/plugins/cards/aliro/alirotlv.hpp>
 #include <logicalaccess/plugins/crypto/lla_random.hpp>
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
+#include <logicalaccess/services/ecdsa_crypto_service.hpp>
 
 #include <algorithm>
 
@@ -89,6 +91,7 @@ void checkIdentity(const AliroReaderIdentity &identity)
     check(identity.groupIdentifier.size() == IDENTIFIER_SIZE &&
               identity.groupSubIdentifier.size() == IDENTIFIER_SIZE,
           "The identifiers of an Aliro reader have 16 bytes.");
+    check(identity.privateKey != nullptr, "The private key of the Aliro reader is missing.");
     check(identity.certificate.empty() == identity.issuerPublicKey.empty(),
           "The certificate of an Aliro reader needs the public key of its issuer.");
 }
@@ -312,7 +315,10 @@ AliroCredential AliroISO7816Commands::authenticate(const AliroReaderIdentity &id
     check(session_ && !session_->authenticated,
           "Select the Aliro application before the authentication.");
     checkIdentity(identity);
-    const auto readerPublicKey = aliro::getPublicKey(identity.privateKey);
+    const auto chip            = getChip();
+    const auto privateKey      = bindKeyStorage(
+        identity.privateKey, chip ? chip->getKeyStorageContextProvider() : nullptr);
+    const auto readerPublicKey = ECDSACryptoService().getPublicKey(privateKey);
     ByteVector certificate;
     if (!identity.certificate.empty())
     {
@@ -349,7 +355,7 @@ AliroCredential AliroISO7816Commands::authenticate(const AliroReaderIdentity &id
         ByteVector cryptogram;
         sendAuth0(transaction, fast, cryptogram);
         if (!fast || !authenticateFast(transaction, cryptogram, options, credential))
-            authenticateStandard(transaction, ephemeral.privateKey, certificate, identity,
+            authenticateStandard(transaction, ephemeral.privateKey, certificate, privateKey,
                                  options, credential);
         session_->signaling     = credential.signaling;
         session_->authenticated = true;
@@ -417,7 +423,7 @@ bool AliroISO7816Commands::authenticateFast(const aliro::Transaction &transactio
 void AliroISO7816Commands::authenticateStandard(const aliro::Transaction &transaction,
                                                 const ByteVector &ephemeralPrivateKey,
                                                 const ByteVector &certificate,
-                                                const AliroReaderIdentity &identity,
+                                                const std::shared_ptr<P256Key> &privateKey,
                                                 const AliroAuthenticationOptions &options,
                                                 AliroCredential &credential)
 {
@@ -427,7 +433,7 @@ void AliroISO7816Commands::authenticateStandard(const aliro::Transaction &transa
     ByteVector data = aliro::encodeTLV(
         0x41, {static_cast<unsigned char>(options.useKeySlot ? 0x00 : 0x01)});
     append(data, aliro::encodeTLV(
-                     0x9E, aliro::sign(identity.privateKey, transaction.getReaderSignedData())));
+                     0x9E, ECDSACryptoService().sign(transaction.getReaderSignedData(), privateKey)));
     const auto encrypted = transmit(CLA_ALIRO, INS_AUTH1, data);
 
     auto sharedKey =

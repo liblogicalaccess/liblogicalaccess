@@ -38,6 +38,14 @@ class LLA_CORE_API ComputerMemoryKeyStorage : public KeyStorage
                           std::shared_ptr<Key> key) override;
     ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv,
                           std::shared_ptr<Key> key) override;
+    bool supportsTripleDES() const override { return true; }
+    ByteVector tripleDESEncrypt(const ByteVector &data, const ByteVector &iv,
+                                std::shared_ptr<Key> key) override;
+    ByteVector tripleDESDecrypt(const ByteVector &data, const ByteVector &iv,
+                                std::shared_ptr<Key> key) override;
+    bool supportsECDSA() const override { return true; }
+    ByteVector ecdsaSign(const ByteVector &digest, std::shared_ptr<Key> key) override;
+    ByteVector getECPublicKey(std::shared_ptr<Key> key) override;
     void diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification) override;
     ByteVector exportKeyData(std::shared_ptr<Key> key) override;
 

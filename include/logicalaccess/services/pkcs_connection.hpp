@@ -71,6 +71,32 @@ class LLA_CORE_API PKCSConnection
                                   const ByteVector &keyId) = 0;
 
     /**
+     * 3DES-CBC operations with a key of the token, without padding. The token must already
+     * have the key.
+     * @param keyId The CKA_ID attribute of the key.
+     */
+    virtual ByteVector tripleDESEncrypt(const ByteVector &data, const ByteVector &iv,
+                                        const ByteVector &keyId) = 0;
+    virtual ByteVector tripleDESDecrypt(const ByteVector &data, const ByteVector &iv,
+                                        const ByteVector &keyId) = 0;
+
+    /**
+     * Sign with a P-256 private key of the token (CKM_ECDSA). The token must
+     * already have the key.
+     * @param digest The SHA-256 of the data to sign.
+     * @param keyId The CKA_ID attribute of the key.
+     * @return r and s, with the same length.
+     */
+    virtual ByteVector ecdsaSign(const ByteVector &digest, const ByteVector &keyId) = 0;
+
+    /**
+     * Get the public key of a P-256 private key. It must be in the token too, with
+     * the same CKA_ID, or be an attribute of the private key.
+     * @return 04, x and y.
+     */
+    virtual ByteVector getECPublicKey(const ByteVector &keyId) = 0;
+
+    /**
      * Create an AES key in the token, permanently. It can encrypt and decrypt, but its value
      * can never be read from the token.
      * @param keyId The CKA_ID attribute of the key. No other object may already have it.

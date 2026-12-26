@@ -41,6 +41,32 @@ ByteVector KeyStorage::aesCmac(const ByteVector &data, std::shared_ptr<Key> key)
         });
 }
 
+ByteVector KeyStorage::tripleDESEncrypt(const ByteVector &, const ByteVector &,
+                                        std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "3DES encryption is not supported by this key storage");
+}
+
+ByteVector KeyStorage::tripleDESDecrypt(const ByteVector &, const ByteVector &,
+                                        std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "3DES decryption is not supported by this key storage");
+}
+
+ByteVector KeyStorage::ecdsaSign(const ByteVector &, std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "ECDSA signatures are not supported by this key storage");
+}
+
+ByteVector KeyStorage::getECPublicKey(std::shared_ptr<Key>)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException,
+                             "Elliptic curve keys are not supported by this key storage");
+}
+
 void KeyStorage::diversifyKey(std::shared_ptr<Key> key, const ByteVector &diversification)
 {
     diversifyKeyToMemory(key, diversification, true);

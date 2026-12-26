@@ -7,6 +7,7 @@
 #define LOGICALACCESS_ALIROISO7816COMMANDS_HPP
 
 #include <logicalaccess/plugins/cards/aliro/alirocommands.hpp>
+#include <logicalaccess/plugins/cards/aliro/alirotlv.hpp>
 #include <logicalaccess/plugins/cards/iso7816/readercardadapters/iso7816readercardadapter.hpp>
 #include <logicalaccess/plugins/readers/iso7816/lla_readers_iso7816_api.hpp>
 
@@ -17,7 +18,6 @@ namespace logicalaccess
 namespace aliro
 {
 struct KeyPair;
-struct TLVData;
 struct Transaction;
 }
 
@@ -72,7 +72,7 @@ class LLA_READERS_ISO7816_API AliroISO7816Commands : public AliroCommands
     void authenticateStandard(const aliro::Transaction &transaction,
                               const ByteVector &ephemeralPrivateKey,
                               const ByteVector &certificate,
-                              const AliroReaderIdentity &identity,
+                              const std::shared_ptr<P256Key> &privateKey,
                               const AliroAuthenticationOptions &options,
                               AliroCredential &credential);
     static void readStatus(const std::vector<aliro::TLVData> &data,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 /**
  * Lets the tests observe and disturb the fakepkcs11 library.
  */
@@ -14,6 +16,17 @@ struct FakePKCS11Counters
 
 FakePKCS11Counters fakePKCS11Counters();
 void fakePKCS11ResetCounters();
+
+/**
+ * Add P-256 private keys whose CKA_ID are:
+ *   - {0x01, 0x02}, as the AES key. Its public key is another object.
+ *   - {0x03}: its public key is an attribute, without its ASN.1 encoding.
+ *   - {0x04}: without public key.
+ *   - {0x05}: with the public key of the first one.
+ */
+void fakePKCS11AddP256Keys(const std::vector<unsigned char> &publicKey,
+                           const std::vector<unsigned char> &privateKey);
+void fakePKCS11RemoveP256Keys();
 
 /// Close all sessions, as when the token is disconnected.
 void fakePKCS11LoseSessions();

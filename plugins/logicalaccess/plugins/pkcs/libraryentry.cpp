@@ -42,7 +42,7 @@ class PooledPKCSConnection : public PKCSConnection
                           const ByteVector &keyId) override
     {
         return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
-            return session.aesEncrypt(data, iv, key);
+            return session.encrypt(CKM_AES_CBC, data, iv, key);
         });
     }
 
@@ -50,8 +50,44 @@ class PooledPKCSConnection : public PKCSConnection
                           const ByteVector &keyId) override
     {
         return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
-            return session.aesDecrypt(data, iv, key);
+            return session.decrypt(CKM_AES_CBC, data, iv, key);
         });
+    }
+
+    ByteVector tripleDESEncrypt(const ByteVector &data, const ByteVector &iv,
+                                const ByteVector &keyId) override
+    {
+        return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+            return session.encrypt(CKM_DES3_CBC, data, iv, key);
+        });
+    }
+
+    ByteVector tripleDESDecrypt(const ByteVector &data, const ByteVector &iv,
+                                const ByteVector &keyId) override
+    {
+        return pool()->run(keyId, [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+            return session.decrypt(CKM_DES3_CBC, data, iv, key);
+        });
+    }
+
+    ByteVector ecdsaSign(const ByteVector &digest, const ByteVector &keyId) override
+    {
+        return pool()->run(
+            keyId,
+            [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+                return session.sign(digest, key);
+            },
+            &pkcs11::Session::findPrivateKey);
+    }
+
+    ByteVector getECPublicKey(const ByteVector &keyId) override
+    {
+        return pool()->run(
+            keyId,
+            [&](pkcs11::Session &session, CK_OBJECT_HANDLE key) {
+                return session.getECPublicKey(keyId, key);
+            },
+            &pkcs11::Session::findPrivateKey);
     }
 
     void generateAesKey(const ByteVector &keyId, size_t length, const std::string &label) override

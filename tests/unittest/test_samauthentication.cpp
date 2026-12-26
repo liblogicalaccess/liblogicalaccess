@@ -2,6 +2,7 @@
 
 #include "desfire_test_cards.hpp"
 
+#include <logicalaccess/cards/aes128key.hpp>
 #include <logicalaccess/cards/samkeystorage.hpp>
 #include <logicalaccess/plugins/cards/desfire/desfireev2chip.hpp>
 #include <logicalaccess/plugins/cards/duox/duoxchip.hpp>
@@ -954,6 +955,28 @@ TEST(SAMKeyStorageContextTest, EachKeyUsesItsSAM)
 
     storage->setContextName("c");
     EXPECT_THROW(card.authenticate(1, key), LibLogicalAccessException);
+}
+
+TEST(SAMKeyStorageContextTest, KeysThatAreNotDESFireKeysUseTheSAM)
+{
+    const auto samReader = std::make_shared<SAMReader>();
+    CardReader reader({makeSAMContext(samReader)});
+    reader.connectToReader();
+
+    auto storage = std::make_shared<SAMKeyStorage>();
+    storage->setKeySlot(0x17);
+    storage->setKeyVersion(0x25);
+    storage->setUseOfflineCrypto(true);
+    auto key = std::make_shared<AES128Key>();
+    key->setKeyStorage(storage);
+    const auto bound = bindKeyStorage(
+        key, std::shared_ptr<KeyStorageContextProvider>(reader.contexts()));
+
+    const ByteVector data(16, 0x42);
+    EXPECT_EQ(AESHelper::AESEncrypt(data, makeKey(), ByteVector(16)),
+              bound->getKeyStorage()->aesEncrypt(data, ByteVector(16), bound));
+    EXPECT_EQ(0x17, samReader->commands->activatedSlot);
+    EXPECT_EQ(0x25, samReader->commands->activatedVersion);
 }
 
 TEST(SAMKeyStorageContextTest, CardsUseTheCurrentSAMOfTheReader)

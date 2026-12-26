@@ -73,6 +73,34 @@ class LLA_CORE_API KeyStorage : public XmlSerializable,
     virtual ByteVector aesCmac(const ByteVector &data, std::shared_ptr<Key> key);
 
     /**
+     * Encrypt or decrypt 3DES-CBC data using this storage's key.
+     * Unsupported operations throw LibLogicalAccessException.
+     * The IV must be a DES block. Implementations providing these operations must also
+     * report support through supportsTripleDES().
+     */
+    virtual bool supportsTripleDES() const { return false; }
+    virtual ByteVector tripleDESEncrypt(const ByteVector &data, const ByteVector &iv,
+                                        std::shared_ptr<Key> key);
+    virtual ByteVector tripleDESDecrypt(const ByteVector &data, const ByteVector &iv,
+                                        std::shared_ptr<Key> key);
+
+    /**
+     * Sign with this storage's P-256 private key. ECDSACryptoService is easier to use.
+     * Unsupported operations throw LibLogicalAccessException. Implementations providing
+     * these operations must also report support through supportsECDSA().
+     * \param digest The SHA-256 of the data to sign.
+     * \return 64 bytes: r and s.
+     */
+    virtual bool supportsECDSA() const { return false; }
+    virtual ByteVector ecdsaSign(const ByteVector &digest, std::shared_ptr<Key> key);
+
+    /**
+     * Get the public key of this storage's P-256 private key.
+     * \return 65 bytes: 04, x and y.
+     */
+    virtual ByteVector getECPublicKey(std::shared_ptr<Key> key);
+
+    /**
      * Diversify an independent key copy in place using its configured method.
      * The copy must retain its configured key length and reference the resulting key's storage.
      * A zero key length denotes an unspecified length.

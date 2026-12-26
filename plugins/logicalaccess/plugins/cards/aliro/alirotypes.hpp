@@ -6,9 +6,11 @@
 #ifndef LOGICALACCESS_ALIROTYPES_HPP
 #define LOGICALACCESS_ALIROTYPES_HPP
 
+#include <logicalaccess/cards/p256key.hpp>
 #include <logicalaccess/lla_fwd.hpp>
 #include <logicalaccess/plugins/cards/aliro/lla_cards_aliro_api.hpp>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,9 +34,10 @@ struct LLA_CARDS_ALIRO_API AliroReaderIdentity
     ByteVector groupSubIdentifier;
 
     /**
-     * \brief The P-256 private key of the reader (32 bytes).
+     * \brief The private key of the reader. Its storage signs, so it can stay in a
+     * PKCS#11 token or in a TPM.
      */
-    ByteVector privateKey;
+    std::shared_ptr<P256Key> privateKey;
 
     /**
      * \brief The X.509 certificate of the reader (DER), or empty: the phones then know the

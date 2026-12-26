@@ -224,8 +224,8 @@ TEST(DESFireEV2AuthenticationTest, AES256MemoryStorageKnownAnswers)
     EXPECT_EQ(plain, aes.aes_decrypt(cipher, iv, key));
     EXPECT_EQ(mac, aes.aes_cmac({}, key));
 
-    key->setLength(24);
-    key->setData(ByteVector(24, 0));
+    key->setLength(20);
+    key->setData(ByteVector(20, 0));
     EXPECT_THROW(aes.aes_encrypt(plain, iv, key), LibLogicalAccessException);
 }
 

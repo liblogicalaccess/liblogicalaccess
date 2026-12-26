@@ -13,10 +13,8 @@
 #include <logicalaccess/plugins/crypto/signature_helper.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 
-#include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
-#include <openssl/obj_mac.h>
 
 #include <memory>
 
@@ -95,29 +93,6 @@ KeyPair generateKeyPair()
 {
     const auto keys = generateECKeyPair(CurveID::NIST_P256);
     return {keys.privateKey, encodeECPoint(CurveID::NIST_P256, keys.publicKey)};
-}
-
-ByteVector getPublicKey(const ByteVector &privateKey)
-{
-    check(privateKey.size() == KEY_SIZE, "An Aliro private key has 32 bytes.");
-    const std::unique_ptr<EC_GROUP, decltype(&EC_GROUP_free)> group(
-        EC_GROUP_new_by_curve_name(NID_X9_62_prime256v1), &EC_GROUP_free);
-    check(group != nullptr, "The P-256 curve isn't available.");
-    const std::unique_ptr<EC_POINT, decltype(&EC_POINT_free)> point(
-        EC_POINT_new(group.get()), &EC_POINT_free);
-    const std::unique_ptr<BIGNUM, decltype(&BN_clear_free)> number(
-        BN_bin2bn(privateKey.data(), static_cast<int>(privateKey.size()), nullptr),
-        &BN_clear_free);
-    check(point && number && !BN_is_zero(number.get()) &&
-              BN_cmp(number.get(), EC_GROUP_get0_order(group.get())) < 0,
-          "Bad Aliro private key.");
-    ByteVector result(PUBLIC_KEY_SIZE);
-    check(EC_POINT_mul(group.get(), point.get(), number.get(), nullptr, nullptr, nullptr) ==
-                  1 &&
-              EC_POINT_point2oct(group.get(), point.get(), POINT_CONVERSION_UNCOMPRESSED,
-                                 result.data(), result.size(), nullptr) == result.size(),
-          "Can't compute an Aliro public key.");
-    return result;
 }
 
 ByteVector getX(const ByteVector &publicKey)

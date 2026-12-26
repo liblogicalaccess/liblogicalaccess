@@ -107,6 +107,20 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
         d_useOfflineCrypto = useOfflineCrypto;
     }
 
+    /**
+     * \brief The version of the key in the SAM, for offline crypto with keys that have no
+     * version, unlike the DESFire ones. 0 by default.
+     */
+    unsigned char getKeyVersion() const
+    {
+        return d_keyVersion;
+    }
+
+    void setKeyVersion(unsigned char keyVersion)
+    {
+        d_keyVersion = keyVersion;
+    }
+
     bool getIsAbsolute() const
     {
         return d_is_absolute;
@@ -128,6 +142,8 @@ class LLA_CORE_API SAMKeyStorage : public KeyStorage
     bool d_useOfflineCrypto;
 
     bool d_is_absolute;
+
+    unsigned char d_keyVersion = 0;
 
     std::string d_contextName;
 };

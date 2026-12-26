@@ -66,7 +66,7 @@ Stored value, PIN codes, encrypted sessions and public key authentication are no
 
 ## PKCS#11 key storage
 
-`PKCSKeyStorage` uses an AES key that stays in a PKCS#11 token, such as an HSM.
+`PKCSKeyStorage` uses an AES, 3DES or P-256 key that stays in a PKCS#11 token, such as an HSM.
 It only holds the identifier of the key (`CKA_ID`) and the name of a
 `PKCSKeyStorageContext`, which describes the token: library path, slot,
 password and optional properties (environment variables for the library).
@@ -102,7 +102,8 @@ used at the same time.
 
 TPM support is optional and disabled by default. It requires a TPM 2.0 with
 AES-CBC and `TPM2_EncryptDecrypt2`, access through Windows TBS, and a
-pre-provisioned persistent symmetric key. TPM and Windows command support
+pre-provisioned persistent symmetric key. P-256 signatures need a P-256 key instead,
+see [below](#p-256-signatures). TPM and Windows command support
 varies; unsupported operations fail rather than falling back to software.
 
 The local Conan 2 recipe builds tpm2-tss with Visual Studio's ClangCL tools:
@@ -171,3 +172,56 @@ Key serialization writes key bytes only for computer-memory storage. For
 reader, SAM, PKCS#11 and TPM storage, it writes an empty `Data` field while
 preserving the storage configuration. Previously serialized key data can still
 be read, but will not be written again for these storage types.
+
+## P-256 signatures
+
+A `P256Key` signs with ECDSA and SHA-256. The computer memory, PKCS#11 and TPM storages support it,
+SAMs don't:
+
+```cpp
+auto key = std::make_shared<P256Key>();
+key->setKeyStorage(storage); // Not needed for a key in memory: P256Key(value)
+
+ECDSACryptoService ecdsa;
+auto signature = ecdsa.sign(data, bindKeyStorage(key, contexts)); // r and s, 64 bytes
+```
+
+The private key of an Aliro reader is such a key. The commands of the card bind it to the contexts of
+the reader configuration.
+
+The key must already be in the token or in the TPM:
+
+- PKCS#11: a private key (`CKO_PRIVATE_KEY`) that accepts `CKM_ECDSA`. Its public key is read from the
+  object with the same `CKA_ID`. If the token doesn't have it, call `P256Key::setPublicKey()`. Keys that
+  ask for the password before each signature (`CKA_ALWAYS_AUTHENTICATE`) are not supported.
+- TPM: a persistent signing key that is not restricted, with an authorization value, and either no scheme
+  or ECDSA with SHA-256.
+
+The signature is checked with the public key before it is returned, so that a wrong key is reported.
+
+## Management keys of smart cards
+
+The keys that manage the applets of a JCOP or GlobalPlatform card are `GlobalPlatformKey` objects. All their
+operations are done by their storage:
+
+| Storage | 3DES keys (SCP01, SCP02) | AES keys (SCP03) |
+|---|---|---|
+| Computer memory | Yes | Yes |
+| PKCS#11 | Yes | Yes |
+| SAM | No | Yes, with `setUseOfflineCrypto(true)` |
+| TPM | No | Yes, 128 and 256 bits |
+
+For a SAM, set the version of the key with `SAMKeyStorage::setKeyVersion()`: only DESFire keys have their own.
+
+If each card has its own keys, derived from a master key, only the master key has to be in the storage:
+
+```cpp
+auto master = std::make_shared<GlobalPlatformKey>(GP_KEY_AES256);
+master->setKeyStorage(storage);
+master->setKeyDiversification(std::make_shared<GlobalPlatformKeyDiversification>(
+    GlobalPlatformKeyDiversification::KDF3)); // EMV or VISA2 with 3DES keys
+```
+
+The session keys, and the keys derived from a master key, are in the memory of the computer while the secure
+channel is open. `putKeys()` writes new keys in a card: their storage must be able to export them, or they
+must be derived.

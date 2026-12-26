@@ -50,9 +50,29 @@ class TPMConnection
                         size_t keyLength, const ByteVector &data, const ByteVector &iv,
                         bool encrypt);
 
+    /**
+     * P-256 signature of a SHA-256 digest: r and s. See aesCrypt() for the authorization.
+     */
+    ByteVector ecdsaSign(const KeyReference &key, const ByteVector &authorization,
+                         const ByteVector &digest);
+
+    /**
+     * Get the public key of a P-256 key: 04, x and y. No authorization is needed.
+     */
+    ByteVector getECPublicKey(const KeyReference &key);
+
   private:
     struct Session;
     using KeyId = std::pair<uint32_t, ByteVector>;
+
+    /**
+     * Find the key and run an operation with it, again if the connection was lost.
+     * \param authorization Null if the operation doesn't need it.
+     * \param isNeeded False to only check the parameters.
+     */
+    template <typename Operation>
+    ByteVector run(const KeyReference &key, const ByteVector *authorization,
+                   const Operation &operation, bool isNeeded = true);
 
     void forgetRejectedAuthorizations();
 

@@ -149,6 +149,16 @@ class LLA_READERS_ISO7816_API ISO7816ReaderUnit : public ReaderUnit
     }
 
     /**
+     * \brief Keep the card for this program, if the reader can be used by several ones.
+     * \return An object that releases the card when it is destroyed. It is null if there is
+     * nothing to do.
+     */
+    virtual std::shared_ptr<void> lockCard()
+    {
+        return nullptr;
+    }
+
+    /**
      * \brief Get the SAM chip of the SAMKeyStorageContext that has an empty name.
      */
     virtual std::shared_ptr<SAMChip> getSAMChip();

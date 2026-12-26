@@ -41,6 +41,7 @@ enum CardServiceType
     CST_IDENTITY            = 0x0005, /**< Service to query identity information (EPassport) */
     CST_JSON_DUMP      		= 0x0006, /**< Service to dump a card content in JSON */
     CST_CHALLENGE_RESPONSE  = 0x0007, /**< Service to handle challenge/response */
+    CST_APPLET_MANAGEMENT   = 0x0008, /**< Service to manage the applets of a smart card */
 };
 
 /**

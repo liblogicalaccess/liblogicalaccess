@@ -13,7 +13,8 @@
 namespace logicalaccess
 {
 /**
- * The part of PKCS#11 that the plugin needs: log in to a token, and use its AES keys.
+ * The part of PKCS#11 that the plugin needs: log in to a token, and use its AES, 3DES
+ * and elliptic curve keys.
  */
 namespace pkcs11
 {
@@ -66,6 +67,12 @@ class Session
     CK_OBJECT_HANDLE findKey(const ByteVector &id);
 
     /**
+     * Same as findKey(), but only for the private keys: their public key and their
+     * certificate usually have the same CKA_ID.
+     */
+    CK_OBJECT_HANDLE findPrivateKey(const ByteVector &id);
+
+    /**
      * Get the objects that have all the given attributes.
      */
     std::vector<CK_OBJECT_HANDLE> findObjects(const PKCSAttributes &attributes);
@@ -90,10 +97,25 @@ class Session
     void deleteKey(const ByteVector &id);
 
     /**
-     * AES-CBC, without padding.
+     * \brief Encrypt or decrypt without padding.
+     * \param cipher CKM_AES_CBC or CKM_DES3_CBC.
      */
-    ByteVector aesEncrypt(const ByteVector &data, const ByteVector &iv, CK_OBJECT_HANDLE key);
-    ByteVector aesDecrypt(const ByteVector &data, const ByteVector &iv, CK_OBJECT_HANDLE key);
+    ByteVector encrypt(CK_MECHANISM_TYPE cipher, const ByteVector &data, const ByteVector &iv,
+                       CK_OBJECT_HANDLE key);
+    ByteVector decrypt(CK_MECHANISM_TYPE cipher, const ByteVector &data, const ByteVector &iv,
+                       CK_OBJECT_HANDLE key);
+
+    /**
+     * \brief Sign a digest with an elliptic curve private key.
+     */
+    ByteVector sign(const ByteVector &digest, CK_OBJECT_HANDLE key);
+
+    /**
+     * \brief Get a public key, without its ASN.1 encoding.
+     * \param id The CKA_ID of the key.
+     * \param privateKey Read if the token has no public key with this CKA_ID.
+     */
+    ByteVector getECPublicKey(const ByteVector &id, CK_OBJECT_HANDLE privateKey);
 
   private:
     const CK_FUNCTION_LIST &functions_;

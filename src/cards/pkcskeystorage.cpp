@@ -35,6 +35,28 @@ ByteVector PKCSKeyStorage::aesDecrypt(const ByteVector &data, const ByteVector &
     return boundContext().getConnection()->aesDecrypt(data, iv, pkcs_object_id_);
 }
 
+ByteVector PKCSKeyStorage::tripleDESEncrypt(const ByteVector &data, const ByteVector &iv,
+                                            std::shared_ptr<Key>)
+{
+    return boundContext().getConnection()->tripleDESEncrypt(data, iv, pkcs_object_id_);
+}
+
+ByteVector PKCSKeyStorage::tripleDESDecrypt(const ByteVector &data, const ByteVector &iv,
+                                            std::shared_ptr<Key>)
+{
+    return boundContext().getConnection()->tripleDESDecrypt(data, iv, pkcs_object_id_);
+}
+
+ByteVector PKCSKeyStorage::ecdsaSign(const ByteVector &digest, std::shared_ptr<Key>)
+{
+    return boundContext().getConnection()->ecdsaSign(digest, pkcs_object_id_);
+}
+
+ByteVector PKCSKeyStorage::getECPublicKey(std::shared_ptr<Key>)
+{
+    return boundContext().getConnection()->getECPublicKey(pkcs_object_id_);
+}
+
 void PKCSKeyStorage::serialize(boost::property_tree::ptree &parentNode)
 {
     boost::property_tree::ptree node;

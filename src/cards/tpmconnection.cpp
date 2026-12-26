@@ -19,6 +19,8 @@ namespace logicalaccess
 {
 namespace
 {
+constexpr size_t P256_NUMBER_SIZE = 32;
+
 class TpmException : public LibLogicalAccessException
 {
   public:
@@ -210,8 +212,7 @@ void findKeyByName(TpmState &tpm, const ByteVector &expected)
 struct TpmKey
 {
     ESYS_TR handle;
-    TPMA_OBJECT attributes;
-    size_t length;
+    TPMT_PUBLIC area;
 };
 
 TpmKey findKey(TpmState &tpm, uint32_t handle, const ByteVector &objectName)
@@ -234,16 +235,98 @@ TpmKey findKey(TpmState &tpm, uint32_t handle, const ByteVector &objectName)
     checkTpm(Esys_ReadPublic(tpm.context, tpm.key, ESYS_TR_NONE, ESYS_TR_NONE,
                              ESYS_TR_NONE, &rawPublic, nullptr, nullptr), "Reading TPM key properties");
     std::unique_ptr<TPM2B_PUBLIC, EsysDeleter<TPM2B_PUBLIC>> publicKey(rawPublic);
-    EXCEPTION_ASSERT_WITH_LOG(publicKey && publicKey->publicArea.type == TPM2_ALG_SYMCIPHER,
-                              LibLogicalAccessException, "TPM key is not a symmetric cipher key.");
-    const auto &area = publicKey->publicArea;
+    EXCEPTION_ASSERT_WITH_LOG(publicKey, LibLogicalAccessException,
+                              "Invalid TPM key properties.");
+    return {tpm.key, publicKey->publicArea};
+}
+
+void checkAESKey(const TPMT_PUBLIC &area, size_t length, bool encrypt)
+{
+    EXCEPTION_ASSERT_WITH_LOG(area.type == TPM2_ALG_SYMCIPHER, LibLogicalAccessException,
+                              "TPM key is not a symmetric cipher key.");
     const auto &symmetric = area.parameters.symDetail.sym;
+    const auto required = encrypt ? TPMA_OBJECT_SIGN_ENCRYPT : TPMA_OBJECT_DECRYPT;
     EXCEPTION_ASSERT_WITH_LOG(symmetric.algorithm == TPM2_ALG_AES &&
                               (symmetric.mode.aes == TPM2_ALG_NULL || symmetric.mode.aes == TPM2_ALG_CBC) &&
                               (area.objectAttributes & TPMA_OBJECT_RESTRICTED) == 0 &&
-                              (area.objectAttributes & TPMA_OBJECT_USERWITHAUTH) != 0,
+                              (area.objectAttributes & TPMA_OBJECT_USERWITHAUTH) != 0 &&
+                              (area.objectAttributes & required) != 0 &&
+                              symmetric.keyBits.aes / 8U == length,
                               LibLogicalAccessException, "TPM key does not permit the requested AES-CBC operation.");
-    return {tpm.key, area.objectAttributes, symmetric.keyBits.aes / 8U};
+}
+
+void checkP256Key(const TPMT_PUBLIC &area)
+{
+    EXCEPTION_ASSERT_WITH_LOG(area.type == TPM2_ALG_ECC &&
+                                  area.parameters.eccDetail.curveID == TPM2_ECC_NIST_P256,
+                              LibLogicalAccessException, "TPM key is not a P-256 key.");
+}
+
+/// The TPM can leave out the first zeros of the numbers.
+void appendNumber(ByteVector &data, const TPM2B_ECC_PARAMETER &number)
+{
+    EXCEPTION_ASSERT_WITH_LOG(number.size <= P256_NUMBER_SIZE, LibLogicalAccessException,
+                              "Invalid length of a TPM P-256 number.");
+    data.insert(data.end(), P256_NUMBER_SIZE - number.size, 0x00);
+    data.insert(data.end(), number.buffer, number.buffer + number.size);
+}
+
+/// Prove to the TPM that we know the authorization of the key, without sending it.
+void startSession(AuthorizationSession &session, ESYS_TR key, TPMA_SESSION flags)
+{
+    TPMT_SYM_DEF sessionCipher{};
+    sessionCipher.algorithm = TPM2_ALG_AES;
+    sessionCipher.keyBits.aes = 128;
+    sessionCipher.mode.aes = TPM2_ALG_CFB;
+    checkTpm(Esys_StartAuthSession(session.context, ESYS_TR_NONE, key, ESYS_TR_NONE,
+                                   ESYS_TR_NONE, ESYS_TR_NONE, nullptr, TPM2_SE_HMAC,
+                                   &sessionCipher, TPM2_ALG_SHA256, &session.handle),
+             "Starting TPM authorization session");
+    checkTpm(Esys_TRSess_SetAttributes(session.context, session.handle, flags, flags),
+             "Configuring TPM authorization session");
+}
+
+ByteVector runECDSA(ESYS_CONTEXT *context, const TpmKey &key, const TPM2B_AUTH &authorization,
+                    const ByteVector &digest)
+{
+    checkP256Key(key.area);
+    const auto &keyScheme = key.area.parameters.eccDetail.scheme;
+    EXCEPTION_ASSERT_WITH_LOG(
+        (key.area.objectAttributes & TPMA_OBJECT_SIGN_ENCRYPT) != 0 &&
+            (key.area.objectAttributes & TPMA_OBJECT_USERWITHAUTH) != 0 &&
+            (key.area.objectAttributes & TPMA_OBJECT_RESTRICTED) == 0 &&
+            (keyScheme.scheme == TPM2_ALG_NULL ||
+             (keyScheme.scheme == TPM2_ALG_ECDSA &&
+              keyScheme.details.ecdsa.hashAlg == TPM2_ALG_SHA256)),
+        LibLogicalAccessException, "TPM key does not permit ECDSA signatures with SHA-256.");
+
+    // Destroyed after the session.
+    KeyAuthorization keyAuthorization(context, key.handle, authorization);
+    AuthorizationSession session(context);
+    startSession(session, key.handle, TPMA_SESSION_CONTINUESESSION);
+
+    TPM2B_DIGEST input{};
+    input.size = static_cast<UINT16>(digest.size());
+    std::copy(digest.begin(), digest.end(), input.buffer);
+    TPMT_SIG_SCHEME scheme{};
+    scheme.scheme                = TPM2_ALG_ECDSA;
+    scheme.details.ecdsa.hashAlg = TPM2_ALG_SHA256;
+    // Empty: the TPM didn't compute the digest.
+    TPMT_TK_HASHCHECK ticket{};
+    ticket.tag       = TPM2_ST_HASHCHECK;
+    ticket.hierarchy = TPM2_RH_NULL;
+
+    TPMT_SIGNATURE *rawSignature = nullptr;
+    checkTpm(Esys_Sign(context, key.handle, session.handle, ESYS_TR_NONE, ESYS_TR_NONE,
+                       &input, &scheme, &ticket, &rawSignature),
+             "TPM ECDSA signature");
+    const std::unique_ptr<TPMT_SIGNATURE, EsysDeleter<TPMT_SIGNATURE>> signature(rawSignature);
+    EXCEPTION_ASSERT_WITH_LOG(signature && signature->sigAlg == TPM2_ALG_ECDSA,
+                              LibLogicalAccessException, "Invalid TPM ECDSA signature.");
+    ByteVector result;
+    appendNumber(result, signature->signature.ecdsa.signatureR);
+    appendNumber(result, signature->signature.ecdsa.signatureS);
+    return result;
 }
 
 ByteVector runAES(ESYS_CONTEXT *context, ESYS_TR key, const TPM2B_AUTH &authorization,
@@ -252,18 +335,8 @@ ByteVector runAES(ESYS_CONTEXT *context, ESYS_TR key, const TPM2B_AUTH &authoriz
     // Destroyed after the session.
     KeyAuthorization keyAuthorization(context, key, authorization);
     AuthorizationSession session(context);
-    TPMT_SYM_DEF sessionCipher{};
-    sessionCipher.algorithm = TPM2_ALG_AES;
-    sessionCipher.keyBits.aes = 128;
-    sessionCipher.mode.aes = TPM2_ALG_CFB;
-    checkTpm(Esys_StartAuthSession(context, ESYS_TR_NONE, key, ESYS_TR_NONE,
-                                   ESYS_TR_NONE, ESYS_TR_NONE, nullptr, TPM2_SE_HMAC,
-                                   &sessionCipher, TPM2_ALG_SHA256, &session.handle),
-             "Starting TPM authorization session");
-    const TPMA_SESSION flags = TPMA_SESSION_CONTINUESESSION | TPMA_SESSION_DECRYPT |
-                               TPMA_SESSION_ENCRYPT;
-    checkTpm(Esys_TRSess_SetAttributes(context, session.handle, flags, flags),
-             "Configuring TPM authorization session");
+    startSession(session, key, TPMA_SESSION_CONTINUESESSION | TPMA_SESSION_DECRYPT |
+                                   TPMA_SESSION_ENCRYPT);
 
     TPM2B_IV currentIv{};
     currentIv.size = 16;
@@ -318,19 +391,54 @@ ByteVector TPMConnection::aesCrypt(const KeyReference &key, const ByteVector &au
     EXCEPTION_ASSERT_WITH_LOG((keyLength == 16 || keyLength == 32) && iv.size() == 16 &&
                               data.size() % 16 == 0,
                               LibLogicalAccessException, "Invalid TPM AES key, IV or data length.");
+    return run(key, &authorization, [&](const TpmKey &found, const TPM2B_AUTH &auth) {
+        checkAESKey(found.area, keyLength, encrypt);
+        return runAES(session_->tpm.context, found.handle, auth, data, iv, encrypt);
+    }, !data.empty());
+}
+
+ByteVector TPMConnection::ecdsaSign(const KeyReference &key, const ByteVector &authorization,
+                                    const ByteVector &digest)
+{
+    EXCEPTION_ASSERT_WITH_LOG(digest.size() == TPM2_SHA256_DIGEST_SIZE,
+                              LibLogicalAccessException, "The digest to sign has 32 bytes.");
+    return run(key, &authorization, [&](const TpmKey &found, const TPM2B_AUTH &auth) {
+        return runECDSA(session_->tpm.context, found, auth, digest);
+    });
+}
+
+ByteVector TPMConnection::getECPublicKey(const KeyReference &key)
+{
+    return run(key, nullptr, [](const TpmKey &found, const TPM2B_AUTH &) {
+        checkP256Key(found.area);
+        ByteVector result = {0x04};
+        appendNumber(result, found.area.unique.ecc.x);
+        appendNumber(result, found.area.unique.ecc.y);
+        return result;
+    });
+}
+
+template <typename Operation>
+ByteVector TPMConnection::run(const KeyReference &key, const ByteVector *authorization,
+                              const Operation &operation, bool isNeeded)
+{
     EXCEPTION_ASSERT_WITH_LOG((key.handle != 0 || !key.objectName.empty()) &&
                               (key.handle == 0 ||
                                (key.handle >= TPM2_PERSISTENT_FIRST && key.handle <= TPM2_PERSISTENT_LAST)) &&
                               key.objectName.size() <= sizeof(TPM2B_NAME{}.name),
                               LibLogicalAccessException, "A valid persistent TPM handle or object name is required.");
     AuthGuard auth;
-    EXCEPTION_ASSERT_WITH_LOG(!authorization.empty() &&
-                              authorization.size() <= sizeof(auth.value.buffer),
-                              LibLogicalAccessException, "A nonempty TPM key authorization is required.");
-    if (data.empty())
+    if (authorization)
+    {
+        EXCEPTION_ASSERT_WITH_LOG(!authorization->empty() &&
+                                  authorization->size() <= sizeof(auth.value.buffer),
+                                  LibLogicalAccessException, "A nonempty TPM key authorization is required.");
+        auth.value.size = static_cast<UINT16>(authorization->size());
+        std::copy(authorization->begin(), authorization->end(), auth.value.buffer);
+    }
+
+    if (!isNeeded)
         return {};
-    auth.value.size = static_cast<UINT16>(authorization.size());
-    std::copy(authorization.begin(), authorization.end(), auth.value.buffer);
 
     const KeyId id(key.handle, key.objectName);
     for (;;)
@@ -340,8 +448,8 @@ ByteVector TPMConnection::aesCrypt(const KeyReference &key, const ByteVector &au
 
         std::lock_guard<std::mutex> lock(mutex_);
         const auto rejected = rejectedAuthorizations_.find(id);
-        EXCEPTION_ASSERT_WITH_LOG(rejected == rejectedAuthorizations_.end() ||
-                                  rejected->second != authorization,
+        EXCEPTION_ASSERT_WITH_LOG(!authorization || rejected == rejectedAuthorizations_.end() ||
+                                  rejected->second != *authorization,
                                   LibLogicalAccessException,
                                   "The TPM already rejected this key authorization. It is not tried "
                                   "again, to avoid a lockout.");
@@ -353,18 +461,13 @@ ByteVector TPMConnection::aesCrypt(const KeyReference &key, const ByteVector &au
             if (known == session_->keys.end())
                 known = session_->keys.emplace(id, findKey(session_->tpm, key.handle, key.objectName)).first;
 
-            const auto &found = known->second;
-            const auto required = encrypt ? TPMA_OBJECT_SIGN_ENCRYPT : TPMA_OBJECT_DECRYPT;
-            EXCEPTION_ASSERT_WITH_LOG(found.length == keyLength && (found.attributes & required) != 0,
-                                      LibLogicalAccessException,
-                                      "TPM key does not permit the requested AES-CBC operation.");
-            return runAES(session_->tpm.context, found.handle, auth.value, data, iv, encrypt);
+            return operation(known->second, auth.value);
         }
         catch (const TpmException &e)
         {
             session_.reset();
-            if (isAuthorizationRejected(e.code))
-                rejectedAuthorizations_[id] = authorization;
+            if (authorization && isAuthorizationRejected(e.code))
+                rejectedAuthorizations_[id] = *authorization;
             if (!reused || !isConnectionLost(e.code))
                 throw;
             LOG(LogLevel::WARNINGS) << "TPM connection lost, connecting again: " << e.what();
@@ -390,6 +493,16 @@ void TPMConnection::open()
 
 ByteVector TPMConnection::aesCrypt(const KeyReference &, const ByteVector &, size_t,
                                    const ByteVector &, const ByteVector &, bool)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "TPM support is not enabled in this build.");
+}
+
+ByteVector TPMConnection::ecdsaSign(const KeyReference &, const ByteVector &, const ByteVector &)
+{
+    THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "TPM support is not enabled in this build.");
+}
+
+ByteVector TPMConnection::getECPublicKey(const KeyReference &)
 {
     THROW_EXCEPTION_WITH_LOG(LibLogicalAccessException, "TPM support is not enabled in this build.");
 }

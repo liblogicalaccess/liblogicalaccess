@@ -53,14 +53,17 @@ class SessionPool
     bool isOpen() const;
 
     using Operation = std::function<ByteVector(pkcs11::Session &, CK_OBJECT_HANDLE)>;
+    using KeyFinder = CK_OBJECT_HANDLE (pkcs11::Session::*)(const ByteVector &);
 
     /**
      * Run an operation with a session and the key that has the given CKA_ID.
      *
      * The operation runs a second time, with a new session, if the first one failed
      * because the session, the login or the key handle was lost.
+     * @param find How to find the key.
      */
-    ByteVector run(const ByteVector &keyId, const Operation &operation);
+    ByteVector run(const ByteVector &keyId, const Operation &operation,
+                   KeyFinder find = &pkcs11::Session::findKey);
 
     /**
      * Create a key with a function, unless an object already has the given CKA_ID.
@@ -89,6 +92,7 @@ class SessionPool
         const std::unique_ptr<pkcs11::Session> session;
         const unsigned generation;
         std::map<ByteVector, CK_OBJECT_HANDLE> keys;
+        std::map<ByteVector, CK_OBJECT_HANDLE> privateKeys;
     };
 
     /**
@@ -106,7 +110,8 @@ class SessionPool
     /**
      * Get the handle of a key, or CK_INVALID_HANDLE if the session does not see it.
      */
-    static CK_OBJECT_HANDLE findKey(PooledSession &session, const ByteVector &keyId);
+    static CK_OBJECT_HANDLE findKey(PooledSession &session, const ByteVector &keyId,
+                                    KeyFinder find);
 
     const std::shared_ptr<pkcs11::Library> library_;
     const CK_SLOT_ID slot_;

@@ -199,7 +199,11 @@ for (const auto aid : commands->getApplicationIDs())
 ```cpp
 #include <logicalaccess/plugins/cards/aliro/alirochip.hpp>
 
-AliroReaderIdentity identity; // The identifiers and the private key of your reader
+AliroReaderIdentity identity; // Your reader. Each identifier has 16 bytes.
+identity.groupIdentifier    = groupIdentifier;
+identity.groupSubIdentifier = subIdentifier;
+identity.privateKey         = std::make_shared<P256Key>(privateKey);
+
 auto aliro = std::dynamic_pointer_cast<AliroChip>(chip)->getAliroCommands();
 aliro->selectApplication();
 auto credential = aliro->authenticate(identity);
@@ -209,6 +213,8 @@ bool allowed = isKnown(credential.publicKey);
 aliro->finish(allowed ? AliroReaderStatus::UNSECURE : AliroReaderStatus::PUBLIC_KEY_NOT_TRUSTED);
 ```
 
+- The private key can stay in a PKCS#11 token or in a TPM: see
+  [P-256 signatures](key-storage.md#p-256-signatures).
 - Keep `credential.persistentKey` as a secret, and give it back in
   `AliroAuthenticationOptions::knownCredentials`: the next transactions are faster.
 - Without a list of keys, call `requestDocuments()` before `finish()`, then `verify()` on the document
@@ -217,6 +223,48 @@ aliro->finish(allowed ? AliroReaderStatus::UNSECURE : AliroReaderStatus::PUBLIC_
 - Monthly and yearly schedules, rules stored in the reader and access extensions are not supported: they
   refuse the access.
 - Only NFC is supported, not Bluetooth nor UWB.
+
+### Applets of a JCOP or GlobalPlatform card
+
+Java Card smart cards, such as the ones with NXP JCOP, are never detected: their applets can be anything.
+Set the type before the connection, `JCOP` or `GlobalPlatform`:
+
+```cpp
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformchip.hpp>
+#include <logicalaccess/services/appletmanagement/appletmanagementcardservice.hpp>
+
+readerUnit->setCardType("JCOP");
+// ... then connect, and get the chip
+
+auto keys = GlobalPlatformKeySet::getTestKeys(GP_KEY_AES128); // Or your own keys
+auto service = std::dynamic_pointer_cast<AppletManagementCardService>(
+    chip->getService(CST_APPLET_MANAGEMENT));
+service->setKeys(keys.enc, keys.mac, keys.dek);
+
+AppletInstallation installation;
+installation.file = capFileContent; // The bytes of the CAP file
+service->install(installation);
+for (const auto &applet : service->getApplets())
+    std::cout << BufferHelper::getHex(applet.aid) << std::endl;
+```
+
+> **A few attempts with wrong management keys can block a card for ever.** The library only does one attempt
+> for each call, and stops before its own authentication if the card doesn't have the same keys. Only use the
+> test keys if the seller of the card says that it has them.
+
+- The card tells which keys it needs: 3DES for the SCP01 and SCP02 protocols, AES for SCP03. `getCardInformation()`
+  gives the protocols without any key. The keys can stay in a secure component: see
+  [Key storage](key-storage.md#management-keys-of-smart-cards).
+- `JCOPChip::getJCOPCommands()->identify()` gives the platform and the patch of a JCOP card. If
+  `isInitialized` is false, the card can't be used yet: this needs commands and a key that NXP only gives to
+  its customers.
+- `GlobalPlatformChip::getGlobalPlatformCommands()` has the other operations: privileges, encrypted
+  personalization, change of the management keys.
+- No other program can use the card while a secure channel is open. Windows resets the card if nothing is
+  sent to it during five seconds: do long computations before, or open the channel again.
+- CAP files are not signed: only install the ones that you trust.
+- The definitive states of a card (secured, terminated) can't be set. Delegated management and SCP11 are not
+  supported. Only use SCP01 with old cards that have nothing else: it is deprecated.
 
 ## Access control formats
 

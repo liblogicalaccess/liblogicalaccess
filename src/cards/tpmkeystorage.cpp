@@ -57,15 +57,40 @@ ByteVector TPMKeyStorage::aesDecrypt(const ByteVector &data, const ByteVector &i
 ByteVector TPMKeyStorage::aesCrypt(const ByteVector &data, const ByteVector &iv,
                                    const std::shared_ptr<Key> &key, bool encrypt)
 {
-    EXCEPTION_ASSERT_WITH_LOG(key && key->getKeyStorage().get() == this,
-                              LibLogicalAccessException, "The key does not use this TPM key storage.");
+    checkUsable(key);
     if (context_)
         return context_->aesCrypt(handle_, objectName_, authorization_, key->getLength(), data, iv, encrypt);
+    return TPMConnection().aesCrypt({handle_, objectName_}, authorization_, key->getLength(), data, iv, encrypt);
+}
 
-    EXCEPTION_ASSERT_WITH_LOG(!usesContext_, LibLogicalAccessException,
+bool TPMKeyStorage::supportsECDSA() const
+{
+    return supportsAES();
+}
+
+ByteVector TPMKeyStorage::ecdsaSign(const ByteVector &digest, std::shared_ptr<Key> key)
+{
+    checkUsable(key);
+    if (context_)
+        return context_->ecdsaSign(handle_, objectName_, authorization_, digest);
+    return TPMConnection().ecdsaSign({handle_, objectName_}, authorization_, digest);
+}
+
+ByteVector TPMKeyStorage::getECPublicKey(std::shared_ptr<Key> key)
+{
+    checkUsable(key);
+    if (context_)
+        return context_->getECPublicKey(handle_, objectName_);
+    return TPMConnection().getECPublicKey({handle_, objectName_});
+}
+
+void TPMKeyStorage::checkUsable(const std::shared_ptr<Key> &key) const
+{
+    EXCEPTION_ASSERT_WITH_LOG(key && key->getKeyStorage().get() == this,
+                              LibLogicalAccessException, "The key does not use this TPM key storage.");
+    EXCEPTION_ASSERT_WITH_LOG(context_ || !usesContext_, LibLogicalAccessException,
                               "The TPM key storage must be bound to its context '" + contextName_ +
                                   "' before it can be used.");
-    return TPMConnection().aesCrypt({handle_, objectName_}, authorization_, key->getLength(), data, iv, encrypt);
 }
 
 void TPMKeyStorage::serialize(boost::property_tree::ptree &parentNode)

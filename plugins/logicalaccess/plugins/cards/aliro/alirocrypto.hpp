@@ -26,9 +26,6 @@ struct KeyPair
 
 LLA_CARDS_ALIRO_API KeyPair generateKeyPair();
 
-/// Get the public key of a private one.
-LLA_CARDS_ALIRO_API ByteVector getPublicKey(const ByteVector &privateKey);
-
 /// Get the x coordinate of a public key. Throws if the key isn't on the curve.
 LLA_CARDS_ALIRO_API ByteVector getX(const ByteVector &publicKey);
 
