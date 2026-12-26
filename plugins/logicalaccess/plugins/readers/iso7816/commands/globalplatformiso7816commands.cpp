@@ -8,8 +8,10 @@
 #include <logicalaccess/bertlv.hpp>
 #include <logicalaccess/cards/chip.hpp>
 #include <logicalaccess/cards/keystoragecontext.hpp>
+#include <logicalaccess/cards/p256key.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformdata.hpp>
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformoperations.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformsecurechannel.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/des_helper.hpp>
@@ -17,6 +19,7 @@
 #include <logicalaccess/plugins/crypto/secure_memory.hpp>
 #include <logicalaccess/plugins/llacommon/logs.hpp>
 #include <logicalaccess/plugins/readers/iso7816/iso7816readerunit.hpp>
+#include <logicalaccess/services/ecdsa_crypto_service.hpp>
 
 #include <algorithm>
 #include <iomanip>
@@ -57,19 +60,37 @@ constexpr unsigned short SW_NOT_SUPPORTED  = 0x6A81;
 constexpr unsigned short SW_WRONG_P1P2     = 0x6A86;
 constexpr unsigned short SW_DATA_NOT_FOUND = 0x6A88;
 
-constexpr unsigned short TAG_AID              = 0x4F;
-constexpr unsigned short TAG_CARD_DATA        = 0x66;
-constexpr unsigned short TAG_FCI              = 0x6F;
-constexpr unsigned short TAG_SELECTED_AID     = 0x84;
-constexpr unsigned short TAG_LOAD_FILE        = 0xC4;
-constexpr unsigned short TAG_APPLET_PARAMETER = 0xC9;
-constexpr unsigned short TAG_PRODUCTION_DATA  = 0x9F7F;
+constexpr unsigned short TAG_AID             = 0x4F;
+constexpr unsigned short TAG_CARD_DATA       = 0x66;
+constexpr unsigned short TAG_FCI             = 0x6F;
+constexpr unsigned short TAG_SELECTED_AID    = 0x84;
+constexpr unsigned short TAG_LOAD_FILE       = 0xC4;
+constexpr unsigned short TAG_PRODUCTION_DATA = 0x9F7F;
 
 constexpr size_t PRODUCTION_DATA_SIZE = 42;
 constexpr size_t SERIAL_NUMBER_OFFSET = 12;
 constexpr size_t SERIAL_NUMBER_SIZE   = 4;
 
 constexpr size_t KCV_SIZE = 3;
+
+constexpr unsigned char KEY_TYPE_3DES       = 0x80;
+constexpr unsigned char KEY_TYPE_AES        = 0x88;
+constexpr unsigned char KEY_TYPE_EC_PUBLIC  = 0xB0;
+constexpr unsigned char KEY_TYPE_EC_CURVE   = 0xF0;
+constexpr unsigned char CURVE_P256          = 0x00;
+constexpr unsigned char VERSION_TOKEN_KEY   = 0x70;
+constexpr unsigned char VERSION_RECEIPT_KEY = 0x71;
+
+// The package of the security domains, that the cards have from the start.
+const ByteVector DOMAIN_PACKAGE = {0xA0, 0x00, 0x00, 0x01, 0x51, 0x53, 0x50};
+const ByteVector DOMAIN_APPLET  = {0xA0, 0x00, 0x00, 0x01, 0x51, 0x53, 0x50, 0x41};
+
+/// The commands that the cards can receive in several parts.
+bool canBeSplit(unsigned char instruction)
+{
+    return instruction == INS_INSTALL || instruction == INS_DELETE ||
+           instruction == INS_PUT_KEY;
+}
 
 void check(bool condition, const std::string &message)
 {
@@ -199,8 +220,11 @@ GlobalPlatformISO7816Commands::transmit(const ByteVector &command, bool hasAnswe
 {
     const size_t dataSize = command.size() - 4;
     // Checked first: such an error of the application must not close the channel.
-    check(dataSize <= (channel_ ? channel_->getMaxDataSize() : 0xFF),
-          "Too much data for a GlobalPlatform command.");
+    size_t maxSize      = channel_ ? channel_->getMaxDataSize() : 0xFF;
+    const bool canSplit = channel_ && canBeSplit(command[1]);
+    if (canSplit)
+        maxSize = (std::max)(maxSize, channel_->getMaxSplitDataSize());
+    check(dataSize <= maxSize, "Too much data for a GlobalPlatform command.");
 
     if (!channel_)
     {
@@ -215,7 +239,18 @@ GlobalPlatformISO7816Commands::transmit(const ByteVector &command, bool hasAnswe
 
     try
     {
-        auto answer = send(channel_->wrap(command, hasAnswer));
+        const auto parts = channel_->wrap(command, hasAnswer, canSplit);
+        for (size_t i = 0; i + 1 < parts.size(); ++i)
+        {
+            auto refusal = send(parts[i]);
+            if (refusal.status == SW_OK)
+                continue;
+            // The card didn't receive the MAC: the channel can't be used anymore.
+            closeSecureChannel();
+            refusal.data.clear();
+            return refusal;
+        }
+        auto answer = send(parts.back());
         answer.data = channel_->unwrap(answer.data, answer.status);
         // The card has closed the channel.
         if (answer.status == SW_SECURITY || answer.status == SW_WRONG_MAC)
@@ -444,7 +479,9 @@ std::vector<GlobalPlatformEntry> GlobalPlatformISO7816Commands::getPackages()
     return entries.empty() ? getStatus(0x20) : entries;
 }
 
-void GlobalPlatformISO7816Commands::loadPackage(const CapFile &package)
+GlobalPlatformReceipt
+GlobalPlatformISO7816Commands::loadPackage(const CapFile &package,
+                                           const GlobalPlatformLoadOptions &options)
 {
     requireSecureChannel();
     const auto data        = bertlv::encodeTLV(TAG_LOAD_FILE, package.getLoadData());
@@ -452,11 +489,10 @@ void GlobalPlatformISO7816Commands::loadPackage(const CapFile &package)
     const size_t count     = (data.size() + blockSize - 1) / blockSize;
     check(count <= MAX_BLOCKS, "The package is too large to be loaded in a card.");
 
-    ByteVector command = {CLA_GP, INS_INSTALL, 0x02, 0x00};
-    appendAID(command, package.getAID());
-    // In the selected security domain. No hash, no parameter and no token.
-    command.insert(command.end(), 4, 0x00);
-    execute("load the package", command);
+    const auto &token = options.token.value;
+    auto command      = getLoadCommand(package, options, !token.empty());
+    appendToken(command, token);
+    auto answer = execute("load the package", command);
 
     for (size_t i = 0; i < count; ++i)
     {
@@ -466,43 +502,58 @@ void GlobalPlatformISO7816Commands::loadPackage(const CapFile &package)
                    static_cast<unsigned char>(i + 1 == count ? LAST_BLOCK : 0x00),
                    static_cast<unsigned char>(i)};
         command.insert(command.end(), begin, begin + size);
-        execute("load the package", command);
+        answer = execute("load the package", command);
     }
+    return readReceipt(answer, {package.getAID(), options.securityDomain.empty()
+                                                      ? securityDomain_
+                                                      : options.securityDomain});
 }
 
-void GlobalPlatformISO7816Commands::installApplet(
-    const ByteVector &package, const ByteVector &applet,
-    const GlobalPlatformInstallOptions &options)
+GlobalPlatformReceipt
+GlobalPlatformISO7816Commands::installApplet(const ByteVector &package,
+                                             const ByteVector &applet,
+                                             const GlobalPlatformInstallOptions &options)
 {
     requireSecureChannel();
-    check(options.privileges <= 0xFFFFFF, "Unknown privileges.");
-
-    ByteVector privileges = {static_cast<unsigned char>(options.privileges >> 16),
-                             static_cast<unsigned char>(options.privileges >> 8),
-                             static_cast<unsigned char>(options.privileges)};
-    // Old cards only know the first byte.
-    if ((options.privileges & 0xFFFF) == 0)
-        privileges.resize(1);
-    auto parameters = bertlv::encodeTLV(TAG_APPLET_PARAMETER, options.parameters);
-    append(parameters, options.systemParameters);
-
-    ByteVector command = {CLA_GP, INS_INSTALL, 0x0C, 0x00};
-    appendAID(command, package);
-    appendAID(command, applet);
-    appendAID(command, options.instance.empty() ? applet : options.instance);
-    appendWithLength(command, privileges);
-    appendWithLength(command, parameters);
-    command.push_back(0x00); // No token
-    execute("install the applet", command);
+    const auto &token = options.token.value;
+    auto command      = getInstallCommand(package, applet, options, !token.empty());
+    appendToken(command, token);
+    return readReceipt(execute("install the applet", command),
+                       {package, options.instance.empty() ? applet : options.instance});
 }
 
-void GlobalPlatformISO7816Commands::remove(const ByteVector &aid, bool withApplets)
+GlobalPlatformReceipt
+GlobalPlatformISO7816Commands::remove(const ByteVector &aid, bool withApplets,
+                                      const GlobalPlatformToken &token)
 {
     requireSecureChannel();
-    ByteVector command = {CLA_GP, INS_DELETE, 0x00,
-                          static_cast<unsigned char>(withApplets ? 0x80 : 0x00), TAG_AID};
-    appendAID(command, aid);
-    execute("delete the applet or package", command);
+    auto command = getRemoveCommand(aid, withApplets, token, !token.value.empty());
+    appendToken(command, token.value);
+    return readReceipt(execute("delete the applet or package", command), {aid});
+}
+
+GlobalPlatformReceipt GlobalPlatformISO7816Commands::createSecurityDomain(
+    const ByteVector &aid, const GlobalPlatformInstallOptions &options)
+{
+    auto domain     = options;
+    domain.instance = aid;
+    domain.privileges |= GP_PRIVILEGE_SECURITY_DOMAIN;
+    // Otherwise, the usual AID of the applet would be used.
+    check(!aid.empty(), "The AID of the security domain is needed.");
+    return installApplet(DOMAIN_PACKAGE, DOMAIN_APPLET, domain);
+}
+
+GlobalPlatformReceipt
+GlobalPlatformISO7816Commands::changeSecurityDomain(const ByteVector &aid,
+                                                    const ByteVector &securityDomain,
+                                                    const GlobalPlatformToken &token)
+{
+    requireSecureChannel();
+    auto command =
+        getChangeDomainCommand(aid, securityDomain, token, !token.value.empty());
+    appendToken(command, token.value);
+    return readReceipt(execute("change the security domain", command),
+                       {securityDomain_, aid, securityDomain});
 }
 
 void GlobalPlatformISO7816Commands::setLocked(const ByteVector &aid, bool isLocked)
@@ -567,7 +618,6 @@ void GlobalPlatformISO7816Commands::putKeys(const GlobalPlatformKeySet &keys,
     check(keys.version >= 0x01 && keys.version <= 0x7F && replacedVersion <= 0x7F,
           "The version of management keys is 1 to 127.");
     const auto newKeys = prepareKeys(keys);
-    const bool isAES   = newKeys.enc->isAES();
     check(newKeys.mac->getKeyType() == newKeys.enc->getKeyType() &&
               newKeys.dek->getKeyType() == newKeys.enc->getKeyType(),
           "The management keys must have the same type.");
@@ -576,44 +626,93 @@ void GlobalPlatformISO7816Commands::putKeys(const GlobalPlatformKeySet &keys,
     ByteVector command      = {CLA_GP, INS_PUT_KEY, replacedVersion, 0x81, keys.version};
     ByteVector confirmation = {keys.version};
     for (const auto &key : {newKeys.enc, newKeys.mac, newKeys.dek})
+        appendSecretKey(command, confirmation, key);
+    putKey(command, confirmation);
+}
+
+void GlobalPlatformISO7816Commands::appendSecretKey(
+    ByteVector &command, ByteVector &confirmation,
+    const std::shared_ptr<GlobalPlatformKey> &key) const
+{
+    auto value = key->getKeyStorage()->exportKeyData(key);
+    security::SecureZeroGuard valueGuard{&value};
+    check(value.size() == key->getLength(), "A new key for the card has no value.");
+    const bool isAES      = key->isAES();
+    const auto checkValue = getCheckValue(value, isAES);
+
+    // The keys of 24 bytes are completed to have whole blocks.
+    const size_t blockSize = channel_->getSecretBlockSize();
+    auto padded            = value;
+    security::SecureZeroGuard paddedGuard{&padded};
+    if (padded.size() % blockSize != 0)
     {
-        auto value = key->getKeyStorage()->exportKeyData(key);
-        security::SecureZeroGuard valueGuard{&value};
-        check(value.size() == key->getLength(), "A new management key has no value.");
-        const auto checkValue = getCheckValue(value, isAES);
-
-        // The keys of 24 bytes are completed to have whole blocks.
-        const size_t blockSize = channel_->getSecretBlockSize();
-        auto padded            = value;
-        security::SecureZeroGuard paddedGuard{&padded};
-        if (padded.size() % blockSize != 0)
-        {
-            ByteVector completed((value.size() / blockSize + 1) * blockSize, 0x00);
-            std::copy(value.begin(), value.end(), completed.begin());
-            padded.swap(completed);
-            security::secureZeroBuffer(completed);
-        }
-        const auto encrypted = channel_->encryptSecret(padded);
-
-        command.push_back(isAES ? 0x88 : 0x80);
-        if (isAES)
-        {
-            command.push_back(static_cast<unsigned char>(encrypted.size() + 1));
-            command.push_back(static_cast<unsigned char>(value.size()));
-        }
-        else
-            command.push_back(static_cast<unsigned char>(encrypted.size()));
-        append(command, encrypted);
-        command.push_back(static_cast<unsigned char>(checkValue.size()));
-        append(command, checkValue);
-        append(confirmation, checkValue);
+        ByteVector completed((value.size() / blockSize + 1) * blockSize, 0x00);
+        std::copy(value.begin(), value.end(), completed.begin());
+        padded.swap(completed);
+        security::secureZeroBuffer(completed);
     }
+    const auto encrypted = channel_->encryptSecret(padded);
 
-    const auto answer = execute("change the management keys", command);
-    EXCEPTION_ASSERT_WITH_LOG(
-        answer == confirmation, CardException,
-        "The card accepted the management keys, but it didn't confirm "
-        "them as expected. Check them before the old ones are lost.");
+    command.push_back(isAES ? KEY_TYPE_AES : KEY_TYPE_3DES);
+    if (isAES)
+    {
+        command.push_back(static_cast<unsigned char>(encrypted.size() + 1));
+        command.push_back(static_cast<unsigned char>(value.size()));
+    }
+    else
+        command.push_back(static_cast<unsigned char>(encrypted.size()));
+    append(command, encrypted);
+    command.push_back(static_cast<unsigned char>(checkValue.size()));
+    append(command, checkValue);
+    append(confirmation, checkValue);
+}
+
+void GlobalPlatformISO7816Commands::putKey(const ByteVector &command,
+                                           const ByteVector &confirmation)
+{
+    const auto answer = execute("write the keys", command);
+    EXCEPTION_ASSERT_WITH_LOG(answer == confirmation, CardException,
+                              "The card accepted the keys, but it didn't confirm them as "
+                              "expected. Check them before the old ones are lost.");
+}
+
+void GlobalPlatformISO7816Commands::putTokenKey(const std::shared_ptr<Key> &key,
+                                                bool isReplaced)
+{
+    requireSecureChannel();
+    const unsigned char replaced = isReplaced ? VERSION_TOKEN_KEY : 0x00;
+    ByteVector command      = {CLA_GP, INS_PUT_KEY, replaced, 0x01, VERSION_TOKEN_KEY};
+    ByteVector confirmation = {VERSION_TOKEN_KEY};
+    if (const auto privateKey = std::dynamic_pointer_cast<P256Key>(key))
+    {
+        const auto chip      = getChip();
+        const auto publicKey = ECDSACryptoService().getPublicKey(bindKeyStorage(
+            privateKey, chip ? chip->getKeyStorageContextProvider() : nullptr));
+        command.push_back(KEY_TYPE_EC_PUBLIC);
+        appendWithLength(command, publicKey);
+        // The curve, then no check value.
+        append(command, {KEY_TYPE_EC_CURVE, 0x01, CURVE_P256, 0x00});
+    }
+    else
+    {
+        const auto symmetricKey = std::dynamic_pointer_cast<GlobalPlatformKey>(key);
+        check(symmetricKey && symmetricKey->isAES(),
+              "The tokens need a P-256 key or an AES key.");
+        appendSecretKey(command, confirmation, prepareKey(symmetricKey, 1));
+    }
+    putKey(command, confirmation);
+}
+
+void GlobalPlatformISO7816Commands::putReceiptKey(
+    const std::shared_ptr<GlobalPlatformKey> &key, bool isReplaced)
+{
+    requireSecureChannel();
+    check(key && key->isAES(), "The receipts need an AES key.");
+    const unsigned char replaced = isReplaced ? VERSION_RECEIPT_KEY : 0x00;
+    ByteVector command      = {CLA_GP, INS_PUT_KEY, replaced, 0x01, VERSION_RECEIPT_KEY};
+    ByteVector confirmation = {VERSION_RECEIPT_KEY};
+    appendSecretKey(command, confirmation, prepareKey(key, 1));
+    putKey(command, confirmation);
 }
 
 JCOPISO7816Commands::JCOPISO7816Commands()

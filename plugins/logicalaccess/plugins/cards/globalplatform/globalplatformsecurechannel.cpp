@@ -27,6 +27,8 @@ constexpr size_t AES_BLOCK      = 16;
 constexpr size_t MAC_SIZE       = 8;
 constexpr size_t HEADER_SIZE    = 4;
 constexpr size_t CHALLENGE_SIZE = 8;
+constexpr size_t MAX_PART_SIZE  = 0xFF;
+constexpr size_t MAX_SPLIT_SIZE = 0x7FFF;
 
 // The security levels, as in EXTERNAL AUTHENTICATE.
 constexpr unsigned char LEVEL_MAC            = 0x01;
@@ -36,6 +38,7 @@ constexpr unsigned char LEVEL_ANSWER_ENCRYPT = 0x20;
 
 constexpr unsigned char CLA_GLOBALPLATFORM = 0x80;
 constexpr unsigned char CLA_SECURED        = 0x04;
+constexpr unsigned char P1_MORE_PARTS      = 0x80;
 constexpr unsigned char INS_AUTHENTICATE   = 0x82;
 
 // The most usual options, for the cards that don't say theirs.
@@ -90,12 +93,18 @@ bool isWithoutError(unsigned short status)
     return status == 0x9000 || sw1 == 0x62 || sw1 == 0x63;
 }
 
-/// Command with its length, that includes the one of the MAC to add.
+/// Command with its length, that includes the one of the MAC to add. A long command is
+/// computed as if it was sent in one part, with three bytes of length.
 ByteVector prepare(const ByteVector &command, size_t extraSize)
 {
     const size_t size = command.size() - HEADER_SIZE + extraSize;
-    require(size <= 0xFF, "Too much data for a GlobalPlatform command.");
+    require(size <= 0xFFFF, "Too much data for a GlobalPlatform command.");
     ByteVector result = firstBytes(command, HEADER_SIZE);
+    if (size > MAX_PART_SIZE)
+    {
+        result.push_back(0x00);
+        result.push_back(static_cast<unsigned char>(size >> 8));
+    }
     result.push_back(static_cast<unsigned char>(size));
     result.insert(result.end(), command.begin() + HEADER_SIZE, command.end());
     return result;
@@ -255,6 +264,12 @@ class SCP01 : public DESChannel
     {
         // Not a session key: its storage does it.
         return encryptWithStorage(data, dek_);
+    }
+
+    size_t getMaxSplitDataSize() const override
+    {
+        // There is a single byte for the length in the encrypted data.
+        return 0xFF;
     }
 
   protected:
@@ -661,15 +676,38 @@ ByteVector SecureChannel::authenticate(const GlobalPlatformChannelOptions &optio
     return result;
 }
 
-ByteVector SecureChannel::wrap(const ByteVector &command, bool hasAnswer)
+std::vector<ByteVector> SecureChannel::wrap(const ByteVector &command, bool hasAnswer,
+                                            bool canSplit)
 {
     require(level_ != 0 && command.size() >= HEADER_SIZE,
             "The secure channel is not open.");
-    auto result = protect(command, (level_ & LEVEL_ENCRYPT) != 0);
+    require(command.size() - HEADER_SIZE <=
+                (canSplit ? (std::max)(getMaxDataSize(), getMaxSplitDataSize())
+                          : getMaxDataSize()),
+            "Too much data for a GlobalPlatform command.");
+    const auto result = protect(command, (level_ & LEVEL_ENCRYPT) != 0);
+
+    std::vector<ByteVector> parts;
+    if (result.size() <= HEADER_SIZE + 1 + MAX_PART_SIZE)
+        parts.push_back(result);
+    else
+    {
+        const size_t begin = HEADER_SIZE + 3;
+        for (size_t i = begin; i < result.size(); i += MAX_PART_SIZE)
+        {
+            const size_t size = (std::min)(MAX_PART_SIZE, result.size() - i);
+            auto part         = firstBytes(result, HEADER_SIZE);
+            if (i + size < result.size())
+                part[2] |= P1_MORE_PARTS;
+            part.push_back(static_cast<unsigned char>(size));
+            part.insert(part.end(), result.begin() + i, result.begin() + i + size);
+            parts.push_back(part);
+        }
+    }
     // A protected answer is never empty.
     if (hasAnswer || (level_ & LEVEL_ANSWER_MAC))
-        result.push_back(0x00);
-    return result;
+        parts.back().push_back(0x00);
+    return parts;
 }
 
 ByteVector SecureChannel::unwrap(const ByteVector &answer, unsigned short status)
@@ -684,6 +722,11 @@ size_t SecureChannel::getMaxDataSize() const
         return size;
     // The encrypted data have a number of whole blocks, with at least a byte of padding.
     return size / getSecretBlockSize() * getSecretBlockSize() - 1;
+}
+
+size_t SecureChannel::getMaxSplitDataSize() const
+{
+    return MAX_SPLIT_SIZE;
 }
 
 size_t SecureChannel::getMacSize() const

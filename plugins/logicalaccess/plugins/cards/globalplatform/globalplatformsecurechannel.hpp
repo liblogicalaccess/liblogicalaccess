@@ -71,11 +71,16 @@ class LLA_CARDS_GLOBALPLATFORM_API SecureChannel
     ByteVector authenticate(const GlobalPlatformChannelOptions &options);
 
     /**
-     * \brief Get the protected command.
+     * \brief Get the protected command, usually in one part.
+     *
+     * If there are several, the card must accept each one before the next one is sent,
+     * and only the answer to the last one is given to unwrap().
      * \param command CLA, INS, P1, P2, and the data without their length.
      * \param hasAnswer Whether the command can have an answer.
+     * \param canSplit Whether the command can be sent in several parts if it is too long.
      */
-    ByteVector wrap(const ByteVector &command, bool hasAnswer);
+    std::vector<ByteVector> wrap(const ByteVector &command, bool hasAnswer,
+                                 bool canSplit = false);
 
     /**
      * \brief Check the answer to the last command, and get its data. The status is the
@@ -91,16 +96,23 @@ class LLA_CARDS_GLOBALPLATFORM_API SecureChannel
     virtual size_t getSecretBlockSize() const                      = 0;
 
     /**
-     * \brief The largest data of a command.
+     * \brief The largest data of a command in one part.
      */
     size_t getMaxDataSize() const;
+
+    /**
+     * \brief The largest data of a command in several parts. The card can have a smaller
+     * limit.
+     */
+    virtual size_t getMaxSplitDataSize() const;
 
   protected:
     virtual size_t getMacSize() const;
     virtual ByteVector getHostCryptogram() const = 0;
     /// Which protections the card has for its answers: bits of the security level.
     virtual unsigned char getAnswerLevel() const = 0;
-    /// Add the MAC of a command, and encrypt its data if it is asked.
+    /// Add the MAC of a command, and encrypt its data if it is asked. The length has
+    /// three bytes if it is more than 255.
     virtual ByteVector protect(ByteVector command, bool encrypt)              = 0;
     virtual ByteVector check(const ByteVector &answer, unsigned short status) = 0;
 

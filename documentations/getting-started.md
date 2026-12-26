@@ -263,8 +263,53 @@ for (const auto &applet : service->getApplets())
 - No other program can use the card while a secure channel is open. Windows resets the card if nothing is
   sent to it during five seconds: do long computations before, or open the channel again.
 - CAP files are not signed: only install the ones that you trust.
-- The definitive states of a card (secured, terminated) can't be set. Delegated management and SCP11 are not
-  supported. Only use SCP01 with old cards that have nothing else: it is deprecated.
+- The definitive states of a card (secured, terminated) can't be set. SCP11 is not supported. Only use SCP01
+  with old cards that have nothing else: it is deprecated.
+
+#### Delegated management
+
+The issuer of a card can let another company manage its own applets, without giving its management keys. The
+company has a security domain with the "delegated management" privilege, and the issuer signs a **token** for
+each operation.
+
+The issuer prepares the card once, with its own keys:
+
+```cpp
+commands->putTokenKey(tokenKey);     // A P256Key (only its public key is written) or an AES key
+commands->putReceiptKey(receiptKey); // Optional, AES
+GlobalPlatformInstallOptions options;
+options.privileges = GP_PRIVILEGE_DELEGATED_MANAGEMENT;
+commands->createSecurityDomain(companyDomain, options);
+// Then select this domain, open a secure channel, and give it its own keys with putKeys()
+```
+
+It then signs the operations that it accepts, on any computer and without the card:
+
+```cpp
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformtoken.hpp>
+
+GlobalPlatformLoadOptions load;
+load.token.issuerIdentificationNumber = info.issuerIdentificationNumber; // Optional: for one card
+load.token.cardImageNumber = info.cardImageNumber;
+load.token.value = GlobalPlatformTokenSigner(tokenKey).signLoad(package, load);
+```
+
+The company sends the operation with exactly the same options, in its own security domain:
+
+```cpp
+commands->selectSecurityDomain(companyDomain);
+commands->openSecureChannel(companyKeys);
+auto receipt = commands->loadPackage(package, load);
+```
+
+- `installApplet()`, `remove()` and `changeSecurityDomain()` work the same way, each with its own token.
+- **A token has no expiry date.** Without the numbers of a card, it is valid for all the cards with the same key.
+  Check a package before you sign it.
+- A card can answer with a **receipt**. The company sends it to the issuer, that checks it with
+  `receipt.verify()`. Keep `receipt.counter` for each card, to refuse an old receipt.
+- The keys can stay in a secure component: see
+  [Key storage](key-storage.md#management-keys-of-smart-cards). RSA and 3DES tokens are not supported.
+- An old card can need `load.hash = GlobalPlatformHash::SHA1`.
 
 ## Access control formats
 

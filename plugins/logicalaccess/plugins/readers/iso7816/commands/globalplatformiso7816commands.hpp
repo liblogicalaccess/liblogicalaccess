@@ -45,11 +45,23 @@ class LLA_READERS_ISO7816_API GlobalPlatformISO7816Commands
     GlobalPlatformEntry getMainSecurityDomain() override;
     std::vector<GlobalPlatformEntry> getApplets() override;
     std::vector<GlobalPlatformEntry> getPackages() override;
-    void loadPackage(const CapFile &package) override;
-    void installApplet(const ByteVector &package, const ByteVector &applet,
-                       const GlobalPlatformInstallOptions &options =
-                           GlobalPlatformInstallOptions()) override;
-    void remove(const ByteVector &aid, bool withApplets = false) override;
+    GlobalPlatformReceipt loadPackage(
+        const CapFile &package,
+        const GlobalPlatformLoadOptions &options = GlobalPlatformLoadOptions()) override;
+    GlobalPlatformReceipt installApplet(const ByteVector &package,
+                                        const ByteVector &applet,
+                                        const GlobalPlatformInstallOptions &options =
+                                            GlobalPlatformInstallOptions()) override;
+    GlobalPlatformReceipt
+    remove(const ByteVector &aid, bool withApplets = false,
+           const GlobalPlatformToken &token = GlobalPlatformToken()) override;
+    GlobalPlatformReceipt
+    createSecurityDomain(const ByteVector &aid,
+                         const GlobalPlatformInstallOptions &options =
+                             GlobalPlatformInstallOptions()) override;
+    GlobalPlatformReceipt changeSecurityDomain(
+        const ByteVector &aid, const ByteVector &securityDomain,
+        const GlobalPlatformToken &token = GlobalPlatformToken()) override;
     void setLocked(const ByteVector &aid, bool isLocked) override;
     void
     personalize(const ByteVector &applet, const std::vector<ByteVector> &blocks,
@@ -58,6 +70,9 @@ class LLA_READERS_ISO7816_API GlobalPlatformISO7816Commands
     ByteVector encryptSecret(const ByteVector &data) override;
     void putKeys(const GlobalPlatformKeySet &keys,
                  unsigned char replacedVersion) override;
+    void putTokenKey(const std::shared_ptr<Key> &key, bool isReplaced = false) override;
+    void putReceiptKey(const std::shared_ptr<GlobalPlatformKey> &key,
+                       bool isReplaced = false) override;
 
   protected:
     /**
@@ -95,6 +110,10 @@ class LLA_READERS_ISO7816_API GlobalPlatformISO7816Commands
     std::vector<GlobalPlatformEntry> getStatus(unsigned char type,
                                                bool isOptional = false);
     void requireSecureChannel() const;
+    /// Add a secret key to a PUT KEY command, and what the card must confirm.
+    void appendSecretKey(ByteVector &command, ByteVector &confirmation,
+                         const std::shared_ptr<GlobalPlatformKey> &key) const;
+    void putKey(const ByteVector &command, const ByteVector &confirmation);
     /// Bind the storage of a key, and derive it if it is a master key.
     std::shared_ptr<GlobalPlatformKey>
     prepareKey(const std::shared_ptr<GlobalPlatformKey> &key, unsigned char number) const;

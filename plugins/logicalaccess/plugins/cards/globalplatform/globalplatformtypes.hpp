@@ -110,6 +110,61 @@ struct GlobalPlatformChannelOptions
     bool protectAnswers = true;
 };
 
+/**
+ * \brief The authorization of the issuer of the card, for an operation in a security
+ * domain that has the "delegated management" privilege. See GlobalPlatformTokenSigner.
+ *
+ * All the fields except the value are optional. They limit what the token is valid for,
+ * and are signed with it: who signs and who sends the operation must set the same ones.
+ */
+struct LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformToken
+{
+    /**
+     * \brief The token. Without it, the other fields are not sent.
+     */
+    ByteVector value;
+
+    /**
+     * \brief With cardImageNumber, only one card: see
+     * GlobalPlatformCommands::getCardInformation(). It must be the security domain that
+     * checks the tokens.
+     */
+    ByteVector issuerIdentificationNumber;
+    ByteVector cardImageNumber;
+
+    ByteVector providerIdentifier; /**< Who the token is given to */
+    ByteVector number;             /**< Of the token. The receipt of the card has it */
+};
+
+/**
+ * \brief The hash of a package in its token.
+ */
+enum class GlobalPlatformHash
+{
+    SHA1, /**< Only for the old cards that need it: two packages can have the same */
+    SHA256
+};
+
+struct LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformLoadOptions
+{
+    /**
+     * \brief The security domain of the package. By default, the selected one.
+     */
+    ByteVector securityDomain;
+
+    /**
+     * \brief Parameters for the card, in TLV format. Usually none.
+     */
+    ByteVector parameters;
+
+    /**
+     * \brief Only used if there is a token.
+     */
+    GlobalPlatformHash hash = GlobalPlatformHash::SHA256;
+
+    GlobalPlatformToken token;
+};
+
 struct LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformInstallOptions
 {
     /**
@@ -129,6 +184,8 @@ struct LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformInstallOptions
      * \brief Other parameters, for the card itself, in TLV format. Usually none.
      */
     ByteVector systemParameters;
+
+    GlobalPlatformToken token; /**< Only for delegated management */
 };
 
 /**

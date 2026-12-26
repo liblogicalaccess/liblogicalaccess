@@ -3,15 +3,20 @@
 #include <logicalaccess/bertlv.hpp>
 #include <logicalaccess/bufferhelper.hpp>
 #include <logicalaccess/cards/computermemorykeystorage.hpp>
+#include <logicalaccess/cards/p256key.hpp>
 #include <logicalaccess/cards/readermemorykeystorage.hpp>
 #include <logicalaccess/cards/tpmkeystorage.hpp>
 #include <logicalaccess/myexception.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformappletservice.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformchip.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformkeydiversification.hpp>
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformoperations.hpp>
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformtoken.hpp>
 #include <logicalaccess/plugins/crypto/aes_helper.hpp>
 #include <logicalaccess/plugins/crypto/cmac.hpp>
 #include <logicalaccess/plugins/crypto/des_helper.hpp>
+#include <logicalaccess/plugins/crypto/p256.hpp>
+#include <logicalaccess/plugins/crypto/sha.hpp>
 #include <logicalaccess/plugins/readers/iso7816/commands/globalplatformiso7816commands.hpp>
 
 #include <boost/property_tree/ptree.hpp>
@@ -49,6 +54,31 @@ const ByteVector PACKAGE      = {0xF0, 0x01, 0x02, 0x03, 0x04};
 const ByteVector APPLET       = {0xF0, 0x01, 0x02, 0x03, 0x04, 0x01};
 const ByteVector OTHER_APPLET = {0xF0, 0x01, 0x02, 0x03, 0x04, 0x02};
 const ByteVector CARD_DATA = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09};
+
+/// As in a command, with three bytes if it is sent in several parts.
+ByteVector lengthOf(size_t size)
+{
+    if (size < 256)
+        return {static_cast<unsigned char>(size)};
+    return {0, static_cast<unsigned char>(size >> 8), static_cast<unsigned char>(size)};
+}
+
+/// Read data with their length, and move to the next ones.
+ByteVector readField(const ByteVector &data, size_t &offset)
+{
+    size_t size = data.at(offset++);
+    if (size == 0x81)
+        size = data.at(offset++);
+    else if (size == 0x82)
+    {
+        size = data.at(offset) << 8 | data.at(offset + 1);
+        offset += 2;
+    }
+    if (size > data.size() - offset)
+        throw std::runtime_error("Card: wrong length");
+    offset += size;
+    return sub(data, offset - size, size);
+}
 
 ByteVector unpad(const ByteVector &data)
 {
@@ -101,7 +131,20 @@ class Card : public ISO7816ReaderCardAdapter
         ByteVector answer;
         const bool isSecured = (apdu[0] & 0x04) != 0 && apdu[1] != 0x82;
         if (isSecured)
-            command = unwrap(join({sub(apdu, 0, 5), sub(apdu, 5, length)}));
+        {
+            const bool canHaveParts =
+                apdu[1] == 0xE6 || apdu[1] == 0xE4 || apdu[1] == 0xD8;
+            if (canHaveParts && (apdu[2] & 0x80))
+            {
+                EXPECT_EQ(260U, apdu.size()) << "A whole part, without expected answer";
+                if (refuseParts)
+                    return ISO7816Response({}, 0x6A, 0x86);
+                parts_ = join({parts_, sub(command, 4)});
+                return ISO7816Response({}, 0x90, 0x00);
+            }
+            command = unwrap(join({sub(command, 0, 4), parts_, sub(command, 4)}));
+            parts_.clear();
+        }
         answer = process(command, status);
         if (isSecured)
             answer = wrap(answer, status);
@@ -123,6 +166,7 @@ class Card : public ISO7816ReaderCardAdapter
     bool disconnected   = false;
     bool useGetResponse = false;
     bool damageAnswers  = false;
+    bool refuseParts    = false;
     int received        = 0;
     unsigned char optionInAnswer; /**< Of SCP03. Usually the real one */
     ByteVector instructions;
@@ -144,7 +188,98 @@ class Card : public ISO7816ReaderCardAdapter
     ByteVector lockedApplet;
     ByteVector storedData;
 
+    // Delegated management
+    bool needsToken = false;
+    ByteVector tokenKey;   /**< Public key, or AES key */
+    ByteVector receiptKey; /**< Private key, or AES key. No receipt without it */
+    unsigned char receiptCounter = 0;
+
   private:
+    /// Check the token and take it out of the command. What it signs is written again.
+    bool checkToken(ByteVector &command)
+    {
+        size_t end = 4;
+        ByteVector token;
+        if (command[1] == 0xE4)
+        {
+            for (const auto &item : bertlv::parseTLV(sub(command, 4)))
+            {
+                if (item.tag == 0x9E)
+                    token = item.value;
+                else
+                    end += item.encoded.size();
+            }
+        }
+        else
+        {
+            for (int i = 0; i < (command[2] == 0x02 ? 4 : 5); ++i)
+                readField(command, end);
+            size_t offset = end;
+            token         = readField(command, offset);
+            EXPECT_EQ(command.size(), offset);
+        }
+        command.resize(end);
+        if (!needsToken)
+            return token.empty();
+        const auto message =
+            join({sub(command, 2, 2), lengthOf(end - 4), sub(command, 4)});
+        if (tokenKey.size() == 65)
+            return p256::verify(tokenKey, openssl::SHA256Hash(message), token);
+        return token == cmac(message, tokenKey);
+    }
+
+    ByteVector confirm(std::initializer_list<ByteVector> aids)
+    {
+        if (!needsToken || receiptKey.empty())
+            return {0x00};
+        const auto data = join({{2, 0, ++receiptCounter}, {4}, hex("C1C2C3C4")});
+        auto message    = data;
+        for (const auto &aid : aids)
+            message = join({message, {static_cast<unsigned char>(aid.size())}, aid});
+        const auto signature = receiptKey.size() == 32
+                                   ? p256::sign(receiptKey, openssl::SHA256Hash(message))
+                                   : cmac(message, receiptKey);
+        const auto content =
+            join({{static_cast<unsigned char>(signature.size())}, signature, data});
+        return join({{static_cast<unsigned char>(content.size())}, content});
+    }
+
+    ByteVector install(const ByteVector &command, unsigned short &status)
+    {
+        std::vector<ByteVector> fields;
+        for (size_t offset = 4; offset < command.size();)
+            fields.push_back(readField(command, offset));
+        switch (command[2])
+        {
+        case 0x02:
+            loadedPackage.clear();
+            loadedHash_ = fields[2];
+            loadDomain_ = fields[1].empty() ? MAIN_DOMAIN : fields[1];
+            return {0x00};
+        case 0x0C: applets.push_back(fields[2]); return confirm({fields[0], fields[2]});
+        case 0x10: return confirm({MAIN_DOMAIN, fields[2], fields[0]});
+        case 0x20: return {0x00};
+        default: status = 0x6A86; return {};
+        }
+    }
+
+    ByteVector load(const ByteVector &command, unsigned short &status)
+    {
+        loadedPackage = join({loadedPackage, sub(command, 4)});
+        if (command[2] != 0x80)
+            return {0x00};
+        const auto content = bertlv::parseTLV(loadedPackage).at(0).value;
+        const auto hash    = loadedHash_.size() == 20 ? openssl::SHA1Hash(content)
+                                                      : openssl::SHA256Hash(content);
+        if (needsToken ? hash != loadedHash_ : !loadedHash_.empty())
+        {
+            status = 0x6A80;
+            return {};
+        }
+        packages.push_back(PACKAGE);
+        return confirm({PACKAGE, loadDomain_});
+    }
+
     ByteVector process(const ByteVector &command, unsigned short &status)
     {
         const auto ins = command[1];
@@ -186,17 +321,20 @@ class Card : public ISO7816ReaderCardAdapter
         switch (ins)
         {
         case 0xE6:
-            if (command[2] == 0x02)
-                loadedPackage.clear();
-            if (command[2] == 0x0C)
-                applets.push_back(sub(body, 14, 6));
-            return {0x00};
-        case 0xE8:
-            loadedPackage = join({loadedPackage, body});
-            if (command[2] == 0x80)
-                packages.push_back(PACKAGE);
-            return {0x00};
-        case 0xE4: packages.pop_back(); return {0x00};
+        case 0xE4:
+        {
+            auto content = command;
+            if (!(command[1] == 0xE6 && command[2] == 0x20) && !checkToken(content))
+            {
+                status = 0x6A80;
+                return {};
+            }
+            if (ins == 0xE6)
+                return install(content, status);
+            packages.pop_back();
+            return confirm({bertlv::parseTLV(sub(content, 4)).at(0).value});
+        }
+        case 0xE8: return load(command, status);
         case 0xF0: lockedApplet = command[3] ? body : ByteVector(); return {};
         case 0xE2: storedData = join({storedData, body}); return {};
         case 0xF2: return list(command, status);
@@ -240,7 +378,14 @@ class Card : public ISO7816ReaderCardAdapter
         ByteVector answer = {command[4]};
         size_t offset     = 5;
         std::vector<ByteVector> newKeys;
-        for (int i = 0; i < 3; ++i)
+        if (command[3] == 0x01 && command[5] == 0xB0)
+        {
+            EXPECT_EQ(0x70, command[4]);
+            EXPECT_EQ(hex("F0010000"), sub(command, 72));
+            tokenKey = sub(command, 7, 65);
+            return answer;
+        }
+        for (int i = 0; i < (command[3] == 0x01 ? 1 : 3); ++i)
         {
             const bool isAES = command[offset] == 0x88;
             size_t size      = command[offset + 1];
@@ -268,6 +413,11 @@ class Card : public ISO7816ReaderCardAdapter
             newKeys.push_back(value);
         }
         EXPECT_EQ(command.size(), offset);
+        if (newKeys.size() == 1)
+        {
+            (command[4] == 0x70 ? tokenKey : receiptKey) = newKeys[0];
+            return answer;
+        }
         keys       = newKeys;
         keyVersion = command[4];
         if (wrongConfirmation)
@@ -427,11 +577,14 @@ class Card : public ISO7816ReaderCardAdapter
             throw std::runtime_error("Card: wrong MAC");
     }
 
-    /// Get the command, without its length.
-    ByteVector unwrap(const ByteVector &apdu)
+    /// Get the command. Both are without their length.
+    ByteVector unwrap(const ByteVector &secured)
     {
-        const bool isEncrypted = (level & 0x02) != 0 && apdu.size() > 5 + macSize_;
-        auto content           = sub(apdu, 5, apdu.size() - 5 - macSize_);
+        const auto header      = sub(secured, 0, 4);
+        const auto length      = lengthOf(secured.size() - 4);
+        const auto apdu        = join({header, length, sub(secured, 4)});
+        auto content           = sub(secured, 4, secured.size() - 4 - macSize_);
+        const bool isEncrypted = (level & 0x02) != 0 && !content.empty();
         if (protocol_ == 3)
         {
             checkMac(apdu);
@@ -447,19 +600,17 @@ class Card : public ISO7816ReaderCardAdapter
             {
                 content = DESHelper::DESDecrypt(content, session_[0], ByteVector(8));
                 // The length is before the data, with a padding only if it is needed.
-                const size_t length = content[0];
+                const size_t size = content[0];
                 if (protocol_ == 1)
-                    EXPECT_EQ((length + 8) / 8 * 8, content.size());
-                content = protocol_ == 1 ? sub(content, 1, length) : unpad(content);
+                    EXPECT_EQ((size + 8) / 8 * 8, content.size());
+                content = protocol_ == 1 ? sub(content, 1, size) : unpad(content);
             }
-            auto plain = join({sub(apdu, 0, 5), content, sub(apdu, apdu.size() - 8)});
-            plain[4]   = static_cast<unsigned char>(content.size() + 8);
-            checkMac(plain);
+            checkMac(join({header, lengthOf(content.size() + 8), content,
+                           sub(apdu, apdu.size() - 8)}));
         }
-        auto command = join({sub(apdu, 0, 4), content});
+        auto command = join({header, content});
         command[0] &= 0xFB;
-        lastCommand_ = join(
-            {sub(command, 0, 4), {static_cast<unsigned char>(content.size())}, content});
+        lastCommand_ = join({sub(command, 0, 4), lengthOf(content.size()), content});
         return command;
     }
 
@@ -500,6 +651,9 @@ class Card : public ISO7816ReaderCardAdapter
     ByteVector counter_;
     ByteVector lastCommand_;
     ByteVector pending_;
+    ByteVector parts_;
+    ByteVector loadedHash_;
+    ByteVector loadDomain_;
 
   public:
     bool wrongConfirmation = false;
@@ -1010,6 +1164,282 @@ TEST(test_globalplatform, PutKeys)
     keys.dek                  = keys.enc;
     f.card->wrongConfirmation = true;
     EXPECT_THROW(f.commands->putKeys(keys, 0), CardException);
+}
+
+TEST(test_globalplatform, DelegatedManagement)
+{
+    const CapFile package(makeZip(makeCapFiles()));
+    const ByteVector privateKey(32, 0x31);
+    const ByteVector aesKey(16, 0x32);
+    const ByteVector otherDomain = hex("F0AABBCCDD");
+    for (const int protocol : {1, 2, 3})
+        for (const bool isP256 : {true, false})
+        {
+            SCOPED_TRACE(std::to_string(protocol) + (isP256 ? " P-256" : " AES"));
+            Fixture f(protocol, getOption(protocol));
+            std::shared_ptr<Key> key;
+            if (isP256)
+                key = std::make_shared<P256Key>(privateKey);
+            else
+                key = std::make_shared<GlobalPlatformKey>(GP_KEY_AES128, aesKey);
+            const GlobalPlatformTokenSigner signer(key);
+            const auto publicKey = p256::getPublicKey(privateKey);
+            f.card->needsToken   = true;
+            f.card->tokenKey     = isP256 ? publicKey : aesKey;
+            f.card->receiptKey   = isP256 ? privateKey : aesKey;
+            unsigned short count = 0;
+            const auto check     = [&](const GlobalPlatformReceipt &receipt)
+            {
+                EXPECT_TRUE(receipt.isPresent());
+                EXPECT_EQ(++count, receipt.counter);
+                EXPECT_EQ(hex("C1C2C3C4"), receipt.cardData);
+                const auto receiptKey =
+                    std::make_shared<GlobalPlatformKey>(GP_KEY_AES128, aesKey);
+                EXPECT_EQ(isP256, receipt.verify(publicKey));
+                EXPECT_EQ(!isP256, receipt.verify(receiptKey));
+                auto changed = receipt;
+                changed.signedData.back() ^= 1;
+                EXPECT_FALSE(changed.verify(publicKey));
+                EXPECT_FALSE(changed.verify(receiptKey));
+            };
+
+            f.commands->selectSecurityDomain();
+            f.commands->openSecureChannel(protocol != 3 ? DES_KEYS() : AES_KEYS());
+            EXPECT_THROW(f.commands->loadPackage(package), CardException);
+            EXPECT_THROW(f.commands->remove(APPLET), CardException);
+
+            for (const auto hash : {GlobalPlatformHash::SHA1, GlobalPlatformHash::SHA256})
+            {
+                GlobalPlatformLoadOptions load;
+                load.hash        = hash;
+                load.token.value = signer.signLoad(package, load);
+                EXPECT_EQ(isP256 ? 64U : 16U, load.token.value.size());
+                check(f.commands->loadPackage(package, load));
+
+                // For another security domain, with all that limits the token
+                load.securityDomain                   = otherDomain;
+                load.token.issuerIdentificationNumber = hex("112233");
+                load.token.cardImageNumber            = hex("44556677");
+                load.token.providerIdentifier         = hex("88");
+                load.token.number                     = hex("01");
+                EXPECT_THROW(f.commands->loadPackage(package, load), CardException);
+                load.token.value = signer.signLoad(package, load);
+                check(f.commands->loadPackage(package, load));
+            }
+
+            GlobalPlatformInstallOptions install;
+            install.parameters   = INSTALL_PARAMETERS;
+            install.instance     = OTHER_APPLET;
+            install.token.number = hex("02");
+            install.token.value  = signer.signInstallation(PACKAGE, APPLET, install);
+            check(f.commands->installApplet(PACKAGE, APPLET, install));
+            EXPECT_EQ(OTHER_APPLET, f.card->applets.back());
+
+            GlobalPlatformToken token;
+            token.number = hex("03");
+            token.value  = signer.signChangeOfDomain(OTHER_APPLET, otherDomain, token);
+            check(f.commands->changeSecurityDomain(OTHER_APPLET, otherDomain, token));
+            EXPECT_THROW(f.commands->changeSecurityDomain(APPLET, otherDomain, token),
+                         CardException);
+
+            token.value = signer.signRemoval(PACKAGE, true, token);
+            check(f.commands->remove(PACKAGE, true, token));
+            EXPECT_THROW(f.commands->remove(PACKAGE, false, token), CardException);
+            token.number = hex("04");
+            EXPECT_THROW(f.commands->remove(PACKAGE, true, token), CardException);
+            EXPECT_TRUE(f.commands->isSecureChannelOpen());
+        }
+}
+
+TEST(test_globalplatform, TokensAreForOneOperation)
+{
+    Fixture f;
+    const auto key = std::make_shared<P256Key>(ByteVector(32, 0x31));
+    const GlobalPlatformTokenSigner signer(key);
+    f.card->needsToken = true;
+    f.card->tokenKey   = p256::getPublicKey(key->getData());
+    f.commands->openSecureChannel(AES_KEYS());
+
+    // Another package with the same AID
+    const CapFile package(makeZip(makeCapFiles()));
+    auto files             = makeCapFiles();
+    files[7].second.back() = 0x55;
+    const CapFile otherPackage(makeZip(files));
+    ASSERT_EQ(package.getAID(), otherPackage.getAID());
+    GlobalPlatformLoadOptions load;
+    load.token.value = signer.signLoad(package, load);
+    EXPECT_THROW(f.commands->loadPackage(otherPackage, load), CardException);
+    EXPECT_FALSE(f.commands->loadPackage(package, load).isPresent()) << "No receipt key";
+
+    GlobalPlatformInstallOptions install;
+    install.token.value = signer.signInstallation(PACKAGE, APPLET, install);
+    auto changed        = install;
+    changed.privileges  = GP_PRIVILEGE_CARD_LOCK;
+    EXPECT_THROW(f.commands->installApplet(PACKAGE, APPLET, changed), CardException);
+    changed          = install;
+    changed.instance = OTHER_APPLET;
+    EXPECT_THROW(f.commands->installApplet(PACKAGE, APPLET, changed), CardException);
+    changed            = install;
+    changed.parameters = {0x01};
+    EXPECT_THROW(f.commands->installApplet(PACKAGE, APPLET, changed), CardException);
+    EXPECT_THROW(f.commands->installApplet(PACKAGE, OTHER_APPLET, install),
+                 CardException);
+    EXPECT_TRUE(f.card->applets.empty());
+    f.commands->installApplet(PACKAGE, APPLET, install);
+
+    // The whole command, with an AES key. The token is the CMAC of a known message.
+    const ByteVector aesKey(16, 0x32);
+    const GlobalPlatformTokenSigner aesSigner(
+        std::make_shared<GlobalPlatformKey>(GP_KEY_AES128, aesKey));
+    f.card->tokenKey = aesKey;
+    GlobalPlatformToken token;
+    token.number        = {0x07};
+    token.value         = aesSigner.signRemoval(APPLET, false, token);
+    const auto expected = join({hex("4F06"), APPLET, hex("B603930107")});
+    EXPECT_EQ(
+        openssl::CMACCrypto::cmac(aesKey, "aes", join({hex("00000D"), expected}), {}),
+        token.value);
+    f.commands->remove(APPLET, false, token);
+    EXPECT_EQ(join({hex("80E40000"), expected, hex("9E10"), token.value}),
+              f.card->commands.back());
+
+    EXPECT_THROW(GlobalPlatformTokenSigner(nullptr), LibLogicalAccessException);
+    EXPECT_THROW(
+        GlobalPlatformTokenSigner(std::make_shared<GlobalPlatformKey>(GP_KEY_3DES)),
+        LibLogicalAccessException);
+}
+
+TEST(test_globalplatform, MalformedReceipts)
+{
+    const auto key = std::make_shared<GlobalPlatformKey>(GP_KEY_AES128, ByteVector(16));
+    // The operation is done: this must not look like a failure.
+    for (const auto answer :
+         {"", "00", "01", "0100", "0201AA", "0401AA0100", "0501AA020001",
+          "0601AA02000102", "82000101", "81", "0501AA03000102"})
+    {
+        const auto receipt = globalplatform::readReceipt(hex(answer), {APPLET});
+        EXPECT_FALSE(receipt.isPresent()) << answer;
+        EXPECT_FALSE(receipt.verify(key));
+    }
+    const auto receipt =
+        globalplatform::readReceipt(hex("0A02AABB02010201CC0155"), {PACKAGE, APPLET});
+    EXPECT_EQ(hex("AABB"), receipt.signature);
+    EXPECT_EQ(0x0102, receipt.counter);
+    EXPECT_EQ(hex("CC"), receipt.cardData);
+    // With the number of the token
+    EXPECT_EQ(join({hex("02010201CC0155"), {5}, PACKAGE, {6}, APPLET}),
+              receipt.signedData);
+    EXPECT_FALSE(receipt.verify(key));
+    EXPECT_THROW(receipt.verify(ByteVector(65)), LibLogicalAccessException);
+    EXPECT_THROW(receipt.verify(std::make_shared<GlobalPlatformKey>(GP_KEY_3DES)),
+                 LibLogicalAccessException);
+}
+
+TEST(test_globalplatform, LongCommandsAreSplit)
+{
+    const ByteVector tokenKey(16, 0x31);
+    const GlobalPlatformTokenSigner signer(
+        std::make_shared<GlobalPlatformKey>(GP_KEY_AES128, tokenKey));
+    const std::pair<int, unsigned char> variants[] = {{2, 0x55}, {2, 0x75}, {3, 0x00},
+                                                      {3, 0x60}, {3, 0x70}, {3, 0x71}};
+    for (const auto &variant : variants)
+        for (const bool isEncrypted : {true, false})
+        {
+            SCOPED_TRACE(std::to_string(variant.first) + " " +
+                         std::to_string(variant.second));
+            Fixture f(variant.first, variant.second);
+            f.card->needsToken = true;
+            f.card->tokenKey   = tokenKey;
+            GlobalPlatformChannelOptions options;
+            options.encryptCommands = isEncrypted;
+            f.commands->openSecureChannel(variant.first == 2 ? DES_KEYS() : AES_KEYS(),
+                                          options);
+            // All the sizes around the limits, then large ones
+            std::vector<size_t> sizes = {500, 1000, 5000};
+            for (size_t size = 150; size < 270; ++size)
+                sizes.push_back(size);
+            for (const auto size : sizes)
+            {
+                GlobalPlatformInstallOptions install;
+                install.parameters.assign(size, 0x5A);
+                install.token.value = signer.signInstallation(PACKAGE, APPLET, install);
+                f.commands->installApplet(PACKAGE, APPLET, install);
+            }
+            EXPECT_EQ(sizes.size(), f.card->applets.size());
+            EXPECT_TRUE(f.commands->getMainSecurityDomain().isSecurityDomain());
+
+            f.card->refuseParts = true;
+            GlobalPlatformInstallOptions install;
+            install.parameters.assign(500, 0x5A);
+            EXPECT_THROW(f.commands->installApplet(PACKAGE, APPLET, install),
+                         CardException);
+            EXPECT_FALSE(f.commands->isSecureChannelOpen());
+            EXPECT_EQ(0, f.commands->locks);
+        }
+
+    // SCP01 can't have more than 255 bytes. Nothing is sent.
+    Fixture f(1, 0x05);
+    f.commands->openSecureChannel(DES_KEYS());
+    const int received = f.card->received;
+    GlobalPlatformInstallOptions install;
+    install.parameters.assign(500, 0x5A);
+    EXPECT_THROW(f.commands->installApplet(PACKAGE, APPLET, install),
+                 LibLogicalAccessException);
+    EXPECT_EQ(received, f.card->received);
+    install.parameters.resize(225);
+    f.commands->installApplet(PACKAGE, APPLET, install);
+    EXPECT_EQ(253U, f.card->commands.back().size() - 4);
+}
+
+TEST(test_globalplatform, SecurityDomainOfAnotherCompany)
+{
+    for (const int protocol : {1, 2, 3})
+    {
+        Fixture f(protocol, getOption(protocol));
+        f.commands->openSecureChannel(protocol != 3 ? DES_KEYS() : AES_KEYS());
+        GlobalPlatformInstallOptions options;
+        options.privileges = GP_PRIVILEGE_DELEGATED_MANAGEMENT;
+        f.commands->createSecurityDomain(APPLET, options);
+        EXPECT_EQ(join({hex("80E60C00"),
+                        hex("07A0000001515350"),
+                        hex("08A000000151535041"),
+                        {6},
+                        APPLET,
+                        hex("01A002C90000")}),
+                  f.card->commands.back());
+        f.commands->createSecurityDomain(APPLET);
+        EXPECT_EQ(hex("018002C90000"),
+                  sub(f.card->commands.back(), f.card->commands.back().size() - 6));
+        EXPECT_THROW(f.commands->createSecurityDomain({}), LibLogicalAccessException);
+        f.commands->changeSecurityDomain(APPLET, APPLET);
+        EXPECT_EQ(join({hex("80E6100006"), APPLET, hex("0006"), APPLET, hex("000000")}),
+                  f.card->commands.back());
+
+        // Only the public key is needed.
+        const auto publicKey = p256::getPublicKey(ByteVector(32, 0x31));
+        const auto key       = std::make_shared<P256Key>();
+        key->setPublicKey(publicKey);
+        f.commands->putTokenKey(key);
+        EXPECT_EQ(hex("80D8000170B041"), sub(f.card->commands.back(), 0, 7));
+        EXPECT_EQ(publicKey, f.card->tokenKey);
+        f.commands->putTokenKey(key, true);
+        EXPECT_EQ(hex("80D8700170"), sub(f.card->commands.back(), 0, 5));
+
+        const auto aesKey =
+            std::make_shared<GlobalPlatformKey>(GP_KEY_AES192, ByteVector(24, 0x44));
+        f.commands->putTokenKey(aesKey);
+        EXPECT_EQ(ByteVector(24, 0x44), f.card->tokenKey);
+        f.commands->putReceiptKey(aesKey);
+        EXPECT_EQ(ByteVector(24, 0x44), f.card->receiptKey);
+        EXPECT_EQ(hex("80D8000171"), sub(f.card->commands.back(), 0, 5));
+
+        const auto desKey = std::make_shared<GlobalPlatformKey>(GP_KEY_3DES);
+        EXPECT_THROW(f.commands->putTokenKey(desKey), LibLogicalAccessException);
+        EXPECT_THROW(f.commands->putTokenKey(nullptr), LibLogicalAccessException);
+        EXPECT_THROW(f.commands->putReceiptKey(desKey), LibLogicalAccessException);
+        EXPECT_THROW(f.commands->putReceiptKey(nullptr), LibLogicalAccessException);
+        EXPECT_TRUE(f.commands->isSecureChannelOpen());
+    }
 }
 
 TEST(test_globalplatform, CapFileIsRead)

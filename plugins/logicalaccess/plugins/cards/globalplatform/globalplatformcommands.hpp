@@ -9,10 +9,13 @@
 #include <logicalaccess/cards/commands.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/capfile.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformkey.hpp>
+#include <logicalaccess/plugins/cards/globalplatform/globalplatformreceipt.hpp>
 #include <logicalaccess/plugins/cards/globalplatform/globalplatformtypes.hpp>
 
 namespace logicalaccess
 {
+class P256Key;
+
 #define CMD_GLOBALPLATFORM "GlobalPlatform"
 
 /**
@@ -22,6 +25,10 @@ namespace logicalaccess
  * of this class that selects something else, and by a communication or security error. It
  * must also be closed before another object uses the card, to select an applet for
  * example.
+ *
+ * In a security domain with the "delegated management" privilege, the operations that
+ * have a token need it, and return the receipt of the card if it gives one. Otherwise,
+ * they must not have a token.
  */
 class LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformCommands : public Commands
 {
@@ -94,14 +101,16 @@ class LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformCommands : public Commands
      *
      * If this is interrupted, the card forgets the beginning of the package.
      */
-    virtual void loadPackage(const CapFile &package) = 0;
+    virtual GlobalPlatformReceipt loadPackage(
+        const CapFile &package,
+        const GlobalPlatformLoadOptions &options = GlobalPlatformLoadOptions()) = 0;
 
     /**
      * \brief Create an applet from a loaded package, ready to be selected.
      * \param package The AID of the package.
      * \param applet The AID of the applet in the package.
      */
-    virtual void installApplet(
+    virtual GlobalPlatformReceipt installApplet(
         const ByteVector &package, const ByteVector &applet,
         const GlobalPlatformInstallOptions &options = GlobalPlatformInstallOptions()) = 0;
 
@@ -110,7 +119,35 @@ class LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformCommands : public Commands
      * \param withApplets Also delete the applets of the package. Otherwise, the card
      * refuses to delete a package that has some.
      */
-    virtual void remove(const ByteVector &aid, bool withApplets = false) = 0;
+    virtual GlobalPlatformReceipt
+    remove(const ByteVector &aid, bool withApplets = false,
+           const GlobalPlatformToken &token = GlobalPlatformToken()) = 0;
+
+    /**
+     * \brief Create a security domain, for another company for example.
+     *
+     * It has no keys. Select it, open a secure channel with the keys of the security
+     * domain that created it, then write its own keys with putKeys().
+     * \param aid The AID to select it with.
+     * \param options With the privileges, such as GP_PRIVILEGE_DELEGATED_MANAGEMENT. The
+     * one of security domains is always added.
+     */
+    virtual GlobalPlatformReceipt createSecurityDomain(
+        const ByteVector &aid,
+        const GlobalPlatformInstallOptions &options = GlobalPlatformInstallOptions()) = 0;
+
+    /**
+     * \brief Give an applet, a package or a security domain to another security domain,
+     * that then manages it.
+     *
+     * The security domain that has it must be selected. This can be impossible to undo:
+     * only the new one can give it back.
+     * \param securityDomain The new one. A security domain that is given to itself
+     * doesn't depend on another one anymore.
+     */
+    virtual GlobalPlatformReceipt
+    changeSecurityDomain(const ByteVector &aid, const ByteVector &securityDomain,
+                         const GlobalPlatformToken &token = GlobalPlatformToken()) = 0;
 
     /**
      * \brief Lock an applet, so that it can't be selected, or unlock it.
@@ -150,6 +187,25 @@ class LLA_CARDS_GLOBALPLATFORM_API GlobalPlatformCommands : public Commands
      */
     virtual void putKeys(const GlobalPlatformKeySet &keys,
                          unsigned char replacedVersion) = 0;
+
+    /**
+     * \brief Write the key that the card checks the tokens with: version 0x70. The
+     * selected security domain must have the privilege for this, as the main one usually
+     * has.
+     * \param key A P256Key, of which only the public key is used, or a GlobalPlatformKey
+     * for AES, that its storage must be able to export.
+     * \param isReplaced Whether the card already has such a key. It must have the same
+     * type.
+     */
+    virtual void putTokenKey(const std::shared_ptr<Key> &key,
+                             bool isReplaced = false) = 0;
+
+    /**
+     * \brief Write the AES key that the card signs the receipts with: version 0x71. See
+     * putTokenKey().
+     */
+    virtual void putReceiptKey(const std::shared_ptr<GlobalPlatformKey> &key,
+                               bool isReplaced = false) = 0;
 };
 }
 

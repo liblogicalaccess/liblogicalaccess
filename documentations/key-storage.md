@@ -211,6 +211,10 @@ operations are done by their storage:
 | SAM | No | Yes, with `setUseOfflineCrypto(true)` |
 | TPM | No | Yes, 128 and 256 bits |
 
+For delegated management, `GlobalPlatformTokenSigner` signs the tokens with a P-256 key (computer memory,
+PKCS#11 or TPM) or with an AES key (same storages as above). An AES key that is also written in the cards must
+be exportable for this, but not a P-256 key: only its public key is written.
+
 For a SAM, set the version of the key with `SAMKeyStorage::setKeyVersion()`: only DESFire keys have their own.
 
 If each card has its own keys, derived from a master key, only the master key has to be in the storage:
