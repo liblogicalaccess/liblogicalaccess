@@ -237,6 +237,11 @@ if (LLA_BUILD_PKCS)
         target_include_directories(${library} PRIVATE
             ${CMAKE_SOURCE_DIR}/plugins/logicalaccess/plugins/pkcs)
         target_link_libraries(${library} PRIVATE logicalaccess)
+        if (UNIX AND NOT APPLE)
+            # Both libraries have the same functions: each one must use its own, not those of
+            # the library that the tests are linked to.
+            target_link_libraries(${library} PRIVATE -Wl,-Bsymbolic-functions)
+        endif ()
     endforeach ()
     target_compile_definitions(fakepkcs11 PRIVATE FAKE_PKCS11_MASK=0x00)
     target_compile_definitions(fakepkcs11_other PRIVATE FAKE_PKCS11_MASK=0xFF)
